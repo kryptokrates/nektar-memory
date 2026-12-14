@@ -160,6 +160,24 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, fmt.Errorf("service: open memengine: %w", err)
 	}
 	eng.SetAnchorHoldCheck(grace.IsNoteHeldFromAnchor)
+	if netName != "memory" {
+		sponsorURL := strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL"))
+		if sponsorURL == "" {
+			sponsorURL = strings.TrimSpace(os.Getenv("NEKTAR_SPONSOR_NOTARIZE_URL"))
+		}
+		if strings.EqualFold(sponsorURL, "off") || strings.EqualFold(sponsorURL, "none") {
+			sponsorURL = ""
+		} else if sponsorURL == "" {
+			if len(cfg.HubURLs) > 0 && strings.TrimSpace(cfg.HubURLs[0]) != "" {
+				sponsorURL = strings.TrimSpace(cfg.HubURLs[0])
+			} else if seeds := discovery.DefaultSeedHosts(netName); len(seeds) > 0 {
+				sponsorURL = seeds[0]
+			}
+		}
+		if sponsorURL != "" {
+			eng.SetSponsorNotarizeRelay(sponsorURL, nil)
+		}
+	}
 	app.Engine = eng
 
 	const judgePolicyGateKVKey = "judge_policy_gate_v1"
@@ -297,12 +315,92 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 		}
 	}
 
-	// Build FTS5 rank boost map when a keyword query is provided and not time-traveling.
+	// Fast path: when querying keywords on the active head (no commit time-travel and not an owner
+	// searching Locked L80 vault notes which are intentionally excluded from FTS5), use SQLite FTS5
+	// to locate exact candidate (shard, seq) hits in <1ms and decrypt ONLY those candidates instead
+	// of linearly decrypting every CLKA envelope in the Space.
+	allowedSpaces := make(map[string]bool, len(spaces))
+	for _, sh := range spaces {
+		allowedSpaces[sh] = true
+	}
 	ftsRank := make(map[string]float64)
+	branchNorm := strings.TrimSpace(opts.Branch)
+	useFTSFastPath := strings.TrimSpace(opts.Query) != "" &&
+		strings.TrimSpace(opts.AtCommit) == "" &&
+		(branchNorm == "" || branchNorm == "main") &&
+		!opts.IncludeLocked
+
 	if q := strings.TrimSpace(opts.Query); q != "" && strings.TrimSpace(opts.AtCommit) == "" {
-		if hits, err := a.Index.SearchFTS(ctx, q, strings.TrimSpace(opts.Space), limit*3); err == nil {
+		if hits, err := a.Index.SearchFTS(ctx, q, strings.TrimSpace(opts.Space), limit*4); err == nil && len(hits) > 0 {
 			for _, h := range hits {
 				ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
+			}
+			if useFTSFastPath {
+				seen := make(map[string]bool, len(hits))
+				fastResults := make([]memengine.RecalledFragment, 0, limit)
+				for _, h := range hits {
+					if len(fastResults) >= limit {
+						break
+					}
+					if !allowedSpaces[h.Shard] {
+						continue
+					}
+					key := fmt.Sprintf("%s#%d", h.Shard, h.Seq)
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+					if !opts.OwnerView && a.Index.IsNotePaused(ctx, h.Shard, h.Seq) {
+						continue
+					}
+					rec, gErr := a.DB.GetFragment(h.Shard, h.Seq)
+					if gErr != nil || rec.Seq == 0 || rec.Forgotten || rec.Class == "retraction" {
+						continue
+					}
+					if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
+						continue
+					}
+					if supSeq, sErr := a.DB.SupersededBy(rec.Shard, rec.Seq); sErr == nil && supSeq > 0 {
+						continue
+					}
+					plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{
+						Principal: principal,
+					})
+					if !opened {
+						continue
+					}
+					fastResults = append(fastResults, memengine.RecalledFragment{
+						Shard:        rec.Shard,
+						Seq:          rec.Seq,
+						Path:         rec.Path,
+						CommitHash:   rec.CommitHash,
+						Text:         string(plain),
+						HDP:          rec.HDP,
+						Leaf:         rec.Leaf,
+						Level:        rec.Level,
+						Class:        rec.Class,
+						Public:       rec.Public,
+						LatticeEpoch: rec.LatticeEpoch,
+						AnchorTxID:   rec.AnchorTxID,
+						MatchMode:    "fts5",
+						CreatedAt:    rec.CreatedAt,
+					})
+				}
+				if len(fastResults) > 0 {
+					if client := strings.TrimSpace(opts.ClientID); client != "" {
+						sh := strings.TrimSpace(opts.Space)
+						if sh == "" {
+							sh = "*"
+						}
+						_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
+							Client: client,
+							Op:     "read",
+							Shard:  sh,
+							Tool:   "recall",
+						})
+					}
+					return fastResults, nil
+				}
 			}
 		}
 	}

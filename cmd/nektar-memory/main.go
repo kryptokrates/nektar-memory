@@ -180,9 +180,9 @@ Usage:
 Core Commands:
   serve | up    Start headless HTTP API & Streamable HTTP MCP (/mcp) on :18422 (UI served by nektar Console :18420/brain)
   mcp           Run stdio MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
-  brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | handoff | export-git | import-git
+  brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | handoff | sign-handoff | handoff-close | import | remote-check | pre-push-check | install-push-guard | export-git | import-git
   ilang         100% offline MIT iLang v5.0 canon & validators: verify | validate | lookup | fv5
-  doors         Cryptographic machine doors (bsecret:// + borg + SMT): import | status | enroll-device | unlock | revoke-device
+  doors         Cryptographic machine doors (bsecret:// + borg + SMT + Judge JIT Gate): harvest | add | unlock | otp | verify | import | import-dir | status | enroll-device | revoke-device
   remote-helper Run standard Git remote helper (nektar://) — or invoke via git-remote-nektar binary/symlink
   remote-install Install git-remote-nektar helper alongside nektar-memory binary so 'git push nektar main' works anywhere
   sync          Sync Markdown workspace with CommonMark AST section diffs & [!LOCK] vault siphoning
