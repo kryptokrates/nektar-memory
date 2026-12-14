@@ -185,6 +185,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/verify/archive", s.handleVerifyArchive)
 
 	s.mux.HandleFunc("GET /v1/judge/status", s.handleJudgeStatus)
+	s.mux.HandleFunc("POST /v1/judge/policy-gate", s.handleJudgePolicyGate)
 	s.mux.HandleFunc("POST /v1/judge/sync-facts", s.handleJudgeSyncFacts)
 	s.mux.HandleFunc("POST /v1/judge/adjudicate", s.handleJudgeAdjudicate)
 
@@ -199,10 +200,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/ilang/fv5", s.handleILangFV5)
 	s.mux.HandleFunc("GET /v1/brain/boot", s.handleBrainBoot)
 	s.mux.HandleFunc("POST /v1/brain/handoff-review", s.handleBrainHandoffReview)
+	s.mux.HandleFunc("POST /v1/brain/sign-handoff", s.handleBrainSignHandoff)
+	s.mux.HandleFunc("POST /v1/brain/handoff-close", s.handleBrainHandoffClose)
 
-	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT) & RFC 6962 L80 blogs summaries
+	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT + Robot Judge JIT Gate) & RFC 6962 L80 blogs summaries
 	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
 	s.mux.HandleFunc("POST /v1/doors/{space}/import", s.handleDoorsImport)
+	s.mux.HandleFunc("POST /v1/doors/{space}/harvest", s.handleDoorsHarvest)
+	s.mux.HandleFunc("POST /v1/doors/{space}/add", s.handleDoorsAdd)
+	s.mux.HandleFunc("POST /v1/doors/{space}/unlock", s.handleDoorsUnlock)
 	s.mux.HandleFunc("POST /v1/doors/{space}/enroll", s.handleDoorsEnroll)
 	s.mux.HandleFunc("POST /v1/doors/{space}/revoke", s.handleDoorsRevoke)
 	s.mux.HandleFunc("GET /v1/logs/{space}", s.handleLogsSummary)
@@ -566,6 +572,28 @@ func (s *Server) handleVerifyArchive(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleJudgeStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.App.Judge.Health(r.Context()))
+}
+
+func (s *Server) handleJudgePolicyGate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Enabled     bool   `json:"enabled"`
+		PolicyShard string `json:"policyShard"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	health, err := s.App.SetJudgePolicyGate(r.Context(), in.Enabled, in.PolicyShard)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"policyGate":  s.App.Judge.PolicyGateEnabled(),
+		"policyShard": s.App.Judge.PolicyShard(),
+		"judge":       health,
+	})
 }
 
 func (s *Server) handleJudgeSyncFacts(w http.ResponseWriter, r *http.Request) {

@@ -2,13 +2,16 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
+	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 func (s *Server) doorsManager() *doors.Manager {
@@ -135,4 +138,111 @@ func (s *Server) handleLogsSummary(w http.ResponseWriter, r *http.Request) {
 		"space": space,
 		"blogs": doors.GetOwnerLogStreamSummary(s.App.DB, space),
 	})
+}
+
+func (s *Server) handleDoorsAdd(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	if space == "" {
+		space = "brain"
+	}
+	var in struct {
+		Name        string   `json:"name"`
+		Value       string   `json:"value"`
+		Door        string   `json:"door"`
+		Kind        string   `json:"kind"`
+		Scope       []string `json:"scope"`
+		Top         bool     `json:"top"`
+		GrantMode   string   `json:"grantMode"`
+		VerifyCmd   string   `json:"verifyCmd"`
+		RecoverHint string   `json:"recoverHint"`
+		Why         string   `json:"why"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	valBytes := []byte(in.Value)
+	de, err := s.doorsManager().AddDoor(r.Context(), doors.AddDoorInput{
+		Vault:       space,
+		Name:        in.Name,
+		Value:       valBytes,
+		Door:        in.Door,
+		Kind:        in.Kind,
+		Scope:       in.Scope,
+		Top:         in.Top,
+		GrantMode:   in.GrantMode,
+		VerifyCmd:   in.VerifyCmd,
+		RecoverHint: in.RecoverHint,
+		Why:         in.Why,
+	})
+	core.ZeroBytes(valBytes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "door": de})
+}
+
+func (s *Server) handleDoorsUnlock(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	if space == "" {
+		space = "brain"
+	}
+	var in struct {
+		DoorName       string   `json:"doorName"`
+		Branch         string   `json:"branch"`
+		CallerPubHex   string   `json:"callerPubHex"`
+		RequestedScope []string `json:"requestedScope"`
+		ApprovalTicket string   `json:"approvalTicket"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := s.App.UnlockDoorGoverned(r.Context(), service.GovernedDoorUnlockRequest{
+		Space:          space,
+		Branch:         in.Branch,
+		Vault:          space,
+		DoorName:       in.DoorName,
+		CallerPubHex:   in.CallerPubHex,
+		RequestedScope: in.RequestedScope,
+		ApprovalTicket: in.ApprovalTicket,
+		ClientID:       "http",
+	})
+	if errors.Is(err, service.ErrDoorEscalatedPending) && res != nil {
+		writeJSON(w, http.StatusAccepted, res)
+		return
+	}
+	if err != nil {
+		if res != nil {
+			writeJSON(w, http.StatusForbidden, res)
+			return
+		}
+		writeErr(w, http.StatusForbidden, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDoorsHarvest(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	if space == "" {
+		space = "brain"
+	}
+	var in struct {
+		Branch string `json:"branch"`
+		DryRun bool   `json:"dryRun"`
+	}
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	rep, err := s.App.HarvestSpaceSecrets(r.Context(), space, in.Branch, in.DryRun)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "report": rep})
 }

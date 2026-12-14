@@ -41,7 +41,7 @@ func TestYAMLCommentPreservingASTHermesAndGoose(t *testing.T) {
 	}
 
 	hAfter, _ := os.ReadFile(hermesCfg)
-	for _, want := range []string{"# User Hermes settings comment", "# Keep existing sqlite server", "sqlite:", "nektar:", "--enable-market"} {
+	for _, want := range []string{"# User Hermes settings comment", "# Keep existing sqlite server", "sqlite:", "nektar-memory:", "--enable-market"} {
 		if !strings.Contains(string(hAfter), want) {
 			t.Fatalf("hermes YAML lost %q:\n%s", want, string(hAfter))
 		}

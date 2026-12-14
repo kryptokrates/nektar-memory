@@ -52,4 +52,25 @@ func TestOfflineILangHTTPEndpoints(t *testing.T) {
 	if w3.Code != http.StatusOK || !bytes.Contains(w3.Body.Bytes(), []byte(`"mode":"M6"`)) {
 		t.Fatalf("POST /v1/ilang/fv5 = %d: %s", w3.Code, w3.Body.String())
 	}
+
+	// 4. POST /v1/judge/policy-gate toggles RequireJudgeGate at runtime and persists to DB.
+	gateOnBody, _ := json.Marshal(map[string]any{"enabled": true, "policyShard": "finance"})
+	w4 := httptest.NewRecorder()
+	srv.ServeHTTP(w4, httptest.NewRequest(http.MethodPost, "/v1/judge/policy-gate", bytes.NewReader(gateOnBody)))
+	if w4.Code != http.StatusOK || !bytes.Contains(w4.Body.Bytes(), []byte(`"policyGate":true`)) || !bytes.Contains(w4.Body.Bytes(), []byte(`"policyShard":"finance"`)) {
+		t.Fatalf("POST /v1/judge/policy-gate (on) = %d: %s", w4.Code, w4.Body.String())
+	}
+	if !app.Judge.PolicyGateEnabled() || app.Judge.PolicyShard() != "finance" {
+		t.Fatalf("expected runtime PolicyGateEnabled=true shard=finance, got %v %q", app.Judge.PolicyGateEnabled(), app.Judge.PolicyShard())
+	}
+
+	gateOffBody, _ := json.Marshal(map[string]any{"enabled": false})
+	w5 := httptest.NewRecorder()
+	srv.ServeHTTP(w5, httptest.NewRequest(http.MethodPost, "/v1/judge/policy-gate", bytes.NewReader(gateOffBody)))
+	if w5.Code != http.StatusOK || !bytes.Contains(w5.Body.Bytes(), []byte(`"policyGate":false`)) {
+		t.Fatalf("POST /v1/judge/policy-gate (off) = %d: %s", w5.Code, w5.Body.String())
+	}
+	if app.Judge.PolicyGateEnabled() {
+		t.Fatalf("expected PolicyGateEnabled=false after toggle off")
+	}
 }

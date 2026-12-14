@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
@@ -113,6 +114,7 @@ type AdjudicateResponse struct {
 
 // Client speaks BRC-104 authenticated HTTP to an optional nektar Robot Judge sidecar.
 type Client struct {
+	mu                sync.RWMutex
 	baseURL           string
 	bearerToken       string
 	wallet            sdkwallet.Interface
@@ -162,7 +164,35 @@ func New(cfg Config) *Client {
 func (c *Client) Configured() bool { return c != nil && c.baseURL != "" }
 func (c *Client) BaseURL() string  { if c == nil { return "" }; return c.baseURL }
 func (c *Client) PolicyGateEnabled() bool {
-	return c != nil && c.requirePolicyGate
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.requirePolicyGate
+}
+
+func (c *Client) PolicyShard() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.policyShard
+}
+
+// SetPolicyGate updates the fail-closed Robot Judge gate state and optional policy shard at runtime.
+func (c *Client) SetPolicyGate(enabled bool, policyShard string) (bool, string) {
+	if c == nil {
+		return false, ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requirePolicyGate = enabled
+	if sh := strings.TrimSpace(policyShard); sh != "" {
+		c.policyShard = sh
+	}
+	return c.requirePolicyGate, c.policyShard
 }
 
 // Health probes the configured nektar Robot Judge endpoint without failing normal standalone workflows.
@@ -170,11 +200,15 @@ func (c *Client) Health(ctx context.Context) HealthStatus {
 	if c == nil || c.baseURL == "" {
 		return HealthStatus{Configured: false, Connected: false}
 	}
+	c.mu.RLock()
+	gate := c.requirePolicyGate
+	shard := c.policyShard
+	c.mu.RUnlock()
 	st := HealthStatus{
 		Configured:  true,
 		BaseURL:     c.baseURL,
-		PolicyGate:  c.requirePolicyGate,
-		PolicyShard: c.policyShard,
+		PolicyGate:  gate,
+		PolicyShard: shard,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/health", nil)
 	if err != nil {
@@ -287,7 +321,7 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 // Adjudicate submits a formal query atom to nektar's POST /v1/adjudicate endpoint.
 func (c *Client) Adjudicate(ctx context.Context, req AdjudicateRequest) (*AdjudicateResponse, error) {
 	if strings.TrimSpace(req.Shard) == "" {
-		req.Shard = c.policyShard
+		req.Shard = c.PolicyShard()
 	}
 	if req.KeyRing == nil && c.keyRing != nil {
 		req.KeyRing = c.keyRing
@@ -304,7 +338,14 @@ func (c *Client) Adjudicate(ctx context.Context, req AdjudicateRequest) (*Adjudi
 // When RequirePolicyGate is false, returns (nil, nil) immediately.
 // When RequirePolicyGate is true, proceeds ONLY when nektar returns verdict == "PROVEN".
 func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target string) (*AdjudicateResponse, error) {
-	if c == nil || !c.requirePolicyGate {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.RLock()
+	gateEnabled := c.requirePolicyGate
+	polShard := c.policyShard
+	c.mu.RUnlock()
+	if !gateEnabled {
 		return nil, nil
 	}
 	if c.baseURL == "" {
@@ -313,7 +354,7 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 	pred := "allow_" + sanitizeAtomIdent(op)
 	qAtom := fmt.Sprintf("%s(%q, %q, %q)", pred, actor, space, target)
 	res, err := c.Adjudicate(ctx, AdjudicateRequest{
-		Shard:     c.policyShard,
+		Shard:     polShard,
 		QueryAtom: qAtom,
 		ContextAttrs: map[string]string{
 			"memory_op":     op,
@@ -367,6 +408,123 @@ func (c *Client) StepAutomaton(ctx context.Context, automatonID, symbol, commitH
 		return res.Steps[len(res.Steps)-1].TxID, nil
 	}
 	return "", nil
+}
+
+// DoorAdjudicateRequest carries raw, zero-trusted-boolean evidence to the Robot Judge's
+// POST /v1/doors/adjudicate gate (Fix #1 + Fix #2). The Judge recomputes `Top || IsTopDoorKind`,
+// `NextNamesDoor`, `DoorScopeSatisfied`, ECDSA signature validity against its pinned Owner key,
+// and the monotonic `handoff_seq` floor server-side.
+type DoorAdjudicateRequest struct {
+	Shard             string   `json:"shard,omitempty"`
+	Space             string   `json:"space"`
+	Vault             string   `json:"vault"`
+	CallerPubHex      string   `json:"callerPubHex"`
+	OwnerPubHex       string   `json:"ownerPubHex,omitempty"` // Pinned on first operator-authenticated bootstrap; never overrides pinned key!
+	DoorName          string   `json:"doorName"`
+	DoorTarget        string   `json:"doorTarget,omitempty"`
+	DoorKind          string   `json:"doorKind"`
+	DoorScope         []string `json:"doorScope,omitempty"`
+	GrantMode         string   `json:"grantMode,omitempty"`
+	Top               bool     `json:"top,omitempty"`
+	RequestedScope    []string `json:"requestedScope,omitempty"`
+	RawProgressBlock  string   `json:"rawProgressBlock"`
+	RevocationSMTRoot string   `json:"revocationSmtRoot"`
+	ApprovalTicket    string   `json:"approvalTicket,omitempty"`
+	EscalationID      string   `json:"escalationId,omitempty"`
+}
+
+// DoorAdjudicateResponse reports the Robot Judge's formal door verdict (`PROVEN` | `DENIED` | `ESCALATED_PENDING_APPROVAL`).
+type DoorAdjudicateResponse struct {
+	Verdict        string                   `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
+	Status         string                   `json:"status,omitempty"`
+	Code           string                   `json:"code,omitempty"`
+	ReceiptToken   string                   `json:"receiptToken,omitempty"`
+	VerifyURL      string                   `json:"verifyUrl,omitempty"`
+	Reason         string                   `json:"reason,omitempty"`
+	EscalationID   string                   `json:"escalationId,omitempty"`
+	EscalationKind string                   `json:"escalationKind,omitempty"`
+	ExpiresAt      int64                    `json:"expiresAt,omitempty"`
+	ApprovalTicket string                   `json:"approvalTicket,omitempty"`
+	HandoffSeq     uint64                   `json:"handoffSeq,omitempty"`
+	Failure        *core.FailurePresentation `json:"failure,omitempty"`
+}
+
+// AdjudicateDoorUnlock calls POST /v1/doors/adjudicate on the Robot Judge (fail-closed on network/HTTP error;
+// decodes structured `DENIED` 403 and `ESCALATED_PENDING_APPROVAL` 202 payloads cleanly).
+func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateRequest) (*DoorAdjudicateResponse, error) {
+	if c == nil || c.baseURL == "" {
+		return nil, errors.New("judgebridge: nektar Robot Judge URL is not configured — door unlock requires active Robot Judge (fail-closed)")
+	}
+	if strings.TrimSpace(req.Shard) == "" {
+		req.Shard = c.PolicyShard()
+	}
+	bodyBytes, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	fullURL := c.baseURL + "/v1/doors/adjudicate"
+	var resp *http.Response
+	if c.authClient != nil && c.bearerToken == "" {
+		resp, err = c.authClient.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
+			Method:  http.MethodPost,
+			Headers: map[string]string{"Content-Type": "application/json"},
+			Body:    bodyBytes,
+		})
+	} else {
+		httpReq, rErr := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(bodyBytes))
+		if rErr != nil {
+			return nil, rErr
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if c.bearerToken != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+c.bearerToken)
+		}
+		resp, err = c.httpClient.Do(httpReq)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("judgebridge: POST /v1/doors/adjudicate unreachable (fail-closed): %w", err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	var out DoorAdjudicateResponse
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return &out, nil
+	case http.StatusAccepted:
+		if out.Verdict == "" {
+			out.Verdict = "ESCALATED_PENDING_APPROVAL"
+		}
+		return &out, nil
+	default:
+		if out.Verdict == "" {
+			out.Verdict = "DENIED"
+		}
+		msg := strings.TrimSpace(out.Reason)
+		if msg == "" {
+			msg = strings.TrimSpace(string(raw))
+		}
+		return &out, fmt.Errorf("judgebridge: door unlock %s (HTTP %d): %s", out.Verdict, resp.StatusCode, msg)
+	}
+}
+
+// AdvanceDoorHandoffSeq monotonically ratchets the Robot Judge's anti-replay `handoff_seq` floor
+// (and pins `ownerPubHex` on operator-authenticated calls when not yet pinned).
+func (c *Client) AdvanceDoorHandoffSeq(ctx context.Context, space string, minSeq uint64, ownerPubHex string) error {
+	if c == nil || c.baseURL == "" {
+		return nil
+	}
+	return c.doJSON(ctx, http.MethodPost, "/v1/doors/handoff-seq/advance", map[string]any{
+		"space":       strings.ToLower(strings.TrimSpace(space)),
+		"minSeq":      minSeq,
+		"ownerPubHex": strings.ToLower(strings.TrimSpace(ownerPubHex)),
+	}, nil)
 }
 
 func sanitizeAtomIdent(s string) string {

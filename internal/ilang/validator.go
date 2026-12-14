@@ -32,7 +32,7 @@ var (
 	reChainBracket  = regexp.MustCompile(`\[([A-Z]{2,8}|[∂Σλφ∇ξζθΔμΩ])(?:\:([^|\]]+))?(?:\|([^\]]*))?\]`)
 )
 
-// knownDirectives lists canonical v5.0 block directive heads from ilang-spec.
+// knownDirectives lists canonical v5.0 & Mem-Forever v3.4 block directive heads.
 var knownDirectives = map[string]bool{
 	"GENE": true, "OBJECTIVE": true, "BOUNDARY": true, "UNTRUSTED": true,
 	"RULE": true, "FALLBACK": true, "JUDGE": true, "PROGRESS": true,
@@ -40,6 +40,8 @@ var knownDirectives = map[string]bool{
 	"ACCEPTANCE": true, "PROOF": true, "NOTE": true, "SCOPE": true,
 	"CONTEXT": true, "INPUT": true, "OUTPUT": true, "TASK": true,
 	"POLICY": true, "HANDOFF": true, "SOUL": true, "CHAIN": true,
+	"STATE": true, "FACT": true, "DECIDE": true, "LESSON": true,
+	"EVIDENCE": true, "EVENT": true, "ACTIVATE": true,
 }
 
 // Validate runs 100% offline deterministic syntax, canon-lexicon, ::JUDGE f_v5, and ::PROGRESS checks.

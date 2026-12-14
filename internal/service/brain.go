@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
@@ -27,13 +28,16 @@ type BrainSyncResult struct {
 
 // SessionBootPacket holds the compact ~400-token iLang brain context injected at session start across all docked clients.
 type SessionBootPacket struct {
-	Space           string               `json:"space"`
-	ApproxTokens    int                  `json:"approxTokens"`
-	Bytes           int                  `json:"bytes"`
-	Progress        *ilang.ProgressEntry `json:"progress,omitempty"`
-	IncludedPaths   []string             `json:"includedPaths,omitempty"`
-	WithheldLocked  int                  `json:"withheldLocked,omitempty"`
-	BootMarkdown    string               `json:"bootMarkdown"`
+	Space             string               `json:"space"`
+	ApproxTokens      int                  `json:"approxTokens"`
+	Bytes             int                  `json:"bytes"`
+	Progress          *ilang.ProgressEntry `json:"progress,omitempty"`
+	HandoffOwnerValid bool                 `json:"handoffOwnerValid"`
+	HandoffSeq        uint64               `json:"handoffSeq,omitempty"`
+	OwnerPubHex       string               `json:"ownerPubHex,omitempty"`
+	IncludedPaths     []string             `json:"includedPaths,omitempty"`
+	WithheldLocked    int                  `json:"withheldLocked,omitempty"`
+	BootMarkdown      string               `json:"bootMarkdown"`
 }
 
 // HandoffCommitResult reports deterministic review, commit, and verifiable receipt stamping of handoff/CURRENT.md.
@@ -155,6 +159,7 @@ func (a *App) BuildSessionBootPacket(ctx context.Context, space string, maxBytes
 	pkt := &SessionBootPacket{
 		Space:          targetSpace,
 		WithheldLocked: withheldLocked,
+		OwnerPubHex:    a.OwnerProvenancePubHex(ctx),
 	}
 	b.WriteString(fmt.Sprintf("<!-- nektar-memory boot packet | space=%s | locked_withheld=%d -->\n", targetSpace, withheldLocked))
 
@@ -166,6 +171,14 @@ func (a *App) BuildSessionBootPacket(ctx context.Context, space string, maxBytes
 		if p == mdsync.BrainHandoffPath {
 			if prog := ilang.LatestProgress(txt); prog != nil {
 				pkt.Progress = prog
+				if parsedProg, pErr := core.ParseHandoffProgressBlock(prog.Raw); pErr == nil {
+					pkt.HandoffSeq = parsedProg.HandoffSeq
+					if pkt.OwnerPubHex != "" {
+						if _, vErr := core.VerifyFreshSignedHandoffProgress(pkt.OwnerPubHex, targetSpace, prog.Raw, a.GetHandoffSeqFloor(targetSpace), 0); vErr == nil {
+							pkt.HandoffOwnerValid = true
+						}
+					}
+				}
 			}
 		}
 		section := fmt.Sprintf("### %s\n%s\n\n", p, strings.TrimSpace(txt))
@@ -255,6 +268,16 @@ func (a *App) ReviewAndCommitHandoff(
 	clientID, space, branch, candidateMD string,
 	acceptForOwner, autoAnchor bool,
 ) (*HandoffCommitResult, error) {
+	return a.ReviewAndCommitHandoffExt(ctx, clientID, space, branch, candidateMD, false, acceptForOwner, autoAnchor)
+}
+
+// ReviewAndCommitHandoffExt supports `--overlay` partial block merging alongside full provenance,
+// ::BOUNDARY, and monotonic `handoff_seq` replay enforcement.
+func (a *App) ReviewAndCommitHandoffExt(
+	ctx context.Context,
+	clientID, space, branch, candidateMD string,
+	overlay, acceptForOwner, autoAnchor bool,
+) (*HandoffCommitResult, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
 		targetSpace = memengine.PersonalSpace
@@ -263,22 +286,14 @@ func (a *App) ReviewAndCommitHandoff(
 		branch = "main"
 	}
 
-	// Load latest committed handoff/CURRENT.md (if any) for block-by-block comparison.
-	currentMD := ""
-	if recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
-		Shard:                targetSpace,
-		Branch:               branch,
-		Limit:                40,
-		AllowUnanchoredDraft: true,
-		Principal:            memengine.OwnerPrincipal(),
-	}); err == nil {
-		files, _ := reconstructSpaceFiles(recalled)
-		if txt, ok := lookupCaseInsensitive(files, mdsync.BrainHandoffPath); ok {
-			currentMD = txt
-		}
-	}
-
-	rev, err := mdsync.ReviewHandoffCandidate(currentMD, candidateMD)
+	currentMD, soulBounds, _ := a.loadSpaceContextForProvenance(ctx, targetSpace, branch, mdsync.BrainHandoffPath)
+	rev, err := mdsync.ReviewHandoffCandidateExt(currentMD, candidateMD, mdsync.HandoffReviewOpts{
+		Space:           targetSpace,
+		OwnerPubHex:     a.OwnerProvenancePubHex(ctx),
+		MinHandoffSeq:   a.GetHandoffSeqFloor(targetSpace),
+		ExtraBoundaries: soulBounds,
+		Overlay:         overlay,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -291,11 +306,15 @@ func (a *App) ReviewAndCommitHandoff(
 		return out, nil
 	}
 
+	commitMD := candidateMD
+	if strings.TrimSpace(rev.MergedMarkdown) != "" {
+		commitMD = rev.MergedMarkdown
+	}
 	remRes, err := a.Remember(ctx, clientID, memengine.RememberInput{
 		Shard:         targetSpace,
 		Branch:        branch,
 		Path:          mdsync.BrainHandoffPath,
-		Text:          candidateMD,
+		Text:          commitMD,
 		CommitMessage: "handoff: update CURRENT.md (verified ::PROGRESS)",
 		Level:         memengine.DefaultPrivateNoteLevel,
 		AutoAnchor:    autoAnchor,

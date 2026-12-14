@@ -16,6 +16,7 @@ import (
 	"github.com/kryptokrates/nektar-core/backup"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/discovery"
 	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/guard"
@@ -127,11 +128,27 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	bus := eventbus.New()
 	grace := extract.NewGraceQueue(extract.AutoCaptureUndoGraceWindow)
 
+	app := &App{
+		DataDir: dataDir,
+		Network: netName,
+		DB:      db,
+		Port:    port,
+		Index:   idx,
+		Grace:   grace,
+		Bus:     bus,
+		Objects: objStore,
+		watches: make(map[string]context.CancelFunc),
+	}
+
 	eng, err := memengine.New(db, port, bstack.NewGroupRegistry(), objStore, memengine.Config{
 		VerifyBaseURL: cfg.VerifyBaseURL,
 		ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
 		EventBus:      bus,
 		Hooks: memengine.Hooks{
+			CheckRememberConsistency: func(hctx context.Context, in memengine.RememberInput, _ []core.RefinementEdge) error {
+				cp := in
+				return app.checkAndNormalizeBrainWrite(hctx, &cp)
+			},
 			AfterRemember: func(hctx context.Context, rec store.FragmentRecord, plaintext []byte) {
 				_ = idx.IndexFragment(hctx, rec.Shard, rec.Seq, rec.Level, rec.Path, string(plaintext))
 			},
@@ -143,13 +160,32 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, fmt.Errorf("service: open memengine: %w", err)
 	}
 	eng.SetAnchorHoldCheck(grace.IsNoteHeldFromAnchor)
+	app.Engine = eng
+
+	const judgePolicyGateKVKey = "judge_policy_gate_v1"
+	reqGate := cfg.RequireJudgeGate
+	polShard := strings.TrimSpace(cfg.JudgePolicyShard)
+	if db != nil {
+		var saved struct {
+			Enabled     bool   `json:"enabled"`
+			PolicyShard string `json:"policyShard,omitempty"`
+		}
+		if ok, gErr := db.GetJSON(judgePolicyGateKVKey, &saved); gErr == nil && ok {
+			if !reqGate {
+				reqGate = saved.Enabled
+			}
+			if polShard == "" && strings.TrimSpace(saved.PolicyShard) != "" {
+				polShard = strings.TrimSpace(saved.PolicyShard)
+			}
+		}
+	}
 
 	judge := judgebridge.New(judgebridge.Config{
 		BaseURL:           cfg.JudgeURL,
 		BearerToken:       cfg.JudgeBearerToken,
 		Wallet:            port.WalletInterface(),
-		RequirePolicyGate: cfg.RequireJudgeGate,
-		PolicyShard:       cfg.JudgePolicyShard,
+		RequirePolicyGate: reqGate,
+		PolicyShard:       polShard,
 		Network:           netName,
 	})
 
@@ -160,21 +196,28 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		DataDir: dataDir,
 	})
 
-	return &App{
-		DataDir:   dataDir,
-		Network:   netName,
-		DB:        db,
-		Port:      port,
-		Engine:    eng,
-		Index:     idx,
-		Grace:     grace,
-		Judge:     judge,
-		Backup:    bakMgr,
-		Discovery: disc,
-		Bus:       bus,
-		Objects:   objStore,
-		watches:   make(map[string]context.CancelFunc),
-	}, nil
+	app.Judge = judge
+	app.Backup = bakMgr
+	app.Discovery = disc
+	return app, nil
+}
+
+// SetJudgePolicyGate toggles the fail-closed Robot Judge write/unseal/export gate at runtime
+// and persists the setting in SQLite so it survives daemon restarts.
+func (a *App) SetJudgePolicyGate(ctx context.Context, enabled bool, policyShard string) (judgebridge.HealthStatus, error) {
+	if a == nil || a.Judge == nil {
+		return judgebridge.HealthStatus{}, errors.New("service: judge client unavailable")
+	}
+	en, sh := a.Judge.SetPolicyGate(enabled, policyShard)
+	if a.DB != nil {
+		if err := a.DB.SetJSON("judge_policy_gate_v1", map[string]any{
+			"enabled":     en,
+			"policyShard": sh,
+		}); err != nil {
+			return judgebridge.HealthStatus{}, fmt.Errorf("service: persist judge policy gate: %w", err)
+		}
+	}
+	return a.Judge.Health(ctx), nil
 }
 
 // Close cleanly shuts down watchers, backup manager, engine, chain port, and SQLite DB.
@@ -327,6 +370,9 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		in.Shard = memengine.PersonalSpace
 	}
 	in.Level = memengine.ResolveUserNoteLevel(in.Level, in.Public, in.BorgGroup, in.Level >= memengine.LockedNoteLevel)
+	if err := a.checkAndNormalizeBrainWrite(ctx, &in); err != nil {
+		return nil, err
+	}
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 		actor := strings.TrimSpace(clientID)
 		if actor == "" {

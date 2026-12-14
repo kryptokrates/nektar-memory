@@ -586,9 +586,38 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 	}
 }
 
+func isSubagentHookEvent(ev *agenthooks.Event) bool {
+	if strings.TrimSpace(os.Getenv("NEKTAR_SUBAGENT")) == "1" {
+		return true
+	}
+	if ev == nil {
+		return false
+	}
+	sid := strings.ToLower(strings.TrimSpace(ev.Session.ID))
+	return strings.HasPrefix(sid, "subagent-") || strings.HasPrefix(sid, "sub-") || strings.HasPrefix(sid, "cron-")
+}
+
+func extractLatestProgressLineFromNotes(notes []PrefetchNote) string {
+	latest := ""
+	for _, n := range notes {
+		inFence := false
+		for _, rawLine := range strings.Split(strings.ReplaceAll(n.Text, "\r\n", "\n"), "\n") {
+			t := strings.TrimSpace(rawLine)
+			if strings.HasPrefix(t, "```") {
+				inFence = !inFence
+				continue
+			}
+			if !inFence && strings.HasPrefix(t, "::PROGRESS{") && strings.HasSuffix(t, "}") {
+				latest = t
+			}
+		}
+	}
+	return latest
+}
+
 func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactEvent) error {
 	return func(ctx context.Context, e *agenthooks.CompactEvent) error {
-		if b == nil || e.Backfilled {
+		if b == nil || e.Backfilled || isSubagentHookEvent(&e.Event) {
 			return nil
 		}
 		tCtx, cancel := context.WithTimeout(ctx, DefaultPostHookTimeout)
@@ -597,15 +626,35 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
 		space := b.ResolveSpaceForCWD(cwd)
 		cleanInst, hadSecret, _ := RedactAndClassifyBytes(tCtx, []byte(e.Instructions))
+
+		// Preserve active `::PROGRESS{...}` verbatim across context compaction!
+		progressLine := ""
+		if pf, pfErr := b.Prefetch(tCtx, PrefetchRequest{
+			ClientID: clientID,
+			Space:    space,
+			Query:    "::PROGRESS",
+			Limit:    8,
+		}); pfErr == nil && pf != nil {
+			progressLine = extractLatestProgressLineFromNotes(pf.Notes)
+		}
+		outPayload := cleanInst
+		summary := "PreCompact checkpoint (" + firstNonEmptyStr(e.Trigger, "auto") + ")"
+		if progressLine != "" {
+			if len(outPayload) > 0 {
+				outPayload = append(outPayload, '\n')
+			}
+			outPayload = append(outPayload, []byte("[PRESERVED_PROGRESS] "+progressLine)...)
+			summary += " — preserved " + progressLine
+		}
 		_, _ = b.AppendTrace(tCtx, memory.AppendTraceInput{
 			Space:       space,
 			SessionID:   sessionID,
 			Client:      "dock:" + clientID,
 			EventKind:   core.TraceEventPreCompact,
 			InputBytes:  []byte(e.Trigger),
-			OutputBytes: cleanInst,
+			OutputBytes: outPayload,
 			HasSecret:   hadSecret,
-			Summary:     "PreCompact checkpoint (" + firstNonEmptyStr(e.Trigger, "auto") + ")",
+			Summary:     summary,
 		})
 		return nil
 	}
@@ -613,7 +662,8 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 
 func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (agenthooks.StopDecision, error) {
 	return func(ctx context.Context, e *agenthooks.StopEvent) (agenthooks.StopDecision, error) {
-		if b == nil || e.Backfilled {
+		// Subagent Read-Only Fence: subagents and cron workers NEVER auto-mutate the Owner's Space on Stop!
+		if b == nil || e.Backfilled || isSubagentHookEvent(&e.Event) {
 			return agenthooks.Finish(), nil
 		}
 		tCtx, cancel := context.WithTimeout(ctx, DefaultPostHookTimeout)

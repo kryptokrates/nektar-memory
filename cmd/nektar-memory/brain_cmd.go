@@ -6,16 +6,23 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/kryptokrates/nektar-core/memengine"
+
+	"github.com/kryptokrates/nektar-memory/internal/extract"
+	"github.com/kryptokrates/nektar-memory/internal/gitremote"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 )
 
 func cmdBrain(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nektar-memory brain <init|check|boot|handoff|export-git|import-git> [flags]")
+		return errors.New("usage: nektar-memory brain <init|check|boot|handoff|sign-handoff|handoff-close|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -28,12 +35,26 @@ func cmdBrain(args []string) error {
 		return cmdBrainBoot(rest)
 	case "handoff":
 		return cmdBrainHandoff(rest)
+	case "sign-handoff":
+		return cmdBrainSignHandoff(rest)
+	case "handoff-close":
+		return cmdBrainHandoffClose(rest)
+	case "turn-sync":
+		return cmdBrainTurnSync(rest)
+	case "import":
+		return cmdBrainQuarantineImport(rest)
+	case "remote-check":
+		return cmdBrainRemoteCheck(rest)
+	case "pre-push-check":
+		return cmdBrainPrePushCheck(rest)
+	case "install-push-guard":
+		return cmdBrainInstallPushGuard(rest)
 	case "export-git":
 		return cmdBrainExportGit(rest)
 	case "import-git":
 		return cmdBrainImportGit(rest)
 	default:
-		return fmt.Errorf("unknown brain subcommand %q (expected init|check|boot|handoff|export-git|import-git)", sub)
+		return fmt.Errorf("unknown brain subcommand %q", sub)
 	}
 }
 
@@ -113,6 +134,8 @@ func cmdBrainHandoff(args []string) error {
 	space := fs.String("space", "", "Space name")
 	branch := fs.String("branch", "main", "Branch name")
 	filePath := fs.String("file", "handoff/CURRENT.md", "Candidate handoff Markdown file")
+	overlay := fs.Bool("overlay", false, "Overlay partial blocks onto existing handoff/CURRENT.md by identifier")
+	outPath := fs.String("out", "", "Optional output file for merged --overlay candidate")
 	acceptOwner := fs.Bool("accept-for-owner", false, "Explicitly accept a for_owner review")
 	anchor := fs.Bool("anchor", false, "Anchor handoff milestone on BSV immediately")
 	if err := fs.Parse(args); err != nil {
@@ -128,7 +151,226 @@ func cmdBrainHandoff(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	res, err := app.ReviewAndCommitHandoff(ctx, "cli", *space, *branch, string(raw), *acceptOwner, *anchor)
+	res, err := app.ReviewAndCommitHandoffExt(ctx, "cli", *space, *branch, string(raw), *overlay, *acceptOwner, *anchor)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*outPath) != "" && res.Review != nil && res.Review.MergedMarkdown != "" {
+		_ = os.WriteFile(*outPath, []byte(res.Review.MergedMarkdown), 0o600)
+	}
+	return printJSON(res)
+}
+
+func cmdBrainSignHandoff(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain sign-handoff", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	space := fs.String("space", "", "Space name")
+	branch := fs.String("branch", "main", "Branch name")
+	filePath := fs.String("file", "", "Optional local handoff/CURRENT.md or soul/soul.md file to sign and update in place")
+	scope := fs.String("scope", "", "Optional task scope tags (e.g. deploy,db)")
+	ttlHours := fs.Int("ttl-hours", 168, "Signature freshness window in hours (default 168 = 7d)")
+	anchor := fs.Bool("anchor", false, "Anchor immediately")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var md string
+	if strings.TrimSpace(*filePath) != "" {
+		b, err := os.ReadFile(*filePath)
+		if err != nil {
+			return err
+		}
+		md = string(b)
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	res, err := app.SignAndCommitHandoff(ctx, *space, *branch, md, *scope, time.Duration(*ttlHours)*time.Hour, *anchor)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*filePath) != "" && res.SignedMD != "" {
+		_ = os.WriteFile(*filePath, []byte(res.SignedMD), 0o600)
+	}
+	return printJSON(res)
+}
+
+func cmdBrainHandoffClose(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain handoff-close", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	space := fs.String("space", "", "Space name")
+	branch := fs.String("branch", "main", "Branch name")
+	slug := fs.String("slug", "", "Archive filename slug")
+	nextTask := fs.String("task", "", "Initial next task for fresh CURRENT.md")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	res, err := app.CloseAndArchiveHandoff(ctx, *space, *branch, *slug, *nextTask)
+	if err != nil {
+		return err
+	}
+	return printJSON(res)
+}
+
+func cmdBrainTurnSync(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain turn-sync", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	dir := fs.String("dir", "", "Optional local brain directory (appends verbatim turn to log/YYYY-MM-DD.md)")
+	space := fs.String("space", "", "Target Space name (derived from -dir if omitted)")
+	branch := fs.String("branch", "main", "Branch name")
+	role := fs.String("role", "owner", "Speaker role: owner | agent")
+	kind := fs.String("kind", "turn", "Entry kind: turn | decision | lesson | note | memory_write")
+	client := fs.String("client", "hermes", "Client identifier for access log")
+	textFlag := fs.String("text", "", "Verbatim text (reads stdin when empty or '-')")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rawText := strings.TrimSpace(*textFlag)
+	if rawText == "" || rawText == "-" {
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
+		if err != nil {
+			return fmt.Errorf("brain turn-sync: read stdin: %w", err)
+		}
+		rawText = strings.TrimSpace(string(b))
+	}
+	if rawText == "" {
+		return printJSON(map[string]any{"ok": true, "skipped": "empty"})
+	}
+	targetSpace := strings.TrimSpace(*space)
+	if targetSpace == "" && strings.TrimSpace(*dir) != "" {
+		targetSpace = mdsync.DeriveProjectMemoryName(*dir)
+	}
+	if targetSpace == "" {
+		targetSpace = memengine.PersonalSpace
+	}
+
+	now := time.Now().UTC()
+	logRel := fmt.Sprintf("log/%s.md", now.Format("2006-01-02"))
+	speaker := strings.ToLower(strings.TrimSpace(*role))
+	if speaker == "" {
+		speaker = "owner"
+	}
+	k := strings.ToLower(strings.TrimSpace(*kind))
+	if k == "" {
+		k = "turn"
+	}
+	logEntry := fmt.Sprintf("- `%s` [%s/%s] %s\n", now.Format("15:04:05Z"), speaker, k, strings.ReplaceAll(rawText, "\r\n", "\n"))
+
+	if d := strings.TrimSpace(*dir); d != "" {
+		logAbs := filepath.Join(d, filepath.FromSlash(logRel))
+		if err := os.MkdirAll(filepath.Dir(logAbs), 0o700); err != nil {
+			return fmt.Errorf("brain turn-sync: mkdir log: %w", err)
+		}
+		f, err := os.OpenFile(logAbs, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return fmt.Errorf("brain turn-sync: open log: %w", err)
+		}
+		_, wErr := f.WriteString(logEntry)
+		cErr := f.Close()
+		if wErr != nil {
+			return wErr
+		}
+		if cErr != nil {
+			return cErr
+		}
+	}
+
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+
+	// Persist verbatim log line encrypted at Locked CLKA Level 80 (never leaked to external agents or shareable clones).
+	logRes, err := app.Remember(ctx, strings.TrimSpace(*client), memengine.RememberInput{
+		Shard:         targetSpace,
+		Branch:        *branch,
+		Path:          logRel,
+		Text:          strings.TrimSpace(logEntry),
+		CommitMessage: fmt.Sprintf("log(%s/%s): %s", speaker, k, now.Format("15:04:05Z")),
+		Level:         memengine.LockedNoteLevel,
+		Class:         "log",
+	})
+	if err != nil {
+		return err
+	}
+
+	// For owner turns, extract explicit zero-LLM directives (e.g. "remember that...", "always...", "never...").
+	var captured []map[string]any
+	if speaker == "owner" && k == "turn" {
+		directives := extract.ExtractDirectives(rawText, targetSpace)
+		for _, d := range directives {
+			lvl := d.Level
+			if lvl <= 0 {
+				lvl = memengine.DefaultPrivateNoteLevel
+			}
+			dSpace := targetSpace
+			if d.Space != "" && d.Space != extract.PersonalSpace {
+				dSpace = d.Space
+			}
+			dRes, dErr := app.Remember(ctx, strings.TrimSpace(*client), memengine.RememberInput{
+				Shard:         dSpace,
+				Branch:        *branch,
+				Path:          "memory/directives.md",
+				Text:          d.Text,
+				CommitMessage: fmt.Sprintf("directive(%s): auto-capture", d.Kind),
+				Level:         lvl,
+				Class:         d.Class,
+			})
+			if dErr == nil && dRes != nil {
+				captured = append(captured, map[string]any{
+					"space":  dSpace,
+					"seq":    dRes.Seq,
+					"kind":   d.Kind,
+					"locked": d.Locked,
+				})
+			}
+		}
+	}
+
+	return printJSON(map[string]any{
+		"ok":                 true,
+		"space":              targetSpace,
+		"logPath":            logRel,
+		"logSeq":             logRes.Seq,
+		"directivesCaptured": len(captured),
+		"directives":         captured,
+	})
+}
+
+func cmdBrainQuarantineImport(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain import", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	src := fs.String("src", "", "Source file or directory to quarantine-import (required)")
+	from := fs.String("from", "", "External brain source label (required)")
+	space := fs.String("space", "", "Target Space name")
+	branch := fs.String("branch", "main", "Branch name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*src) == "" || strings.TrimSpace(*from) == "" {
+		return errors.New("brain import requires -src <path> and -from <name>")
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	res, err := app.ImportQuarantinedBrain(ctx, *src, *from, *space, *branch)
 	if err != nil {
 		return err
 	}
@@ -183,6 +425,53 @@ func cmdBrainImportGit(args []string) error {
 		return err
 	}
 	return printJSON(res)
+}
+
+func cmdBrainRemoteCheck(args []string) error {
+	fs := flag.NewFlagSet("brain remote-check", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	remote := fs.String("remote", "origin", "Git remote name")
+	remoteURL := fs.String("url", "", "Optional explicit remote URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rep, err := gitremote.CheckRemoteVisibility(context.Background(), nil, *dir, *remote, *remoteURL)
+	if rep != nil {
+		_ = printJSON(rep)
+	}
+	return err
+}
+
+func cmdBrainPrePushCheck(args []string) error {
+	fs := flag.NewFlagSet("brain pre-push-check", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	remote := fs.String("remote", "origin", "Git remote name")
+	remoteURL := fs.String("url", "", "Optional explicit remote URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var stdin *os.File
+	if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
+		stdin = os.Stdin
+	}
+	rep, err := gitremote.PrePushCheckRepo(context.Background(), nil, *dir, *remote, *remoteURL, stdin)
+	if rep != nil {
+		_ = printJSON(rep)
+	}
+	return err
+}
+
+func cmdBrainInstallPushGuard(args []string) error {
+	fs := flag.NewFlagSet("brain install-push-guard", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	hookPath, err := gitremote.InstallPrePushGuardHook(*dir, "")
+	if err != nil {
+		return err
+	}
+	return printJSON(map[string]any{"ok": true, "hookPath": hookPath})
 }
 
 func cmdILang(args []string) error {

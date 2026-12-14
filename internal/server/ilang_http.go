@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 )
@@ -121,6 +122,7 @@ func (s *Server) handleBrainHandoffReview(w http.ResponseWriter, r *http.Request
 		Space          string `json:"space"`
 		Branch         string `json:"branch"`
 		Candidate      string `json:"candidate"`
+		Overlay        bool   `json:"overlay"`
 		AcceptForOwner bool   `json:"acceptForOwner"`
 		AutoAnchor     bool   `json:"autoAnchor"`
 	}
@@ -128,9 +130,53 @@ func (s *Server) handleBrainHandoffReview(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.App.ReviewAndCommitHandoff(r.Context(), "http", body.Space, body.Branch, body.Candidate, body.AcceptForOwner, body.AutoAnchor)
+	res, err := s.App.ReviewAndCommitHandoffExt(r.Context(), "http", body.Space, body.Branch, body.Candidate, body.Overlay, body.AcceptForOwner, body.AutoAnchor)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleBrainSignHandoff(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Space      string `json:"space"`
+		Branch     string `json:"branch"`
+		Markdown   string `json:"markdown"`
+		Scope      string `json:"scope"`
+		TTLHours   int    `json:"ttlHours"`
+		AutoAnchor bool   `json:"autoAnchor"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var ttl time.Duration
+	if body.TTLHours > 0 {
+		ttl = time.Duration(body.TTLHours) * time.Hour
+	}
+	res, err := s.App.SignAndCommitHandoff(r.Context(), body.Space, body.Branch, body.Markdown, body.Scope, ttl, body.AutoAnchor)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleBrainHandoffClose(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Space    string `json:"space"`
+		Branch   string `json:"branch"`
+		Slug     string `json:"slug"`
+		NextTask string `json:"nextTask"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := s.App.CloseAndArchiveHandoff(r.Context(), body.Space, body.Branch, body.Slug, body.NextTask)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

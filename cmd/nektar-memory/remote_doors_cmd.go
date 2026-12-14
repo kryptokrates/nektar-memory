@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/gitremote"
@@ -116,24 +120,153 @@ func copyBinaryFile(src, dst string) error {
 
 func cmdDoors(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nektar-memory doors <import|status|enroll-device|unlock|revoke-device> [flags]")
+		return errors.New("usage: nektar-memory doors <add|import|import-dir|harvest|status|enroll-device|unlock|otp|verify|revoke-device> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
 	switch sub {
+	case "add":
+		return cmdDoorsAdd(rest)
 	case "import":
 		return cmdDoorsImport(rest)
+	case "import-dir":
+		return cmdDoorsImportDir(rest)
+	case "harvest":
+		return cmdDoorsHarvest(rest)
 	case "status":
 		return cmdDoorsStatus(rest)
 	case "enroll-device":
 		return cmdDoorsEnrollDevice(rest)
 	case "unlock":
 		return cmdDoorsUnlock(rest)
+	case "otp":
+		return cmdDoorsOTP(rest)
+	case "verify":
+		return cmdDoorsVerify(rest)
 	case "revoke-device":
 		return cmdDoorsRevokeDevice(rest)
 	default:
-		return fmt.Errorf("unknown doors subcommand %q (expected import|status|enroll-device|unlock|revoke-device)", sub)
+		return fmt.Errorf("unknown doors subcommand %q (expected add|import|import-dir|harvest|status|enroll-device|unlock|otp|verify|revoke-device)", sub)
 	}
+}
+
+func cmdDoorsHarvest(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("doors harvest", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	vault := fs.String("vault", "brain", "Target bsecret vault name")
+	dir := fs.String("dir", "", "Local Mem-Forever / Nektar brain directory to harvest (if empty, harvests committed Space notes in SQLite)")
+	space := fs.String("space", "", "Space name when harvesting committed Space notes without -dir")
+	branch := fs.String("branch", "main", "Branch name when harvesting committed Space notes")
+	dryRun := fs.Bool("dry-run", false, "Preview secrets to harvest without writing bsecret:// or modifying files")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	if strings.TrimSpace(*dir) == "" && strings.TrimSpace(*space) != "" {
+		rep, hErr := app.HarvestSpaceSecrets(ctx, *space, *branch, *dryRun)
+		if hErr != nil {
+			return hErr
+		}
+		return printJSON(rep)
+	}
+	root := strings.TrimSpace(*dir)
+	if root == "" {
+		root = "."
+	}
+	mgr := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+	rep, err := doors.HarvestWorkspaceSecrets(ctx, mgr, *vault, root, fs.Args(), *dryRun)
+	if err != nil {
+		return err
+	}
+	return printJSON(rep)
+}
+
+func cmdDoorsImportDir(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("doors import-dir", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	vault := fs.String("vault", "brain", "Target bsecret vault name")
+	dir := fs.String("dir", "", "Directory containing .env / SSH key files to seal into bsecret://")
+	scope := fs.String("scope", "", "Optional comma-separated scope tags")
+	dryRun := fs.Bool("dry-run", false, "Preview secrets without sealing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	srcDir := strings.TrimSpace(*dir)
+	if srcDir == "" && fs.NArg() > 0 {
+		srcDir = strings.TrimSpace(fs.Arg(0))
+	}
+	if srcDir == "" {
+		return errors.New("doors import-dir requires -dir <path>")
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	mgr := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+	rep, err := doors.ImportSecretsDir(ctx, mgr, *vault, srcDir, core.SplitScopeTags(*scope), *dryRun)
+	if err != nil {
+		return err
+	}
+	return printJSON(rep)
+}
+
+func cmdDoorsAdd(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("doors add", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	vault := fs.String("vault", "brain", "Target bsecret vault name")
+	name := fs.String("name", "", "Door identifier (e.g. PROD_DB)")
+	doorTarget := fs.String("door", "", "Human target description (e.g. postgres://prod)")
+	kind := fs.String("kind", "token", "Door credential kind (token|password|ssh_key|root|sudo|payment|dns|registrar|...)")
+	val := fs.String("value", "", "Plaintext secret value to seal into bsecret:// (zeroed in RAM after seal)")
+	scope := fs.String("scope", "", "Comma-separated Just-in-Time task scopes (e.g. deploy,db)")
+	top := fs.Bool("top", false, "Mark as crown-jewel Top Door (always requires attended operator approval or OTP)")
+	grant := fs.String("grant", "", "Grant mode (standing|once)")
+	verifyCmd := fs.String("verify", "", "Optional operator health-check command reading $LEDGER_VALUE")
+	recoverHint := fs.String("recover", "", "Optional recovery hint")
+	why := fs.String("why", "", "Reason/purpose annotation")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	doorName := strings.TrimSpace(*name)
+	if doorName == "" && fs.NArg() > 0 {
+		doorName = strings.TrimSpace(fs.Arg(0))
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	mgr := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+	valBytes := []byte(*val)
+	defer core.ZeroBytes(valBytes)
+	entry, err := mgr.AddDoor(ctx, doors.AddDoorInput{
+		Vault:       *vault,
+		Name:        doorName,
+		Door:        *doorTarget,
+		Kind:        *kind,
+		Value:       valBytes,
+		Scope:       core.SplitScopeTags(*scope),
+		Top:         *top,
+		GrantMode:   *grant,
+		VerifyCmd:   *verifyCmd,
+		RecoverHint: *recoverHint,
+		Why:         *why,
+	})
+	if err != nil {
+		return err
+	}
+	return printJSON(map[string]any{"ok": true, "door": entry})
 }
 
 func cmdDoorsImport(args []string) error {
@@ -216,9 +349,13 @@ func cmdDoorsUnlock(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("doors unlock", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
+	space := fs.String("space", "brain", "Brain Space containing handoff/CURRENT.md")
+	branch := fs.String("branch", "main", "Space branch")
 	vault := fs.String("vault", "brain", "Target bsecret vault name")
 	name := fs.String("name", "", "Door secret name (or positional argument)")
 	callerPub := fs.String("pub", "", "Optional caller device pubkey (defaults to local owner identity)")
+	scope := fs.String("scope", "", "Optional comma-separated requested task scopes")
+	code := fs.String("code", "", "Optional single-use Owner OTP ticket (nktotp1.*)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -235,14 +372,141 @@ func cmdDoorsUnlock(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	mgr := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
-	val, meta, err := mgr.UnlockDoor(ctx, *vault, doorName, *callerPub)
+	res, err := app.UnlockDoorGoverned(ctx, service.GovernedDoorUnlockRequest{
+		Space:          *space,
+		Branch:         *branch,
+		Vault:          *vault,
+		DoorName:       doorName,
+		CallerPubHex:   *callerPub,
+		RequestedScope: core.SplitScopeTags(*scope),
+		ApprovalTicket: *code,
+		ClientID:       "cli:doors-unlock",
+	})
+	if err != nil {
+		if res != nil {
+			_ = printJSON(res)
+		}
+		return err
+	}
+	return printJSON(res)
+}
+
+func cmdDoorsOTP(args []string) error {
+	if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "issue") {
+		args = args[1:]
+	}
+	var g globalFlags
+	fs := flag.NewFlagSet("doors otp", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	space := fs.String("space", "brain", "Brain Space")
+	vault := fs.String("vault", "brain", "Target bsecret vault name")
+	name := fs.String("name", "", "Top Door identifier")
+	minutes := fs.Int("minutes", 15, "Single-use OTP validity window in minutes")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	doorName := strings.TrimSpace(*name)
+	if doorName == "" && fs.NArg() > 0 {
+		doorName = strings.TrimSpace(fs.Arg(0))
+	}
+	if doorName == "" {
+		return errors.New("doors otp issue requires -name <door>")
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	ticket, expUnix, err := app.IssueDoorOTP(ctx, *space, *vault, doorName, time.Duration(*minutes)*time.Minute)
 	if err != nil {
 		return err
 	}
 	return printJSON(map[string]any{
-		"door":  meta,
-		"value": string(val),
+		"ok":        true,
+		"space":     *space,
+		"vault":     *vault,
+		"door":      core.NormalizeDoorIdentifier(doorName),
+		"ticket":    ticket,
+		"expiresAt": expUnix,
+	})
+}
+
+func cmdDoorsVerify(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("doors verify", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	vault := fs.String("vault", "brain", "Target bsecret vault name")
+	name := fs.String("name", "", "Specific door name or 'all' (defaults to positional arg or 'all')")
+	timeoutSec := fs.Int("timeout", 15, "Per-command timeout in seconds")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	target := strings.TrimSpace(*name)
+	if target == "" && fs.NArg() > 0 {
+		target = strings.TrimSpace(fs.Arg(0))
+	}
+	if target == "" {
+		target = "all"
+	}
+
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	mgr := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+	st := mgr.Status(*vault)
+
+	keys := make([]string, 0, len(st.Doors))
+	for k := range st.Doors {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	type probeItem struct {
+		Door   string `json:"door"`
+		Status string `json:"status"`
+		Error  string `json:"error,omitempty"`
+	}
+	var results []probeItem
+	for _, k := range keys {
+		de := st.Doors[k]
+		if !strings.EqualFold(target, "all") && !strings.EqualFold(core.NormalizeDoorIdentifier(target), de.Name) {
+			continue
+		}
+		if strings.TrimSpace(de.VerifyCmd) == "" {
+			results = append(results, probeItem{Door: de.Name, Status: "skipped_no_verify_cmd"})
+			continue
+		}
+		secretBytes, _, uErr := mgr.UnlockDoor(ctx, *vault, de.Name, "")
+		if uErr != nil {
+			results = append(results, probeItem{Door: de.Name, Status: "unlock_error", Error: uErr.Error()})
+			continue
+		}
+		pCtx, cancel := context.WithTimeout(ctx, time.Duration(*timeoutSec)*time.Second)
+		var cmd *exec.Cmd
+		if runtime.GOOS == "windows" {
+			cmd = exec.CommandContext(pCtx, "cmd.exe", "/C", de.VerifyCmd) // #nosec G204 -- operator-authored door health probe in terminal CLI only
+		} else {
+			cmd = exec.CommandContext(pCtx, "sh", "-c", de.VerifyCmd) // #nosec G204 -- operator-authored door health probe in terminal CLI only
+		}
+		cmd.Env = append(os.Environ(), "LEDGER_VALUE="+string(secretBytes))
+		core.ZeroBytes(secretBytes)
+		rErr := cmd.Run()
+		cancel()
+		if rErr != nil {
+			results = append(results, probeItem{Door: de.Name, Status: "failed", Error: rErr.Error()})
+			continue
+		}
+		_ = mgr.RecordDoorVerified(*vault, de.Name, time.Now().Unix())
+		results = append(results, probeItem{Door: de.Name, Status: "verified"})
+	}
+	return printJSON(map[string]any{
+		"ok":      true,
+		"vault":   *vault,
+		"results": results,
 	})
 }
 

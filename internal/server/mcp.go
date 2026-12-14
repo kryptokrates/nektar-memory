@@ -19,8 +19,17 @@ import (
 // NewMCPServer builds the universal 6-tool MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
 // compatible with both stdio (`nektar-memory mcp`) and Streamable HTTP (`/mcp`).
 func NewMCPServer(app *service.App, version string) *mcp.Server {
+	return NewMCPServerForClient(app, version, "mcp")
+}
+
+// NewMCPServerForClient constructs the 6-tool MCP server attributing access-log entries to clientID.
+func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Server {
 	if version == "" {
-		version = "0.1.0"
+		version = "0.2.0"
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		clientID = "mcp"
 	}
 	instructions := "nektar-memory provides encrypted, Git-versioned Markdown memory with BSV receipts and 100% offline MIT iLang v5.0 canon tools (zero central servers). Call `ilang` with action=`boot_packet` or `runtime` when working with iLang or Mem-Forever brain Spaces, and `recall` before answering factual questions."
 	srv := mcp.NewServer(&mcp.Implementation{
@@ -52,7 +61,7 @@ func NewMCPServer(app *service.App, version string) *mcp.Server {
 		} else if args.Public {
 			lvl = 0
 		}
-		res, err := app.Remember(ctx, "mcp", memengine.RememberInput{
+		res, err := app.Remember(ctx, clientID, memengine.RememberInput{
 			Shard:         args.Memory,
 			Branch:        args.Branch,
 			Path:          args.Path,
@@ -82,7 +91,7 @@ func NewMCPServer(app *service.App, version string) *mcp.Server {
 		Description: "Recall saved Markdown notes across active Spaces via FTS5 keyword ranking, branch, or time-travel commit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		items, err := app.Recall(ctx, service.RecallOptions{
-			ClientID:             "mcp",
+			ClientID:             clientID,
 			Space:                args.Memory,
 			Query:                args.Query,
 			Branch:               args.Branch,

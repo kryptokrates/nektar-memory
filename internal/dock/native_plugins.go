@@ -53,7 +53,8 @@ type hermesWireSpec struct {
 	uninstall    bool
 }
 
-// wireHermesConfigYaml merges or removes mcp_servers.nektar in Hermes config.yaml via comment-preserving yaml.v3 AST.
+// wireHermesConfigYaml merges or removes mcp_servers.nektar-memory in Hermes config.yaml via comment-preserving yaml.v3 AST,
+// preserving any co-located mcp_servers.nektar (Robot Judge) entry and any memory.provider setting.
 func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	if err != nil && !os.IsNotExist(err) {
@@ -74,14 +75,14 @@ func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	if spec.uninstall {
 		if idx := yamlMapFind(root, "mcp_servers"); idx >= 0 {
 			ms := root.Content[idx]
-			yamlMapDelete(ms, "nektar")
+			yamlMapDelete(ms, "nektar-memory")
 			if len(ms.Content) == 0 {
 				yamlMapDelete(root, "mcp_servers")
 			}
 		}
 	} else {
 		ms := yamlEnsureSubMap(root, "mcp_servers")
-		yamlMapSet(ms, "nektar", buildHermesNektarNode(spec))
+		yamlMapSet(ms, "nektar-memory", buildHermesNektarNode(spec))
 	}
 
 	out, err := encodeYAMLDoc(doc)
@@ -112,7 +113,7 @@ func buildHermesNektarNode(spec hermesWireSpec) *yaml.Node {
 	}
 	mcpURL := strings.TrimRight(strings.TrimSpace(spec.liveURL), "/")
 	if mcpURL == "" {
-		mcpURL = "http://127.0.0.1:18420"
+		mcpURL = "http://127.0.0.1:18422"
 	}
 	if !strings.HasSuffix(mcpURL, "/mcp") {
 		mcpURL += "/mcp"
@@ -136,17 +137,15 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 		Level:  "L1",
 		Files:  []string{cfgPath, skillDst},
 	}
-	for _, legacy := range []string{
-		filepath.Join(hermesDir, "plugins", "nektar"),
-		filepath.Join(hermesDir, "plugins", "hermes-memory-nektar"),
-	} {
-		if dirExists(legacy) {
-			if !opts.Dry {
-				_ = os.RemoveAll(legacy)
-			}
-			res.Changed = true
-			res.Notes = append(res.Notes, "cleaned legacy plugin -> "+legacy)
+	// Only clean the obsolete pre-v0.4 shim directory; NEVER touch active plugins/nektar (Robot Judge)
+	// or plugins/nektar-memory (native MemoryProvider).
+	legacy := filepath.Join(hermesDir, "plugins", "hermes-memory-nektar")
+	if dirExists(legacy) {
+		if !opts.Dry {
+			_ = os.RemoveAll(legacy)
 		}
+		res.Changed = true
+		res.Notes = append(res.Notes, "cleaned legacy plugin -> "+legacy)
 	}
 	spec := hermesWireSpec{
 		exePath:      exePath,
@@ -163,9 +162,9 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 	} else if cChanged {
 		res.Changed = true
 		if opts.Uninstall {
-			res.Notes = append(res.Notes, "removed mcp_servers.nektar from "+cfgPath)
+			res.Notes = append(res.Notes, "removed mcp_servers.nektar-memory from "+cfgPath)
 		} else {
-			res.Notes = append(res.Notes, "mcp_servers.nektar -> "+cfgPath)
+			res.Notes = append(res.Notes, "mcp_servers.nektar-memory -> "+cfgPath)
 		}
 	} else if !opts.Uninstall {
 		res.Notes = append(res.Notes, cfgPath)

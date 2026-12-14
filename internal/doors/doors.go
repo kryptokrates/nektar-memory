@@ -24,20 +24,54 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
+const (
+	// DoorStaleSeconds flags doors unverified for > 90 days as physically stale (Mem-Forever §3.0).
+	DoorStaleSeconds = 90 * 24 * 3600
+	doorOTPDomainV1  = "nektar:door-otp:v1"
+)
+
 // ErrPlaintextSecretRefused is returned fail-closed when a Git push includes env/ledger.env or raw secrets.
 var ErrPlaintextSecretRefused = errors.New("doors: plaintext secret file refused fail-closed")
 
 // ErrDeviceRevokedOrUnauthorized is returned when an unenrolled or SMT-revoked device tries to unlock a door.
 var ErrDeviceRevokedOrUnauthorized = errors.New("doors: device key is revoked or not admitted to borg hall")
 
+// ErrJudgeRequiredForDoorUnlock is returned fail-closed when UnlockDoorGoverned runs without a live Robot Judge (:18420).
+var ErrJudgeRequiredForDoorUnlock = errors.New("doors: Robot Judge (:18420) is required for governed door unlock (fail-closed)")
+
 // DoorEntry is the secret-free metadata stored for a bsecret:// door.
 type DoorEntry struct {
-	Name      string `json:"name"`
-	Vault     string `json:"vault"`
-	URI       string `json:"uri"`
-	Version   uint64 `json:"version"`
-	ContentID string `json:"contentId"`
-	UpdatedAt int64  `json:"updatedAt"`
+	Name           string   `json:"name"`
+	Vault          string   `json:"vault"`
+	URI            string   `json:"uri"`
+	Version        uint64   `json:"version"`
+	ContentID      string   `json:"contentId"`
+	Door           string   `json:"door,omitempty"`
+	Kind           string   `json:"kind,omitempty"`
+	Scope          []string `json:"scope,omitempty"`
+	Top            bool     `json:"top"`
+	GrantMode      string   `json:"grantMode,omitempty"` // standing | once
+	VerifyCmd      string   `json:"verifyCmd,omitempty"` // operator terminal only; NEVER exposed as an agent tool
+	LastVerifiedAt int64    `json:"lastVerifiedAt,omitempty"`
+	Stale          bool     `json:"stale"`
+	RecoverHint    string   `json:"recoverHint,omitempty"`
+	Why            string   `json:"why,omitempty"`
+	UpdatedAt      int64    `json:"updatedAt"`
+}
+
+// AddDoorInput configures sealing a single named secret into `bsecret://` with rich Mem-Forever v3.4 metadata.
+type AddDoorInput struct {
+	Vault       string   `json:"vault"`
+	Name        string   `json:"name"`
+	Value       []byte   `json:"-"`
+	Door        string   `json:"door"`
+	Kind        string   `json:"kind"`
+	Scope       []string `json:"scope,omitempty"`
+	Top         bool     `json:"top,omitempty"`
+	GrantMode   string   `json:"grantMode,omitempty"`
+	VerifyCmd   string   `json:"verifyCmd,omitempty"`
+	RecoverHint string   `json:"recoverHint,omitempty"`
+	Why         string   `json:"why,omitempty"`
 }
 
 // DeviceRecord tracks one BRC-100 machine key enrolled in (or revoked from) a personal borg doors hall.
@@ -106,17 +140,26 @@ func CheckPushSecretSafety(relPath string, content []byte) error {
 	}
 	// Strip > [!LOCK] / > [!ONLY-ME] callout lines before scanning so intentionally locked Markdown blocks pass through to CLKA L80 siphoning.
 	cleaned := stripLockCalloutsForScan(string(content))
+	detected := make(map[string]bool)
+	for _, k := range DetectHarvestableSecretKinds(cleaned) {
+		detected[k] = true
+	}
 	if eng := sharedDoorRedactEngine(); eng != nil {
 		var dst bytes.Buffer
 		if stats, err := eng.Redact(context.Background(), &dst, strings.NewReader(cleaned)); err == nil && stats.Findings > 0 {
-			kinds := make([]string, 0, len(stats.ByRule))
 			for rID := range stats.ByRule {
-				kinds = append(kinds, rID)
+				detected[rID] = true
 			}
-			sort.Strings(kinds)
-			return fmt.Errorf("%w: detected unencrypted secret(s) (%s) in %q — wrap in `> [!LOCK]` or move into `nektar-memory doors import`",
-				ErrPlaintextSecretRefused, strings.Join(kinds, ", "), relPath)
 		}
+	}
+	if len(detected) > 0 {
+		kinds := make([]string, 0, len(detected))
+		for k := range detected {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		return fmt.Errorf("%w: detected unencrypted secret(s) (%s) in %q — run `nektar-memory doors harvest` to auto-vault into bsecret:// + {{DOOR}} tokens (or wrap in `> [!LOCK]`)",
+			ErrPlaintextSecretRefused, strings.Join(kinds, ", "), relPath)
 	}
 	return nil
 }
@@ -233,7 +276,20 @@ func (m *Manager) loadHall(vault string) *HallState {
 			}
 		}
 	}
-	st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
+		st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
+	now := time.Now().Unix()
+	for k, de := range st.Doors {
+		if core.IsTopDoorKind(de.Kind) {
+			de.Top = true
+		}
+		if de.Top && de.GrantMode == "" {
+			de.GrantMode = "once"
+		} else if de.GrantMode == "" {
+			de.GrantMode = "standing"
+		}
+		de.Stale = de.LastVerifiedAt <= 0 || (now-de.LastVerifiedAt) > DoorStaleSeconds
+		st.Doors[k] = de
+	}
 	return st
 }
 
@@ -306,6 +362,9 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 			URI:       fmt.Sprintf("bsecret://%s/%s", st.Vault, k),
 			Version:   rec.Version,
 			ContentID: hex.EncodeToString(cid[:]),
+			Kind:      "token",
+			GrantMode: "standing",
+			Stale:     true,
 			UpdatedAt: now,
 		}
 		st.Doors[k] = de
@@ -367,6 +426,91 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 // UnlockDoor resolves a bsecret:// door strictly in RAM after verifying callerPubHex is an active,
 // non-revoked member of the personal borg doors hall.
 func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex string) ([]byte, *DoorEntry, error) {
+	de, _, _, err := m.VerifyMemberAndLookup(vault, doorName, callerPubHex)
+	if err != nil {
+		return nil, nil, err
+	}
+	val, err := bstack.ResolveBsecretURI(ctx, m.db, m.port.WalletInterface(), nil, de.URI)
+	if err != nil {
+		return nil, nil, err
+	}
+	return val, de, nil
+}
+
+// Status returns the secret-free hall summary (doors, enrolled/revoked devices, epoch, revocation root).
+func (m *Manager) Status(vault string) *HallState {
+	return m.loadHall(vault)
+}
+
+// AddDoor seals a single secret into `bsecret://<vault>/<NAME>` and persists rich Just-in-Time / Top-Door metadata.
+func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, error) {
+	if m == nil || m.db == nil || m.port == nil {
+		return nil, errors.New("doors: manager not initialized")
+	}
+	name := core.NormalizeDoorIdentifier(in.Name)
+	if name == "" {
+		return nil, errors.New("doors: valid door name is required")
+	}
+	if len(in.Value) == 0 {
+		return nil, errors.New("doors: secret value is required")
+	}
+	orgPubHex := strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex()))
+	orgPub, err := hex.DecodeString(orgPubHex)
+	if err != nil || len(orgPub) != 33 {
+		return nil, errors.New("doors: invalid owner identity pubkey")
+	}
+	w := m.port.WalletInterface()
+	if w == nil {
+		return nil, errors.New("doors: BRC-100 wallet interface unavailable")
+	}
+	st := m.loadHall(in.Vault)
+	valCopy := append([]byte(nil), in.Value...)
+	rec, sErr := bstack.PutBsecretVaultSecret(ctx, m.db, w, orgPub, st.Vault, name, valCopy)
+	core.ZeroBytes(valCopy)
+	if sErr != nil {
+		return nil, fmt.Errorf("doors: seal %q into bsecret://%s/%s: %w", name, st.Vault, name, sErr)
+	}
+	cid, _ := rec.ContentID()
+	kind := strings.ToLower(strings.TrimSpace(in.Kind))
+	if kind == "" {
+		kind = "token"
+	}
+	isTop := in.Top || core.IsTopDoorKind(kind)
+	grantMode := strings.ToLower(strings.TrimSpace(in.GrantMode))
+	if isTop || grantMode == "once" {
+		grantMode = "once"
+	} else {
+		grantMode = "standing"
+	}
+	scopes := core.SplitScopeTags(strings.Join(in.Scope, ","))
+	now := time.Now().Unix()
+	de := DoorEntry{
+		Name:        name,
+		Vault:       st.Vault,
+		URI:         fmt.Sprintf("bsecret://%s/%s", st.Vault, name),
+		Version:     rec.Version,
+		ContentID:   hex.EncodeToString(cid[:]),
+		Door:        strings.TrimSpace(in.Door),
+		Kind:        kind,
+		Scope:       scopes,
+		Top:         isTop,
+		GrantMode:   grantMode,
+		VerifyCmd:   strings.TrimSpace(in.VerifyCmd),
+		Stale:       true,
+		RecoverHint: strings.TrimSpace(in.RecoverHint),
+		Why:         strings.TrimSpace(in.Why),
+		UpdatedAt:   now,
+	}
+	st.Doors[name] = de
+	if err := m.saveHall(st); err != nil {
+		return nil, err
+	}
+	return &de, nil
+}
+
+// VerifyMemberAndLookup checks active `borg` device membership + 256-bit SMT non-revocation and returns
+// the secret-free `DoorEntry` + `HallState` BEFORE contacting the Robot Judge (zero secret decryption yet!).
+func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*DoorEntry, *HallState, string, error) {
 	st := m.loadHall(vault)
 	pub := strings.ToLower(strings.TrimSpace(callerPubHex))
 	if pub == "" {
@@ -374,21 +518,68 @@ func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex 
 	}
 	dev, ok := st.Devices[pub]
 	if !ok || !dev.Active {
-		return nil, nil, fmt.Errorf("%w: %s (hall=%s epoch=%d smtRoot=%s)",
+		return nil, st, pub, fmt.Errorf("%w: %s (hall=%s epoch=%d smtRoot=%s)",
 			ErrDeviceRevokedOrUnauthorized, pub, st.Hall, st.Epoch, st.RevocationSMTRoot)
 	}
-	de, exists := st.Doors[strings.TrimSpace(doorName)]
+	normName := core.NormalizeDoorIdentifier(doorName)
+	de, exists := st.Doors[normName]
 	if !exists {
-		return nil, nil, fmt.Errorf("doors: unknown door %q in vault %q", doorName, st.Vault)
+		de, exists = st.Doors[strings.TrimSpace(doorName)]
 	}
-	val, err := bstack.ResolveBsecretURI(ctx, m.db, m.port.WalletInterface(), nil, de.URI)
-	if err != nil {
-		return nil, nil, err
+	if !exists {
+		return nil, st, pub, fmt.Errorf("doors: unknown door %q in vault %q", doorName, st.Vault)
 	}
-	return val, &de, nil
+	return &de, st, pub, nil
 }
 
-// Status returns the secret-free hall summary (doors, enrolled/revoked devices, epoch, revocation root).
-func (m *Manager) Status(vault string) *HallState {
-	return m.loadHall(vault)
+// RecordDoorVerified updates LastVerifiedAt for doorName after an operator terminal health check exits 0.
+func (m *Manager) RecordDoorVerified(vault, doorName string, verifiedAtUnix int64) error {
+	st := m.loadHall(vault)
+	normName := core.NormalizeDoorIdentifier(doorName)
+	de, ok := st.Doors[normName]
+	if !ok {
+		de, ok = st.Doors[strings.TrimSpace(doorName)]
+		normName = strings.TrimSpace(doorName)
+	}
+	if !ok {
+		return fmt.Errorf("doors: unknown door %q", doorName)
+	}
+	de.LastVerifiedAt = verifiedAtUnix
+	de.Stale = false
+	st.Doors[normName] = de
+	return m.saveHall(st)
+}
+
+// IssueOwnerOTPTicket signs a single-use, time-bounded `nktotp1.<expires>.<nonce>.<sigHex>` Owner OTP ticket
+// for a crown-jewel Top Door using the node's BRC-100 provenance key (`Protocol: "nektar provenance"`).
+func (m *Manager) IssueOwnerOTPTicket(ctx context.Context, space, vault, doorName string, ttl time.Duration, nonceHex string) (string, int64, error) {
+	if m == nil || m.port == nil {
+		return "", 0, errors.New("doors: BRC-100 port unavailable for OTP signing")
+	}
+	if ttl <= 0 {
+		ttl = 15 * time.Minute
+	}
+	expUnix := time.Now().Add(ttl).Unix()
+	sp := strings.ToLower(strings.TrimSpace(space))
+	if sp == "" {
+		sp = normVaultName(vault)
+	}
+	vt := normVaultName(vault)
+	ident := core.NormalizeDoorIdentifier(doorName)
+	if ident == "" {
+		return "", 0, errors.New("doors: valid door name required for OTP")
+	}
+	digest := sha256.Sum256(core.Concat(
+		[]byte(doorOTPDomainV1),
+		core.Field([]byte(sp)),
+		core.Field([]byte(vt)),
+		core.Field([]byte(ident)),
+		core.Field([]byte(strings.TrimSpace(nonceHex))),
+		core.U64LE(uint64(expUnix)), // #nosec G115 -- positive unix expiry
+	))
+	sigDER, err := m.port.SignDigest(ctx, digest[:])
+	if err != nil {
+		return "", 0, err
+	}
+	return fmt.Sprintf("nktotp1.%d.%s.%s", expUnix, nonceHex, strings.ToLower(hex.EncodeToString(sigDER))), expUnix, nil
 }

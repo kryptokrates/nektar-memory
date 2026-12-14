@@ -220,10 +220,17 @@ func detectSpec(home string, t TargetSpec, binFound bool, opts DetectOptions) Cl
 		he := codexHooksEnabled(home)
 		cs.HooksEnabled = &he
 	case "hermes":
-		cs.Detected = dirExists(filepath.Dir(t.Path)) || binFound
-		cs.Docked = isYAMLMapChildPresent(t.Path, "mcp_servers", "nektar")
-		if cs.Docked {
-			cs.ConfiguredExe, cs.Issues = inspectYAMLChildHealth(t.Path, "mcp_servers", "nektar", opts.ExpectedExe, opts.CheckMarket, opts.ExpectMarket)
+		hermesDir := filepath.Dir(t.Path)
+		cs.Detected = dirExists(hermesDir) || binFound
+		pluginInstalled := fileExists(filepath.Join(hermesDir, "plugins", "nektar-memory", "plugin.yaml"))
+		mcpDocked := isYAMLMapChildPresent(t.Path, "mcp_servers", "nektar-memory")
+		cs.Docked = mcpDocked || pluginInstalled
+		if pluginInstalled {
+			cs.Tier = "L3"
+			cs.TierLabel = "Native MemoryProvider + Skill"
+		}
+		if mcpDocked {
+			cs.ConfiguredExe, cs.Issues = inspectYAMLChildHealth(t.Path, "mcp_servers", "nektar-memory", opts.ExpectedExe, opts.CheckMarket, opts.ExpectMarket)
 		}
 	case "openclaw":
 		ocDir := filepath.Dir(t.Path)
@@ -361,13 +368,13 @@ func detectJSONTarget(home string, t TargetSpec) bool {
 func resolveStableCommand(home, exePath string, pinExe bool) string {
 	exePath = strings.TrimSpace(exePath)
 	if exePath == "" {
-		return "nektar"
+		return "nektar-memory"
 	}
 	if pinExe || !isRealUserHome(home) {
 		return exePath
 	}
-	if looked, err := exec.LookPath("nektar"); err == nil && pathsEqual(looked, exePath) {
-		return "nektar"
+	if looked, err := exec.LookPath("nektar-memory"); err == nil && pathsEqual(looked, exePath) {
+		return "nektar-memory"
 	}
 	return exePath
 }
@@ -382,13 +389,13 @@ func resolveDockContext(opts Options) (home, exePath, liveURL string) {
 		if p, err := os.Executable(); err == nil && p != "" {
 			exePath = p
 		} else {
-			exePath = "nektar"
+			exePath = "nektar-memory"
 		}
 	}
 	exePath = resolveStableCommand(home, exePath, opts.PinExe)
 	liveURL = strings.TrimRight(strings.TrimSpace(opts.LiveURL), "/")
 	if liveURL == "" {
-		liveURL = "http://127.0.0.1:18420"
+		liveURL = "http://127.0.0.1:18422"
 	}
 	return home, exePath, liveURL
 }

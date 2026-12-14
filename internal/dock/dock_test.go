@@ -293,44 +293,52 @@ func TestDockGooseMergesExistingExtensionsWithoutDuplicateKey(t *testing.T) {
 func TestDockHermesPureMCPPreservesMemoryAndCleansLegacyPlugin(t *testing.T) {
 	home := t.TempDir()
 	hermesDir := filepath.Join(home, ".hermes")
-	legacyPlug := filepath.Join(hermesDir, "plugins", "nektar")
-	if err := os.MkdirAll(legacyPlug, 0o750); err != nil {
-		t.Fatal(err)
+	judgePlug := filepath.Join(hermesDir, "plugins", "nektar")
+	legacyPlug := filepath.Join(hermesDir, "plugins", "hermes-memory-nektar")
+	for _, d := range []string{judgePlug, legacyPlug} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfgPath := filepath.Join(hermesDir, "config.yaml")
-	initial := "model:\n  name: claude\nmemory:\n  # BEGIN NEKTAR MEMORY\n  # nektar-prev-provider: sqlite\n  provider: nektar\n  # END NEKTAR MEMORY\n  max_tokens: 2048\n"
+	initial := "model:\n  name: claude\nmcp_servers:\n  nektar:\n    command: /usr/local/bin/nektar\n    args: [mcp]\nmemory:\n  # BEGIN NEKTAR MEMORY\n  # nektar-prev-provider: sqlite\n  provider: nektar\n  # END NEKTAR MEMORY\n  max_tokens: 2048\n"
 	if err := os.WriteFile(cfgPath, []byte(initial), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	opts := Options{Home: home, ExePath: "/usr/local/bin/nektar"}
+	opts := Options{Home: home, ExePath: "/usr/local/bin/nektar-memory"}
 	res := Apply(opts, []string{"hermes"})
 	if len(res) != 1 || res[0].Error != "" || !res[0].Changed {
 		t.Fatalf("unexpected hermes dock result: %+v", res)
 	}
+	if !dirExists(judgePlug) {
+		t.Fatal("active Robot Judge plugins/nektar dir must be preserved")
+	}
 	if dirExists(legacyPlug) {
-		t.Fatal("expected legacy plugins/nektar dir to be cleaned up")
+		t.Fatal("expected obsolete plugins/hermes-memory-nektar dir to be cleaned up")
 	}
 	installed, _ := os.ReadFile(cfgPath)
 	if strings.Contains(string(installed), "provider: nektar") {
 		t.Fatalf("expected legacy provider: nektar to be stripped:\n%s", string(installed))
 	}
-	if !strings.Contains(string(installed), "provider: sqlite") || !strings.Contains(string(installed), "max_tokens: 2048") || !strings.Contains(string(installed), `command: "/usr/local/bin/nektar"`) {
-		t.Fatalf("unexpected hermes config after dock:\n%s", string(installed))
+	for _, want := range []string{"provider: sqlite", "max_tokens: 2048", "nektar:", "nektar-memory:", `command: "/usr/local/bin/nektar-memory"`} {
+		if !strings.Contains(string(installed), want) {
+			t.Fatalf("unexpected hermes config after dock (missing %q):\n%s", want, string(installed))
+		}
 	}
 
-	// Uninstall must remove mcp_servers.nektar while preserving provider: sqlite and sibling keys!
+	// Uninstall must remove mcp_servers.nektar-memory while preserving mcp_servers.nektar, provider: sqlite, and sibling keys!
 	opts.Uninstall = true
 	resUn := Apply(opts, []string{"hermes"})
 	if !resUn[0].Changed {
 		t.Fatalf("expected hermes uninstall Changed=true")
 	}
 	afterUn, _ := os.ReadFile(cfgPath)
-	if strings.Contains(string(afterUn), "/usr/local/bin/nektar") {
-		t.Fatalf("hermes uninstall left mcp_servers.nektar:\n%s", string(afterUn))
+	if strings.Contains(string(afterUn), "/usr/local/bin/nektar-memory") {
+		t.Fatalf("hermes uninstall left mcp_servers.nektar-memory:\n%s", string(afterUn))
 	}
-	if !strings.Contains(string(afterUn), "provider: sqlite") || !strings.Contains(string(afterUn), "max_tokens: 2048") {
-		t.Fatalf("hermes uninstall did not preserve prior provider and sibling keys:\n%s", string(afterUn))
+	if !strings.Contains(string(afterUn), "nektar:") || !strings.Contains(string(afterUn), "provider: sqlite") || !strings.Contains(string(afterUn), "max_tokens: 2048") {
+		t.Fatalf("hermes uninstall did not preserve sibling nektar Judge, prior provider, and sibling keys:\n%s", string(afterUn))
 	}
 }
 

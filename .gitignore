@@ -9,7 +9,10 @@
 ui/node_modules/
 ui/dist/
 
-# Local data / IDE files
+# Local data / IDE / Python cache files
+__pycache__/
+*.pyc
+*.pyo
 .DS_Store
 Thumbs.db
 *.sqlite

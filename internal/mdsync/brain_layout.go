@@ -102,6 +102,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 		BrainSoulPath:    fmt.Sprintf("# Owner Soul\n\n- Owner: %s\n- Principle: Human sets direction; AI executes within deterministic Nektar rules.\n", owner),
 		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar verifiable memory & Robot Judge.\n", agent),
 		BrainIndexPath:   "# Memory Index\n\nOne file per durable topic under `memory/`. Keep this index compact (~1 line per memory).\n",
+		".gitignore":     "__pycache__/\n*.pyc\n*.tmp\n.nektar-local/\nenv/otp.json\n",
 		"log/.gitkeep":   "",
 		"vault/.gitkeep": "",
 	}
@@ -185,33 +186,67 @@ func CheckBrainDir(rootDir string) (*BrainCheckReport, error) {
 
 // HandoffReviewResult classifies a cross-model handoff/CURRENT.md update before it replaces HEAD.
 type HandoffReviewResult struct {
-	Status            string                 `json:"status"` // clean | for_owner | rejected
-	Reasons           []string               `json:"reasons,omitempty"`
-	PreviousProgress  *ilang.ProgressEntry   `json:"previousProgress,omitempty"`
-	CandidateProgress *ilang.ProgressEntry   `json:"candidateProgress,omitempty"`
-	DroppedSections   []string               `json:"droppedSections,omitempty"`
+	Status            string                  `json:"status"` // clean | for_owner | rejected
+	Reasons           []string                `json:"reasons,omitempty"`
+	PreviousProgress  *ilang.ProgressEntry    `json:"previousProgress,omitempty"`
+	CandidateProgress *ilang.ProgressEntry    `json:"candidateProgress,omitempty"`
+	DroppedSections   []string                `json:"droppedSections,omitempty"`
 	Validation        *ilang.ValidationResult `json:"validation,omitempty"`
+	OverlayApplied    bool                    `json:"overlayApplied,omitempty"`
+	MergedMarkdown    string                  `json:"mergedMarkdown,omitempty"`
+	ReplacedBlocks    int                     `json:"replacedBlocks,omitempty"`
+	AddedBlocks       int                     `json:"addedBlocks,omitempty"`
+	KeptBlocks        int                     `json:"keptBlocks,omitempty"`
+	HandoffOwnerValid bool                    `json:"handoffOwnerValid"`
+	HandoffSeq        uint64                  `json:"handoffSeq,omitempty"`
+	Downgrades        []string                `json:"downgrades,omitempty"`
+}
+
+// HandoffReviewOpts configures full block-by-block, `--overlay`, provenance, and anti-replay handoff review.
+type HandoffReviewOpts struct {
+	Space           string
+	OwnerPubHex     string
+	MinHandoffSeq   uint64
+	ExtraBoundaries []string
+	Overlay         bool
 }
 
 // ReviewHandoffCandidate performs deterministic block-by-block review of a candidate handoff/CURRENT.md
 // against the currently committed handoff (preventing cross-model context loss or dropped unverified items).
 func ReviewHandoffCandidate(currentMD, candidateMD string) (*HandoffReviewResult, error) {
+	return ReviewHandoffCandidateExt(currentMD, candidateMD, HandoffReviewOpts{})
+}
+
+// ReviewHandoffCandidateExt performs deterministic block-by-block review with optional `--overlay` partial-block
+// merging, BRC-100 Owner provenance verification, ::BOUNDARY enforcement, and monotonic handoff_seq replay protection.
+func ReviewHandoffCandidateExt(currentMD, candidateMD string, opts HandoffReviewOpts) (*HandoffReviewResult, error) {
 	if strings.TrimSpace(candidateMD) == "" {
 		return &HandoffReviewResult{
 			Status:  "rejected",
 			Reasons: []string{"candidate handoff/CURRENT.md is empty"},
 		}, nil
 	}
-	vr, err := ilang.Validate(candidateMD, false)
+	evalMD := candidateMD
+	res := &HandoffReviewResult{
+		Status:           "clean",
+		PreviousProgress: ilang.LatestProgress(currentMD),
+	}
+	if opts.Overlay && strings.TrimSpace(currentMD) != "" {
+		merged, rep, add, kept := ilang.OverlayDocumentBlocks(currentMD, candidateMD)
+		evalMD = merged
+		res.OverlayApplied = true
+		res.MergedMarkdown = merged
+		res.ReplacedBlocks = rep
+		res.AddedBlocks = add
+		res.KeptBlocks = kept
+	}
+
+	vr, err := ilang.Validate(evalMD, false)
 	if err != nil {
 		return nil, err
 	}
-	res := &HandoffReviewResult{
-		Status:            "clean",
-		PreviousProgress:  ilang.LatestProgress(currentMD),
-		CandidateProgress: ilang.LatestProgress(candidateMD),
-		Validation:        vr,
-	}
+	res.Validation = vr
+	res.CandidateProgress = ilang.LatestProgress(evalMD)
 	if !vr.OK {
 		res.Status = "rejected"
 		res.Reasons = append(res.Reasons, fmt.Sprintf("candidate failed offline iLang validation (%d errors)", vr.Errors))
@@ -228,29 +263,43 @@ func ReviewHandoffCandidate(currentMD, candidateMD string) (*HandoffReviewResult
 		return res, nil
 	}
 
-	// Guard #1: Did another model silently drop non-empty `unverified` items without noting them in `done`?
-	if res.PreviousProgress != nil {
-		prevUnv := strings.TrimSpace(res.PreviousProgress.Unverified)
-		candUnv := strings.TrimSpace(res.CandidateProgress.Unverified)
-		if prevUnv != "" && !strings.EqualFold(prevUnv, "none") {
-			if candUnv == "" || strings.EqualFold(candUnv, "none") {
-				if !strings.Contains(strings.ToLower(res.CandidateProgress.Done), strings.ToLower(prevUnv)) {
-					res.Status = "for_owner"
-					res.Reasons = append(res.Reasons, fmt.Sprintf("previous unverified item %q disappeared without being marked verified in done", prevUnv))
-				}
-			}
-		}
+	// Run cryptographic provenance, ::BOUNDARY, item-level transition, and monotonic handoff_seq anti-replay review.
+	mutRev, mErr := ilang.ReviewBrainMutation(ilang.BrainMutationReviewOpts{
+		Space:           opts.Space,
+		RelPath:         BrainHandoffPath,
+		OwnerPubHex:     opts.OwnerPubHex,
+		BaseText:        currentMD,
+		CandidateText:   evalMD,
+		MinHandoffSeq:   opts.MinHandoffSeq,
+		ExtraBoundaries: opts.ExtraBoundaries,
+	})
+	if mErr != nil {
+		return nil, mErr
+	}
+	res.HandoffOwnerValid = mutRev.HandoffOwnerValid
+	res.HandoffSeq = mutRev.HandoffSeq
+	res.Downgrades = mutRev.Downgrades
+	res.MergedMarkdown = mutRev.NormalizedText
+
+	if mutRev.Status == "rejected" {
+		res.Status = "rejected"
+		res.Reasons = append(res.Reasons, mutRev.Rejects...)
+		return res, nil
+	}
+	if len(mutRev.Flags) > 0 && !mutRev.HandoffOwnerValid {
+		res.Status = "for_owner"
+		res.Reasons = append(res.Reasons, mutRev.Flags...)
 	}
 
-	// Guard #2: Did the candidate drop existing non-empty Markdown heading sections?
+	// Guard: Did the candidate drop existing non-empty Markdown heading sections?
 	prevHeads := extractMarkdownHeadings(currentMD)
-	candHeads := extractMarkdownHeadings(candidateMD)
+	candHeads := extractMarkdownHeadings(evalMD)
 	for h := range prevHeads {
 		if !candHeads[h] {
 			res.DroppedSections = append(res.DroppedSections, h)
 		}
 	}
-	if len(res.DroppedSections) > 0 {
+	if len(res.DroppedSections) > 0 && !res.HandoffOwnerValid {
 		res.Status = "for_owner"
 		res.Reasons = append(res.Reasons, fmt.Sprintf("candidate drops %d existing handoff section(s): %s", len(res.DroppedSections), strings.Join(res.DroppedSections, ", ")))
 	}

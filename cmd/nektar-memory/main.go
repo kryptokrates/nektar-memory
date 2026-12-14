@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 type globalFlags struct {
 	dataDir          string
@@ -105,6 +105,7 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.BoolVar(&g.memoryNet, "memory-net", false, "Use ephemeral in-memory chain for offline/local testing")
 	fs.StringVar(&g.walletMode, "wallet", os.Getenv("NEKTAR_WALLET"), "Wallet custody mode: embedded (default) | client (BSV Desktop)")
 	fs.StringVar(&g.addr, "addr", "", "HTTP listen address (default 127.0.0.1:18422 main / :18432 testnet)")
+	fs.StringVar(&g.addr, "listen", "", "Alias for -addr")
 	fs.StringVar(&g.judgeURL, "judge-url", "", "Optional co-located/remote nektar Robot Judge URL (e.g. http://127.0.0.1:18420)")
 	fs.StringVar(&g.judgeBearerToken, "judge-token", "", "Optional bearer token for local nektar Judge")
 	fs.BoolVar(&g.requireJudgeGate, "require-judge-gate", false, "Require nektar Robot Judge PROVEN verdict before unsealing [!LOCKED] blocks or private exports")
@@ -249,11 +250,16 @@ func cmdServe(args []string) error {
 
 func cmdMCP(args []string) error {
 	var g globalFlags
+	var clientID string
+	var enableMarket bool
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
+	fs.StringVar(&clientID, "client", "mcp", "Client identifier for access logging (e.g. hermes, claude, cursor)")
+	fs.BoolVar(&enableMarket, "enable-market", false, "Accepted for dock config compatibility")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	_ = enableMarket
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -263,7 +269,7 @@ func cmdMCP(args []string) error {
 	}
 	defer func() { _ = app.Close() }()
 
-	mcpSrv := server.NewMCPServer(app, version)
+	mcpSrv := server.NewMCPServerForClient(app, version, clientID)
 	return mcpSrv.Run(ctx, &mcp.StdioTransport{})
 }
 

@@ -121,7 +121,16 @@ func IngestPushedTree(
 					}
 				}
 			} else {
-				// If candidate lacked ::PROGRESS (non-Mem-Forever repo), fall back cleanly to standard Remember.
+				// Only fall back to plain Remember if the file simply had no ::PROGRESS block at all (non-Mem-Forever repo)
+				// AND there was no existing ::PROGRESS in HEAD; any actual provenance/boundary/replay rejection MUST fail closed!
+				if hc.Review != nil && hc.Review.Status == "rejected" {
+					onlyMissingProgress := hc.Review.PreviousProgress == nil &&
+						len(hc.Review.Reasons) == 1 &&
+						strings.Contains(hc.Review.Reasons[0], "missing a ::PROGRESS")
+					if !onlyMissingProgress {
+						return nil, fmt.Errorf("gitremote: handoff/CURRENT.md rejected fail-closed: %s", strings.Join(hc.Review.Reasons, "; "))
+					}
+				}
 				if _, rErr := app.Remember(ctx, "git-remote-nektar", memengine.RememberInput{
 					Shard:         target.Space,
 					Branch:        branch,
