@@ -2,10 +2,10 @@
 
 **Encrypted, Git-versioned Markdown memory for AI agents — works with Hermes, Claude, Cursor, Codex, and Gemini.**
 
-`nektar-memory` (`v0.3.4`) gives any AI agent a fast, local Markdown memory folder with full Git history, ~10 ms search, `> [!LOCK]` encryption for private paragraphs, automatic accidental-secret sweeping, and tamper-proof `.zip` backups you can verify offline — **free to start with zero wallet setup**.
+`nektar-memory` gives any AI agent a fast, local Markdown memory folder with full Git history, ~10 ms search, `> [!LOCK]` encryption for private paragraphs, automatic accidental-secret sweeping, and tamper-proof `.zip` backups you can verify offline — **free to start with zero wallet setup**. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 > **Want hard AI safety rules, tool blockers, 2-of-2 spend vaults, or to run your own Hub?**
-> Pair with **[`nektar`](https://github.com/kryptokrates/nektar)** (`v0.6.1`) — full plain-English docs at **[https://nektar.run/docs](https://nektar.run/docs)**.
+> Pair with **[`nektar`](https://github.com/kryptokrates/nektar)** — full plain-English docs at **[https://nektar.run/docs](https://nektar.run/docs)**.
 
 <p align="center">
   <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
@@ -26,7 +26,7 @@
 hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup nektar-memory
 ```
 
-- Automatically downloads the SHA-256-verified `nektar-memory v0.3.4` binary for your OS.
+- Automatically downloads the SHA-256-verified latest `nektar-memory` binary for your OS.
 - Stores your Markdown brain locally (default `<hermes_home>/nektar-memory/brain`), searches in ~10 ms, protects private `> [!LOCK]` paragraphs, preserves active task handoffs across context resets, and keeps subagents/cron read-only.
 - See [integrations/hermes/README.md](integrations/hermes/README.md) for details.
 
@@ -98,7 +98,7 @@ Want to host your own Hub for your team's `nektar-memory` clients? See the **Run
 <details>
 <summary><strong>Technical Architecture &amp; Protocol Details (For Developers &amp; Auditors)</strong></summary>
 
-- **Zero-CGO Pure Go (`nektar-core v0.2.4`):** Shares storage (`modernc.org/sqlite` + FTS5), Git-DAG (`memrepo`), `CLKA v3` GGM `KeyRing`s, embedded `BRC-100` wallet custody, `BRC-104` 0-sat Sponsored Notarization with multi-hub failover + post-mining BUMP upgrade (`UpgradeHubProofBEEF`), and offline `.zip` archive verification with [`nektar`](https://github.com/kryptokrates/nektar) without code duplication.
+- **Zero-CGO Pure Go (`nektar-core`):** Shares storage (`modernc.org/sqlite` + FTS5), Git-DAG (`memrepo`), `CLKA v3` GGM `KeyRing`s, embedded `BRC-100` wallet custody, `BRC-104` 0-sat Sponsored Notarization with multi-hub failover + post-mining BUMP upgrade (`UpgradeHubProofBEEF`), and offline `.zip` archive verification with [`nektar`](https://github.com/kryptokrates/nektar) without code duplication.
 - **Strictly lightweight:** Zero `mangle-go`, zero UI assets, zero LLM SDK imports inside the binary (enforced by `arch_test.go`).
 - **Provenance & Secret Isolation:** `BRC-100` ECDSA signed `::PROGRESS` / `::BOUNDARY{}` provenance with monotonic `handoff_seq`, ciphertext-only `bsecret://` vaults + `borg` device halls (`256-bit RevocationSMTRoot`), RFC 6962 L80 `blogs`, and optional Glass Wall bridge (`-judge-url http://127.0.0.1:18420`) to the `nektar` Robot Judge.
 - **Verify locally:**
