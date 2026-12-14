@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 NAME = "nektar-memory"
 LABEL = "nektar-memory"
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 REPO_SLUG = "kryptokrates/nektar-memory"
 
 # Pinned GitHub Release binary checksums verified before extraction during `hermes memory setup`.
@@ -813,6 +813,7 @@ class NektarMemoryProvider(MemoryProvider):
         self._hermes_home = hermes_home
         bin_path = self._resolve_binary(hermes_home)
         if bin_path is None:
+            print(f"  Downloading SHA-256-verified nektar-memory {PINNED_RELEASE_TAG} binary...")
             bin_path = install_pinned_binary(self._default_bin_dir(hermes_home))
         self._bin = bin_path
         # Install git-remote-nektar alongside nektar-memory so `nektar://` remotes work natively.
@@ -835,6 +836,11 @@ class NektarMemoryProvider(MemoryProvider):
         ledger = repo / "env" / "ledger.env"
         if ledger.is_file():
             self._cli("doors", "import", "-space", space, "-file", str(ledger))
+
+        print(f"\n  ✓ nektar-memory {VERSION} ready")
+        print(f"    Binary: {bin_path}")
+        print(f"    Brain:  {repo} (space: {space})")
+        print("    Start a new Hermes session to use encrypted memory.\n")
 
     def backup_paths(self) -> list[str]:
         raw = str(self._conf().get("repo") or "").strip()

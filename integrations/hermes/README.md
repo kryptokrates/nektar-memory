@@ -1,6 +1,6 @@
 # `nektar-memory` Plugin for Hermes Agent
 
-Encrypted, Git-versioned Markdown memory for **Hermes Agent** (`>=0.23.0`), powered by the single static Go binary [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) (`v0.3.3`).
+Encrypted, Git-versioned Markdown memory for **Hermes Agent** (`>=0.23.0`), powered by the single static Go binary [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) (`v0.3.4`).
 
 ## What You Get in Plain English
 
@@ -13,13 +13,13 @@ Encrypted, Git-versioned Markdown memory for **Hermes Agent** (`>=0.23.0`), powe
 ## Install & Setup (1 Line)
 
 ```bash
-hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup
+hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup nektar-memory
 ```
 
-During `hermes memory setup`:
+During `hermes memory setup nektar-memory`:
 - Leave `repo` blank to create a fresh encrypted folder at `<hermes_home>/nektar-memory/brain`, or point to an existing Markdown folder.
 - Leave `remote` blank for local-only mode, or enter a private Git URL or `nektar://<hub>/<space>` URL.
-- If `nektar-memory` is not already installed on `PATH`, setup automatically downloads the **SHA-256-verified `v0.3.3` binary** into `<hermes_home>/nektar-memory/bin/` and installs `git-remote-nektar`.
+- If `nektar-memory` is not already installed on `PATH`, setup automatically downloads the **SHA-256-verified `v0.3.4` binary** into `<hermes_home>/nektar-memory/bin/` and installs `git-remote-nektar`.
 
 ## Built-in Safety Safeguards
 

@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "0.3.0"
+var version = "0.3.4"
 
 type globalFlags struct {
 	dataDir          string
@@ -512,12 +512,29 @@ func cmdVerify(args []string) error {
 	}
 	defer func() { _ = app.Close() }()
 
+	printVerify := func(res *service.VerifyResult) error {
+		if pErr := printJSON(res); pErr != nil {
+			return pErr
+		}
+		if res != nil && !res.OK {
+			reason := strings.TrimSpace(res.Reason)
+			if reason == "" && res.ArchiveReport != nil {
+				reason = strings.TrimSpace(res.ArchiveReport.Reason)
+			}
+			if reason == "" {
+				reason = "verification failed"
+			}
+			return fmt.Errorf("verify: %s", reason)
+		}
+		return nil
+	}
+
 	if strings.HasPrefix(target, "nektarr1.") {
 		res, err := app.VerifyToken(ctx, target)
 		if err != nil {
 			return err
 		}
-		return printJSON(res)
+		return printVerify(res)
 	}
 	raw, rErr := os.ReadFile(target)
 	if rErr != nil {
@@ -525,20 +542,20 @@ func cmdVerify(args []string) error {
 		if err != nil {
 			return err
 		}
-		return printJSON(res)
+		return printVerify(res)
 	}
 	if strings.EqualFold(filepath.Ext(target), ".zip") {
 		res, err := app.VerifyArchiveBytes(ctx, raw)
 		if err != nil {
 			return err
 		}
-		return printJSON(res)
+		return printVerify(res)
 	}
 	res, err := app.VerifyMarkdownFile(ctx, raw)
 	if err != nil {
 		return err
 	}
-	return printJSON(res)
+	return printVerify(res)
 }
 
 func cmdRepo(args []string) error {

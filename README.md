@@ -2,7 +2,7 @@
 
 **Encrypted, Git-versioned Markdown memory for AI agents — works with Hermes, Claude, Cursor, Codex, and Gemini.**
 
-`nektar-memory` (`v0.3.3`) gives any AI agent a fast, local Markdown memory folder with full Git history, ~10 ms search, `> [!LOCK]` encryption for private paragraphs, automatic accidental-secret sweeping, and tamper-proof `.zip` backups you can verify offline — **free to start with zero wallet setup**.
+`nektar-memory` (`v0.3.4`) gives any AI agent a fast, local Markdown memory folder with full Git history, ~10 ms search, `> [!LOCK]` encryption for private paragraphs, automatic accidental-secret sweeping, and tamper-proof `.zip` backups you can verify offline — **free to start with zero wallet setup**.
 
 > **Want hard AI safety rules, tool blockers, 2-of-2 spend vaults, or to run your own Hub?**
 > Pair with **[`nektar`](https://github.com/kryptokrates/nektar)** (`v0.6.1`) — full plain-English docs at **[https://nektar.run/docs](https://nektar.run/docs)**.
@@ -23,10 +23,10 @@
 ### Option 1 — Hermes Agent (1-Line Install)
 
 ```bash
-hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup
+hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup nektar-memory
 ```
 
-- Automatically downloads the SHA-256-verified `nektar-memory v0.3.3` binary for your OS.
+- Automatically downloads the SHA-256-verified `nektar-memory v0.3.4` binary for your OS.
 - Stores your Markdown brain locally (default `<hermes_home>/nektar-memory/brain`), searches in ~10 ms, protects private `> [!LOCK]` paragraphs, preserves active task handoffs across context resets, and keeps subagents/cron read-only.
 - See [integrations/hermes/README.md](integrations/hermes/README.md) for details.
 
@@ -41,7 +41,7 @@ nektar-memory remember -space work -title "API conventions" -text "Always use UT
 nektar-memory recall -space work -query "UTC timestamps"
 
 # 2. Export a tamper-proof .zip backup and verify it 100% offline
-nektar-memory export -space work -out work-backup.zip
+nektar-memory repo export -space work -out work-backup.zip
 nektar-memory verify work-backup.zip
 
 # 3. Connect to Claude, Cursor, Codex, or Gemini via MCP + hooks
@@ -74,8 +74,8 @@ nektar-memory dock apply -clients claude,cursor,codex
 | Command | Plain-English Purpose |
 |---|---|
 | `nektar-memory remember` / `recall` | Save Markdown notes and search them locally in ~10 ms. |
-| `nektar-memory grounded` | Answer a question strictly from cited notes with a verifiable receipt footer. |
-| `nektar-memory export` / `verify` | Export a readable signed `.zip` archive and verify it offline (also works at [nektar.run/verify](https://nektar.run/verify)). |
+| `nektar-memory ground` | Verify claims strictly against cited notes and emit a signed receipt token. |
+| `nektar-memory repo export` / `repo anchor` / `verify` | Timestamp notes, export a readable signed `.zip` archive, and verify it offline (also works at [nektar.run/verify](https://nektar.run/verify)). |
 | `nektar-memory serve` / `mcp` / `dock` | Run the local server (`:18422`), 6-tool MCP server (`remember`, `recall`, `groundedAnswer`, `verify`, `memory`, `ilang`), and 1-command IDE wiring. |
 | `nektar-memory brain` | Initialize a structured Markdown brain, sign task handoffs (`sign-handoff`), quarantine imports, and install the public-repo push guard. |
 | `nektar-memory doors` | Harvest accidental secrets into encrypted Secret Doors (`bsecret://`), enroll/revoke devices, and unlock secrets on demand. |
