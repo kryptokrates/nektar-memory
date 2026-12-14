@@ -55,33 +55,33 @@ logger = logging.getLogger(__name__)
 
 NAME = "nektar-memory"
 LABEL = "nektar-memory"
-VERSION = "0.3.4"
+VERSION = "0.1.0"
 REPO_SLUG = "kryptokrates/nektar-memory"
 
 # Pinned GitHub Release binary checksums verified before extraction during `hermes memory setup`.
 # Updated alongside tagged releases — never fetches an unpinned "latest" artifact.
-PINNED_RELEASE_TAG = "v0.3.4"
+PINNED_RELEASE_TAG = "v0.1.0"
 PINNED_RELEASE_BASE = f"https://github.com/{REPO_SLUG}/releases/download/{PINNED_RELEASE_TAG}"
 PINNED_ARCHIVE_SHA256: dict[str, tuple[str, str]] = {
     "darwin/amd64": (
         "nektar-memory-darwin-amd64.tar.gz",
-        "c0de9ad2d2e11e1b584ae74afa90ddcbd78000e0e89bb0bb52c3b74d2b705071",
+        "965d042e86bd87eea1b7aa62dd7c9a81775fdc63b947f4465c84d786af8a5fbf",
     ),
     "darwin/arm64": (
         "nektar-memory-darwin-arm64.tar.gz",
-        "ad0483ae7cd7f6e3e205e83ba29c7c7d35fd02696dda7e4aad6bb2266f21722a",
+        "a24d41fdaf31fa95b2bf459ea23c7a9370a0a3bcbf8ecda66ea77b8ab7193cf0",
     ),
     "linux/amd64": (
         "nektar-memory-linux-amd64.tar.gz",
-        "585145f418d07eeabd412efbb0ce643cc8a541712ae1b2b292a194208b9b7446",
+        "8739596f53df18107d864ef3a79c13d6322a8ee776bc33c19f74b1f07162d7c9",
     ),
     "linux/arm64": (
         "nektar-memory-linux-arm64.tar.gz",
-        "197ec599584c524e6b73ce5a557bf2639aa9a5f4d2c97718f17755423b5e7476",
+        "97dccf74a20a04054f4a1298614ee7e60b68daf94f9a7f65efc7b38213824a78",
     ),
     "windows/amd64": (
         "nektar-memory-windows-amd64.zip",
-        "6fffd07a528f3226a3fa13891c40aac84bb1f7aa654dd55bf84d34720d06d109",
+        "663bd8727fc426898e053e8662f4e7ca45c23f8682116eda0fbf0c2774a737e0",
     ),
 }
 
