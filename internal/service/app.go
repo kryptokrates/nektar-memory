@@ -161,21 +161,22 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	eng.SetAnchorHoldCheck(grace.IsNoteHeldFromAnchor)
 	if netName != "memory" {
-		sponsorURL := strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL"))
-		if sponsorURL == "" {
-			sponsorURL = strings.TrimSpace(os.Getenv("NEKTAR_SPONSOR_NOTARIZE_URL"))
+		sponsorEnv := strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL"))
+		if sponsorEnv == "" {
+			sponsorEnv = strings.TrimSpace(os.Getenv("NEKTAR_SPONSOR_NOTARIZE_URL"))
 		}
-		if strings.EqualFold(sponsorURL, "off") || strings.EqualFold(sponsorURL, "none") {
-			sponsorURL = ""
-		} else if sponsorURL == "" {
-			if len(cfg.HubURLs) > 0 && strings.TrimSpace(cfg.HubURLs[0]) != "" {
-				sponsorURL = strings.TrimSpace(cfg.HubURLs[0])
-			} else if seeds := discovery.DefaultSeedHosts(netName); len(seeds) > 0 {
-				sponsorURL = seeds[0]
-			}
+		var sponsorRelays []string
+		if strings.EqualFold(sponsorEnv, "off") || strings.EqualFold(sponsorEnv, "none") {
+			sponsorRelays = nil
+		} else if sponsorEnv != "" {
+			sponsorRelays = []string{sponsorEnv}
+		} else if len(cfg.HubURLs) > 0 {
+			sponsorRelays = append(sponsorRelays, cfg.HubURLs...)
+		} else if seeds := discovery.DefaultSeedHosts(netName); len(seeds) > 0 {
+			sponsorRelays = append(sponsorRelays, seeds...)
 		}
-		if sponsorURL != "" {
-			eng.SetSponsorNotarizeRelay(sponsorURL, nil)
+		if len(sponsorRelays) > 0 {
+			eng.SetSponsorNotarizeRelays(sponsorRelays, nil)
 		}
 	}
 	app.Engine = eng
