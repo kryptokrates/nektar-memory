@@ -847,7 +847,7 @@ class NektarMemoryProvider(MemoryProvider):
         print(f"\n  ✓ nektar-memory {VERSION} ready")
         print(f"    Binary: {bin_path}")
         print(f"    Brain:  {repo} (space: {space})")
-        print("    Start a new Hermes session to use encrypted memory.\n")
+        print("    Start a new Hermes session (or run `hermes gateway restart` if Hermes Desktop is open).\n")
 
     def backup_paths(self) -> list[str]:
         raw = str(self._conf().get("repo") or "").strip()
