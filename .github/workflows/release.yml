@@ -63,5 +63,5 @@ jobs:
           set -euo pipefail
           cd dist-all
           sha256sum nektar-memory-* > SHA256SUMS
-          gh release create "${GITHUB_REF_NAME}" nektar-memory-* SHA256SUMS --title "nektar-memory ${GITHUB_REF_NAME}" --generate-notes || \
-          gh release upload "${GITHUB_REF_NAME}" nektar-memory-* SHA256SUMS --clobber
+          gh release create "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS --title "nektar-memory ${GITHUB_REF_NAME}" --generate-notes || \
+          gh release upload "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS --clobber
