@@ -14,11 +14,12 @@ import (
 type Format string
 
 const (
-	FormatScan       Format = "scan"
-	FormatNektarZIP  Format = "nektar_zip"
-	FormatClaudeZIP  Format = "claude_zip"
-	FormatChatGPTZIP Format = "chatgpt_zip"
-	FormatText       Format = "text"
+	FormatScan        Format = "scan"
+	FormatNektarZIP   Format = "nektar_zip"
+	FormatClaudeZIP   Format = "claude_zip"
+	FormatChatGPTZIP  Format = "chatgpt_zip"
+	FormatDeepSeekZIP Format = "deepseek_zip"
+	FormatText        Format = "text"
 
 	// MaxZIPMemberBytes caps decompression of any single ZIP entry to 64 MiB to defeat zip-bomb DoS.
 	MaxZIPMemberBytes = 64 << 20

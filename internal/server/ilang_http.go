@@ -181,3 +181,38 @@ func (s *Server) handleBrainHandoffClose(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
+
+func (s *Server) handleBrainPaste(w http.ResponseWriter, r *http.Request) {
+	pkt, err := s.App.BuildBrainPastePacket(
+		r.Context(),
+		r.URL.Query().Get("space"),
+		r.URL.Query().Get("branch"),
+		"",
+		r.URL.Query().Get("lang"),
+	)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pkt)
+}
+
+func (s *Server) handleBrainConfirmExclude(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Space      string `json:"space"`
+		Branch     string `json:"branch"`
+		Path       string `json:"path"`
+		ExcludeID  string `json:"excludeId"`
+		AutoAnchor bool   `json:"autoAnchor"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := s.App.ConfirmBrainExclude(r.Context(), body.Space, body.Branch, body.Path, "", body.ExcludeID, body.AutoAnchor)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

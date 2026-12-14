@@ -180,7 +180,7 @@ Usage:
 Core Commands:
   serve | up    Start headless HTTP API & Streamable HTTP MCP (/mcp) on :18422 (UI served by nektar Console :18420/brain)
   mcp           Run stdio MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
-  brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | handoff | sign-handoff | handoff-close | import | remote-check | pre-push-check | install-push-guard | export-git | import-git
+  brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | paste | handoff | sign-handoff | handoff-close | confirm-exclude | import | remote-check | pre-push-check | install-push-guard | export-git | import-git
   ilang         100% offline MIT iLang v5.0 canon & validators: verify | validate | lookup | fv5
   doors         Cryptographic machine doors (bsecret:// + borg + SMT + Judge JIT Gate): harvest | add | unlock | otp | verify | import | import-dir | status | enroll-device | revoke-device
   remote-helper Run standard Git remote helper (nektar://) — or invoke via git-remote-nektar binary/symlink
@@ -194,7 +194,7 @@ Core Commands:
   verify        Verify a .zip Open Memory Archive, .md file with receipts, or nektarr1.* token
   repo          Manage Spaces: list | log | diff | branch | merge | anchor | export | markdown
   ingest        Ingest a local directory or document tree with secret scrubbing
-  import        Import Markdown, text, ChatGPT .zip, or Claude .zip archives
+  import        Import Markdown, text, ChatGPT .zip, Claude .zip, or DeepSeek .zip archives
   dock          Connect nektar-memory to any compatible AI/editor client (or --project for .mcp.json)
   hook          Run fast <150ms fail-open pre/post/stop agent hooks
   judge         Optional nektar Robot Judge bridge: status | sync-facts | adjudicate

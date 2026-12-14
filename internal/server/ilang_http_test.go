@@ -73,4 +73,29 @@ func TestOfflineILangHTTPEndpoints(t *testing.T) {
 	if app.Judge.PolicyGateEnabled() {
 		t.Fatalf("expected PolicyGateEnabled=false after toggle off")
 	}
+
+	// 5. POST /v1/brain/handoff-review -> GET /v1/brain/paste -> POST /v1/brain/confirm-exclude
+	hoBody, _ := json.Marshal(map[string]any{
+		"space":          "http-brain",
+		"candidate":      "# Current\n\n::PROGRESS{date:2026-12-14|done:init|next:pick_region|unverified:region}\n::EXCLUDE{region|candidates:eu;us|out:us(latency)|left:eu|conf:tentative|by:agent_inferred}\n",
+		"acceptForOwner": true,
+	})
+	w6 := httptest.NewRecorder()
+	srv.ServeHTTP(w6, httptest.NewRequest(http.MethodPost, "/v1/brain/handoff-review", bytes.NewReader(hoBody)))
+	if w6.Code != http.StatusOK {
+		t.Fatalf("POST /v1/brain/handoff-review = %d: %s", w6.Code, w6.Body.String())
+	}
+
+	w7 := httptest.NewRecorder()
+	srv.ServeHTTP(w7, httptest.NewRequest(http.MethodGet, "/v1/brain/paste?space=http-brain&lang=en", nil))
+	if w7.Code != http.StatusOK || !bytes.Contains(w7.Body.Bytes(), []byte(`"lang":"en"`)) || !bytes.Contains(w7.Body.Bytes(), []byte(`::EXCLUDE{region|`)) {
+		t.Fatalf("GET /v1/brain/paste = %d: %s", w7.Code, w7.Body.String())
+	}
+
+	ceBody, _ := json.Marshal(map[string]any{"space": "http-brain", "excludeId": "region"})
+	w8 := httptest.NewRecorder()
+	srv.ServeHTTP(w8, httptest.NewRequest(http.MethodPost, "/v1/brain/confirm-exclude", bytes.NewReader(ceBody)))
+	if w8.Code != http.StatusOK || !bytes.Contains(w8.Body.Bytes(), []byte(`"leftValue":"eu"`)) {
+		t.Fatalf("POST /v1/brain/confirm-exclude = %d: %s", w8.Code, w8.Body.String())
+	}
 }

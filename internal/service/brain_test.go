@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 )
@@ -132,4 +133,74 @@ func TestBrainLifecycle_EncryptedLock_BootPacket_HandoffReview_GitExport(t *test
 		}
 		return nil
 	})
+}
+
+func TestBrainPaste_OverlayExclude_AndOwnerConfirmExclude(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	app, err := Open(ctx, Config{
+		DataDir:  filepath.Join(tmp, "data"),
+		Network:  "memory",
+		InMemory: true,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = app.Close() }()
+
+	// Seal one door into bsecret:// and verify BuildBrainPastePacket omits its value!
+	dm := doors.NewManager(app.DB, app.Port, nil)
+	const doorSecretValue = "SUPER_SECRET_DB_PASSWORD_999"
+	if _, err := dm.AddDoor(ctx, doors.AddDoorInput{
+		Vault: "paste-space",
+		Name:  "PROD_DB",
+		Door:  "postgres://db.internal:5432",
+		Kind:  "password",
+		Value: []byte(doorSecretValue),
+		Scope: []string{"db"},
+	}); err != nil {
+		t.Fatalf("AddDoor: %v", err)
+	}
+
+	leakedKey := "sk-ant-" + strings.Repeat("Z9y8X7", 4)
+	initialHandoff := "# Current Handoff\n\n" +
+		"::STATE{@TASK, name:verify failover, note:key " + leakedKey + "}\n" +
+		"::PROGRESS{date:2026-12-14|done:setup|next:identify primary_region|unverified:none}\n"
+	if _, err := app.ReviewAndCommitHandoff(ctx, "cli", "paste-space", "main", initialHandoff, true, false); err != nil {
+		t.Fatalf("initial handoff commit: %v", err)
+	}
+
+	pastePkt, err := app.BuildBrainPastePacket(ctx, "paste-space", "main", "", "auto")
+	if err != nil {
+		t.Fatalf("BuildBrainPastePacket: %v", err)
+	}
+	if strings.Contains(pastePkt.PasteText, doorSecretValue) || strings.Contains(pastePkt.PasteText, leakedKey) {
+		t.Fatalf("CRITICAL: paste packet leaked secret:\n%s", pastePkt.PasteText)
+	}
+	if pastePkt.DoorsCount != 1 || pastePkt.MaskedSecrets != 1 || !strings.Contains(pastePkt.PasteText, "{{UNHARVESTED ANTHROPIC_API_KEY") {
+		t.Fatalf("expected 1 secret-free door and 1 masked token, got %+v\n%s", pastePkt, pastePkt.PasteText)
+	}
+
+	// Simulate zero-tool web-chat returning fenced ::PROGRESS + ::EXCLUDE blocks, merged via --overlay!
+	webReply := "```\n" +
+		"::PROGRESS{date:2026-12-14|done:setup|next:identify primary_region|unverified:primary_region}\n" +
+		"::EXCLUDE{primary_region|candidates:us-east;eu-central|out:us-east(@PROD_DB)|left:eu-central|conf:tentative|by:agent_inferred}\n" +
+		"```\n"
+	ovRes, err := app.ReviewAndCommitHandoffExt(ctx, "web-paste", "paste-space", "main", webReply, true, true, false)
+	if err != nil || !ovRes.Committed {
+		t.Fatalf("overlay handoff review failed: res=%+v err=%v", ovRes, err)
+	}
+
+	// Owner confirms `primary_region` -> promotes `left:eu-central` to BRC-100-signed ::FACT while keeping ::EXCLUDE trail!
+	confRes, err := app.ConfirmBrainExclude(ctx, "paste-space", "main", "", "", "primary_region", false)
+	if err != nil {
+		t.Fatalf("ConfirmBrainExclude: %v", err)
+	}
+	if confRes.OpenGap || confRes.LeftValue != "eu-central" || !strings.Contains(confRes.SignedFact, "sig:") {
+		t.Fatalf("expected BRC-100-signed ::FACT for eu-central, got %+v", confRes)
+	}
+	if !strings.Contains(confRes.UpdatedMarkdown, "::EXCLUDE{primary_region|") || !strings.Contains(confRes.UpdatedMarkdown, "::FACT{key:primary_region|") {
+		t.Fatalf("expected both ::EXCLUDE trail and ::FACT in committed markdown:\n%s", confRes.UpdatedMarkdown)
+	}
 }

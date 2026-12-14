@@ -17,4 +17,5 @@ description: >
    - Call `nektar_memory(action="handoff", path="handoff/CURRENT.md")` to review and stamp a signed `nektarr1.*` receipt before hand-off.
    - Call `nektar_memory(action="verify", token="nektarr1....")` to verify any receipt or Markdown file offline.
    - Call `nektar_memory(action="ilang", ilang_action="validate|lookup|fv5", ...)` for 100% offline MIT iLang v5.0 tooling.
-4. **Honest epistemic boundary:** Receipts prove a note or hand-off was **recorded, unaltered, and existed by anchor time** — never that a claim is objectively true in the real world. Never fabricate a `nektarr1.*` receipt footer.
+4. **Local-First & Zero Second-Copy Drift:** Local brain files on this machine and the local `nektar-memory` store are authoritative; treat remote-only deltas as a sync gap to report, never a reason to overwrite local state. Never copy code file paths, function behavior, or live server state that `HEAD` holds directly — store only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active hand-off.
+5. **Honest epistemic boundary:** Receipts prove a note or hand-off was **recorded, unaltered, and existed by anchor time** — never that a claim is objectively true in the real world. Never fabricate a `nektarr1.*` receipt footer.

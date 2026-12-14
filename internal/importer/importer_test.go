@@ -247,3 +247,37 @@ func TestChatGPTShardedZIPReconstructsActiveCurrentNodeBranchOnly(t *testing.T) 
 			foundActive, foundShard2, foundLockedSecret, notes)
 	}
 }
+
+func TestDeepSeekZIPReconstructsKeptUserBranchOnly(t *testing.T) {
+	sessionJSON := `{
+		"id": "sess-42",
+		"title": "Nektar Ops",
+		"current_message_id": 4,
+		"messages": [
+			{"id": 1, "parent_id": null, "role": "USER", "fragments": [{"type": "REQUEST", "content": "Remember: always run go vet before tagging releases"}]},
+			{"id": 2, "parent_id": 1, "role": "USER", "fragments": [{"type": "REQUEST", "content": "Remember: EDITED_AWAY_DEEPSEEK_BRANCH_MUST_SKIP"}]},
+			{"id": 3, "parent_id": 1, "role": "ASSISTANT", "fragments": [{"type": "RESPONSE", "content": "Remember: ASSISTANT_TEXT_MUST_NEVER_BE_IMPORTED"}]},
+			{"id": 4, "parent_id": 3, "role": "USER", "fragments": [{"type": "REQUEST", "content": "DECISION: keep Robot Judge 100% zero-CGO pure Go"}]}
+		]
+	}`
+	zr := buildInMemoryZIP(t, map[string]string{
+		"manifest.json":             `{"export_format_version": 3}`,
+		"chat_sessions/sess-42.json": sessionJSON,
+	})
+	fmtKind, err := SniffZIPFormat(zr)
+	if err != nil || fmtKind != FormatDeepSeekZIP {
+		t.Fatalf("expected FormatDeepSeekZIP, got %q err=%v", fmtKind, err)
+	}
+	notes, srcs, err := ParseDeepSeekZIP(zr)
+	if err != nil || len(srcs) != 1 {
+		t.Fatalf("ParseDeepSeekZIP failed: srcs=%v err=%v", srcs, err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("expected exactly 2 kept user directives, got %d: %+v", len(notes), notes)
+	}
+	for _, n := range notes {
+		if strings.Contains(n.Text, "EDITED_AWAY_DEEPSEEK_BRANCH") || strings.Contains(n.Text, "ASSISTANT_TEXT_MUST_NEVER_BE_IMPORTED") {
+			t.Fatalf("leaked off-branch or assistant message into DeepSeek import: %+v", n)
+		}
+	}
+}

@@ -127,6 +127,49 @@ class TestNektarMemoryHermesPlugin(unittest.TestCase):
             self.assertTrue(self.mod._verify_sha256(f, want))
             self.assertFalse(self.mod._verify_sha256(f, "0" * 64))
 
+    def test_v34_local_first_initialize_reports_sync_gap_without_pulling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "brain"
+            (repo / ".git").mkdir(parents=True)
+            (repo / "handoff").mkdir(parents=True)
+            (repo / "BRAIN.md").write_text("# Local Brain\n", encoding="utf-8")
+            (repo / "handoff" / "CURRENT.md").write_text(
+                "::PROGRESS{date:2026-12-14|done:local|next:task|unverified:none}\n",
+                encoding="utf-8",
+            )
+            fake_bin = Path(tmp) / ("nektar-memory.exe" if os.name == "nt" else "nektar-memory")
+            fake_bin.write_text("stub", encoding="utf-8")
+
+            prov = self.mod.NektarMemoryProvider(
+                settings={"repo": str(repo), "space": "demo", "remote": "https://github.com/u/brain.git", "binary": str(fake_bin)}
+            )
+            git_calls = []
+
+            def fake_git(*args: str, timeout: int = 30):
+                git_calls.append(args)
+                if args == ("remote",):
+                    return SimpleNamespace(returncode=0, stdout="origin\n", stderr="")
+                if args[:2] == ("remote", "get-url"):
+                    return SimpleNamespace(returncode=0, stdout="https://github.com/u/brain.git\n", stderr="")
+                if args[:1] == ("fetch",):
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if args[:2] == ("rev-parse", "--abbrev-ref"):
+                    return SimpleNamespace(returncode=0, stdout="main\n", stderr="")
+                if args[:3] == ("rev-list", "--left-right", "--count"):
+                    return SimpleNamespace(returncode=0, stdout="0\t2\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(prov, "_cli", return_value={"ok": True, "output": "{}"}), mock.patch.object(
+                prov, "_git", side_effect=fake_git
+            ):
+                prov.initialize("sess-v34", hermes_home=tmp, agent_context="primary")
+                sys_block = prov.system_prompt_block()
+
+            self.assertFalse(any(c and c[0] == "pull" for c in git_calls), f"initialize must never auto-pull: {git_calls}")
+            self.assertTrue(any(c and c[0] == "fetch" for c in git_calls), f"expected non-destructive git fetch: {git_calls}")
+            self.assertIn("Sync gap:", sys_block)
+            self.assertIn("v3.4 local-first", sys_block)
+
 
 if __name__ == "__main__":
     unittest.main()

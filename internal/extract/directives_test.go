@@ -111,3 +111,23 @@ func TestGraceQueue5MinutePreAnchorUndoWindowWithSynctest(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractDirectives_CanonicalILangPrimaryMultilingualAndRegexFallback(t *testing.T) {
+	deText := "::FACT{key:zeitzone|value:Europe/Zurich|scope:personal}\n::BOUNDARY{never:Produktionsdatenbank ohne Handoff löschen|verb:DEL|target_contains:prod_db}"
+	dirs := ExtractDirectives(deText, "project/nektar")
+	if len(dirs) != 2 {
+		t.Fatalf("expected 2 canonical iLang directives from German prompt, got %+v", dirs)
+	}
+	if dirs[0].Space != PersonalSpace || dirs[0].TentativeFallback || dirs[1].Class != "boundary" {
+		t.Fatalf("unexpected iLang directive classification: %+v", dirs)
+	}
+
+	fallback := ExtractDirectives("My timezone is Europe/Zurich.", "project/nektar")
+	if len(fallback) != 1 || !fallback[0].TentativeFallback || fallback[0].ProvenanceTag != "by:agent_inferred|conf:tentative" {
+		t.Fatalf("expected regex fallback marked by:agent_inferred|conf:tentative, got %+v", fallback)
+	}
+	qText := fallback[0].QuarantinedText()
+	if qText == fallback[0].Text || len(qText) < 20 {
+		t.Fatalf("expected QuarantinedText() to wrap regex capture as by:agent_inferred|conf:tentative ::FACT, got %q", qText)
+	}
+}

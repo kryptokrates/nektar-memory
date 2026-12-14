@@ -542,39 +542,154 @@ func (a *App) UnsealFile(ctx context.Context, targetPath, actor, space string) (
 	return n, gateResp, nil
 }
 
-// SyncMarkdownFactsToJudge extracts structured YAML frontmatter / ```nektar-facts blocks from a Markdown file
-// and pushes them to a connected nektar Robot Judge Law Book with Git provenance back to the .md file.
+// SyncMarkdownFactsToJudge extracts structured YAML frontmatter, ```nektar-facts blocks, AND canonical
+// iLang v5.0 blocks (::FACT, ::STATE, ::DECIDE, ::BOUNDARY, ::EXCLUDE, ::RULE, [VERB:...]) from a disk or
+// Space Markdown file and pushes both typed facts/assertions and L0 boundaries/rules to the Robot Judge Law Book.
 func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
+	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
+}
+
+// SyncMarkdownFactsToJudgeExt accepts an optional Working Brain space name so virtual Space files
+// (such as "soul/soul.md" or "memory/policy.md") can be compiled and synced without a local disk checkout.
+func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	if a.Judge == nil || !a.Judge.Configured() {
 		return nil, nil, errors.New("service: nektar Robot Judge URL is not configured (set --judge-url or NEKTAR_JUDGE_URL)")
 	}
-	raw, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, nil, err
+	var raw []byte
+	sourceLabel := strings.TrimSpace(filePath)
+	if sourceLabel != "" {
+		if diskBytes, rErr := os.ReadFile(sourceLabel); rErr == nil {
+			raw = diskBytes
+			absPath, _ := filepath.Abs(sourceLabel)
+			sourceLabel = filepath.ToSlash(filepath.Base(absPath))
+		} else {
+			sp := strings.TrimSpace(space)
+			if sp == "" {
+				sp = memengine.PersonalSpace
+			}
+			mdText, _, _ := a.loadSpaceContextForProvenance(ctx, sp, "main", sourceLabel)
+			if strings.TrimSpace(mdText) == "" {
+				return nil, nil, rErr
+			}
+			raw = []byte(mdText)
+			sourceLabel = filepath.ToSlash(sourceLabel)
+		}
+	} else if strings.TrimSpace(space) != "" {
+		sp := strings.TrimSpace(space)
+		recalled, rErr := a.Engine.Recall(ctx, memengine.RecallInput{
+			Shard:                sp,
+			Branch:               "main",
+			Limit:                256,
+			AllowUnanchoredDraft: true,
+			Principal:            memengine.OwnerPrincipal(),
+		})
+		if rErr != nil {
+			return nil, nil, rErr
+		}
+		files, _ := reconstructSpaceFiles(recalled)
+		var sb strings.Builder
+		for relP, content := range files {
+			p := strings.ToLower(filepath.ToSlash(relP))
+			if strings.HasPrefix(p, "memory/imports/") || strings.HasPrefix(p, "handoff/archive/") || strings.HasPrefix(p, "log/") {
+				continue
+			}
+			sb.WriteString(content)
+			sb.WriteString("\n")
+		}
+		raw = []byte(sb.String())
+		sourceLabel = sp + ":space"
+	} else {
+		return nil, nil, errors.New("service: filePath or space is required")
 	}
+
 	extracted := judgebridge.ExtractFrontmatterFacts(raw)
 	targetShard := strings.TrimSpace(shardOverride)
 	if targetShard == "" {
 		targetShard = extracted.Shard
 	}
+	if targetShard == "" && strings.TrimSpace(space) != "" {
+		targetShard = strings.TrimSpace(space)
+	}
 	if targetShard == "" {
 		return nil, &extracted, errors.New("service: no nektar_shard specified in Markdown frontmatter or --shard flag")
 	}
-	if len(extracted.Atoms) == 0 {
-		return nil, &extracted, errors.New("service: no structured nektar_facts or ```nektar-facts atoms found in Markdown file")
+
+	hasILangDecls := len(extracted.Assertions) > 0 ||
+		len(extracted.GroundAtomsL0) > 0 ||
+		len(extracted.LawBookRulesL0) > 0 ||
+		len(extracted.LawBookRulesTier) > 0 ||
+		len(extracted.PolicyDAGRules) > 0
+	hasPlainAtoms := len(extracted.Atoms) > 0
+	if !hasPlainAtoms && !hasILangDecls {
+		return nil, &extracted, errors.New("service: no structured nektar_facts, ```nektar-facts atoms, or canonical iLang ::FACT/::BOUNDARY/::RULE blocks found")
 	}
-	absPath, _ := filepath.Abs(filePath)
-	annotation := fmt.Sprintf("source_md=%s", filepath.Base(absPath))
-	res, err := a.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{
-		Shard:      targetShard,
-		Domain:     extracted.Domain,
-		Tier:       extracted.Tier,
-		Path:       filepath.ToSlash(filepath.Base(absPath)),
-		Atoms:      extracted.Atoms,
-		Annotation: annotation,
-		Anchor:     anchor,
-	})
-	return res, &extracted, err
+
+	annotation := fmt.Sprintf("source_md=%s", sourceLabel)
+	summary := &judgebridge.SyncFactsResult{
+		Shard: targetShard,
+		Path:  sourceLabel,
+		Tier:  extracted.Tier,
+	}
+
+	// Trap 3 Zero-Trust Rule: Whenever the Space Markdown file contains canonical iLang blocks
+	// (especially L0 ::BOUNDARY / ::EXCLUDE / ::RULE in soul/soul.md), transmit the RAW Markdown +
+	// OwnerPubHex to the Robot Judge's POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself
+	// verifies the BRC-100 ECDSA signature on every L0 governance block!
+	if hasILangDecls {
+		ownerPub := ""
+		if a.Port != nil {
+			ownerPub, _ = a.Port.SigningPubKeyHex(ctx)
+		}
+		provenanceSpace := strings.TrimSpace(space)
+		if provenanceSpace == "" {
+			provenanceSpace = targetShard
+		}
+		vRes, vErr := a.Judge.SyncVerifiedILang(ctx, judgebridge.SyncVerifiedILangRequest{
+			Shard:       targetShard,
+			Space:       provenanceSpace,
+			Domain:      extracted.Domain,
+			Tier:        extracted.Tier,
+			Path:        sourceLabel,
+			OwnerPubHex: ownerPub,
+			RawMarkdown: string(raw),
+			Anchor:      anchor && !hasPlainAtoms,
+		})
+		if vErr != nil {
+			return nil, &extracted, vErr
+		}
+		if vRes != nil {
+			*summary = *vRes
+			summary.Path = sourceLabel
+		}
+	}
+
+	// Also sync any explicit YAML frontmatter `nektar_facts` / fenced ```nektar-facts ground atoms.
+	if hasPlainAtoms {
+		fRes, fErr := a.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{
+			Shard:      targetShard,
+			Domain:     extracted.Domain,
+			Tier:       extracted.Tier,
+			Path:       sourceLabel,
+			Atoms:      extracted.Atoms,
+			Annotation: annotation,
+			Anchor:     anchor,
+		})
+		if fErr != nil {
+			return nil, &extracted, fErr
+		}
+		if fRes != nil {
+			summary.Seq = fRes.Seq
+			summary.Epoch = fRes.Epoch
+			summary.ABoxRoot = fRes.ABoxRoot
+			if fRes.RulesRoot != "" {
+				summary.RulesRoot = fRes.RulesRoot
+			}
+			if fRes.AnchorTxID != "" {
+				summary.AnchorTxID = fRes.AnchorTxID
+			}
+		}
+	}
+	return summary, &extracted, nil
 }
 
 // ExportSpaceArchive exports a standard offline-verifiable .zip Open Memory Archive (nektar-archive/v2).
@@ -757,6 +872,8 @@ func (a *App) ImportSource(ctx context.Context, sourcePath, space string, dryRun
 			cands, sources, err = importer.ParseChatGPTZIP(zr)
 		case importer.FormatClaudeZIP:
 			cands, sources, err = importer.ParseClaudeZIP(zr, true)
+		case importer.FormatDeepSeekZIP:
+			cands, sources, err = importer.ParseDeepSeekZIP(zr)
 		default:
 			return nil, fmt.Errorf("import: unsupported zip format %q", format)
 		}

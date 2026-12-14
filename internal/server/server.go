@@ -199,9 +199,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/ilang/validate", s.handleILangValidate)
 	s.mux.HandleFunc("POST /v1/ilang/fv5", s.handleILangFV5)
 	s.mux.HandleFunc("GET /v1/brain/boot", s.handleBrainBoot)
+	s.mux.HandleFunc("GET /v1/brain/paste", s.handleBrainPaste)
 	s.mux.HandleFunc("POST /v1/brain/handoff-review", s.handleBrainHandoffReview)
 	s.mux.HandleFunc("POST /v1/brain/sign-handoff", s.handleBrainSignHandoff)
 	s.mux.HandleFunc("POST /v1/brain/handoff-close", s.handleBrainHandoffClose)
+	s.mux.HandleFunc("POST /v1/brain/confirm-exclude", s.handleBrainConfirmExclude)
 
 	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT + Robot Judge JIT Gate) & RFC 6962 L80 blogs summaries
 	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
@@ -598,6 +600,7 @@ func (s *Server) handleJudgePolicyGate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleJudgeSyncFacts(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Space    string `json:"space"`
 		FilePath string `json:"filePath"`
 		Shard    string `json:"shard"`
 		Anchor   bool   `json:"anchor"`
@@ -606,7 +609,7 @@ func (s *Server) handleJudgeSyncFacts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, extracted, err := s.App.SyncMarkdownFactsToJudge(r.Context(), in.FilePath, in.Shard, in.Anchor)
+	res, extracted, err := s.App.SyncMarkdownFactsToJudgeExt(r.Context(), in.Space, in.FilePath, in.Shard, in.Anchor)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

@@ -746,3 +746,82 @@ func QuarantineImportMarkdown(
 		srcClean, dateStr, srcClean, dateStr, res.KeptBlocks)
 	return res, nil
 }
+
+// ExcludePromotion summarizes promoting an `::EXCLUDE{<id>|...|left:<val>}` block to an owner-confirmed `::FACT`
+// while keeping the `::EXCLUDE` line intact as the auditable elimination trail (Mem-Forever v3.2).
+type ExcludePromotion struct {
+	ExcludeID        string `json:"excludeId"`
+	LeftValue        string `json:"leftValue"`
+	OpenGap          bool   `json:"openGap"`
+	ExcludeLineIndex int    `json:"excludeLineIndex"` // 0-based line in UpdatedMarkdown
+	FactLineIndex    int    `json:"factLineIndex"`    // 0-based line in UpdatedMarkdown (-1 when left == "none")
+	ExcludeRaw       string `json:"excludeRaw"`
+	FactRaw          string `json:"factRaw,omitempty"`
+	UpdatedMarkdown  string `json:"updatedMarkdown"`
+}
+
+// PromoteExcludeToFact locates `::EXCLUDE{<excludeID>|...}` in markdownText, marks the `::EXCLUDE` block
+// `conf:confirmed`, and (when `left` is present and not `"none"`) inserts a `::FACT{key:<id>|value:<left>|...}`
+// line immediately underneath it so callers can optionally BRC-100-sign both lines before committing.
+func PromoteExcludeToFact(markdownText, excludeID, dateStr string) (*ExcludePromotion, error) {
+	wantID := strings.TrimSpace(excludeID)
+	if wantID == "" {
+		return nil, fmt.Errorf("ilang: excludeID is required")
+	}
+	if strings.TrimSpace(dateStr) == "" {
+		dateStr = time.Now().UTC().Format("2006-01-02")
+	}
+	nl := "\n"
+	if strings.Contains(markdownText, "\r\n") {
+		nl = "\r\n"
+	}
+	norm := strings.ReplaceAll(markdownText, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	blocks := ParseDocumentBlocks(norm)
+
+	for _, db := range blocks {
+		if db.Parsed.Kind != "EXCLUDE" {
+			continue
+		}
+		eid := strings.TrimSpace(db.Parsed.Entity)
+		if eid == "" {
+			eid = strings.TrimSpace(db.Parsed.KV["id"])
+		}
+		if !strings.EqualFold(eid, wantID) {
+			continue
+		}
+		db.Parsed.KV["conf"] = "confirmed"
+		db.Parsed.KV["last"] = dateStr
+		updatedExclude := core.FormatProvenanceBlock(db.Parsed)
+		lines[db.StartLine] = updatedExclude
+
+		left := strings.TrimSpace(db.Parsed.KV["left"])
+		openGap := left == "" || strings.EqualFold(left, "none")
+		res := &ExcludePromotion{
+			ExcludeID:        eid,
+			LeftValue:        left,
+			OpenGap:          openGap,
+			ExcludeLineIndex: db.StartLine,
+			FactLineIndex:    -1,
+			ExcludeRaw:       updatedExclude,
+		}
+		if !openGap {
+			factLine := fmt.Sprintf("::FACT{key:%s|value:%s|why:%s|used_by:none|conf:confirmed|by:owner_confirmed|last:%s}",
+				eid, left, eid, dateStr)
+			if parsedFact, err := core.ParseProvenanceBlock(factLine); err == nil {
+				factLine = core.FormatProvenanceBlock(parsedFact)
+			}
+			insertAt := db.StartLine + 1
+			outLines := make([]string, 0, len(lines)+1)
+			outLines = append(outLines, lines[:insertAt]...)
+			outLines = append(outLines, factLine)
+			outLines = append(outLines, lines[insertAt:]...)
+			lines = outLines
+			res.FactLineIndex = insertAt
+			res.FactRaw = factLine
+		}
+		res.UpdatedMarkdown = strings.Join(lines, nl)
+		return res, nil
+	}
+	return nil, fmt.Errorf("ilang: ::EXCLUDE block %q not found", wantID)
+}

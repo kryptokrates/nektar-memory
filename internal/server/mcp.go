@@ -202,14 +202,14 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(out), out, nil
 	})
 
-	// 6. ilang (100% offline MIT canon, validators, deterministic f_v5, and Mem-Forever brain boot/handoff tools)
+	// 6. ilang (100% offline MIT canon, validators, deterministic f_v5, and Mem-Forever brain boot/paste/handoff tools)
 	type ilangArgs struct {
-		Action         string             `json:"action" jsonschema:"Action: manifest | runtime | full | validate | lookup | soul | source_book | fv5 | boot_packet | handoff_review"`
+		Action         string             `json:"action" jsonschema:"Action: manifest | runtime | full | validate | lookup | soul | source_book | fv5 | boot_packet | paste_packet | handoff_review | confirm_exclude"`
 		Text           string             `json:"text,omitempty" jsonschema:"iLang text to validate or candidate handoff/CURRENT.md markdown."`
-		Query          string             `json:"query,omitempty" jsonschema:"Section query (for full) or lexical term (for lookup)."`
+		Query          string             `json:"query,omitempty" jsonschema:"Section query (for full), lexical term (for lookup), language en|zh|auto (for paste_packet), or excludeId (for confirm_exclude)."`
 		Strict         bool               `json:"strict,omitempty" jsonschema:"Enable strict validation mode (warnings fail)."`
 		Limit          int                `json:"limit,omitempty" jsonschema:"Maximum lookup hits (default 20)."`
-		Space          string             `json:"space,omitempty" jsonschema:"Target brain Space (for boot_packet or handoff_review)."`
+		Space          string             `json:"space,omitempty" jsonschema:"Target brain Space (for boot_packet, paste_packet, handoff_review, or confirm_exclude)."`
 		Branch         string             `json:"branch,omitempty" jsonschema:"Optional Git branch (default main)."`
 		AcceptForOwner bool               `json:"acceptForOwner,omitempty" jsonschema:"Allow committing a for_owner handoff review explicitly."`
 		AutoAnchor     bool               `json:"autoAnchor,omitempty" jsonschema:"Anchor accepted handoff milestone on BSV immediately."`
@@ -217,7 +217,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
-		Description: "100% offline MIT iLang v5.0 runtime, canon lookup, strict validator, deterministic f_v5 evaluator, ~400-token brain boot packet, and cross-model handoff review (zero external network calls).",
+		Description: "100% offline MIT iLang v5.0 runtime, canon lookup, strict validator, deterministic f_v5 evaluator, ~400-token brain boot packet, zero-tool web-chat paste packet, ::EXCLUDE promotion, and cross-model handoff review (zero external network calls).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var (
@@ -244,8 +244,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			out = ilang.EvalFV5Traced(args.Vector)
 		case "boot_packet":
 			out, err = app.BuildSessionBootPacket(ctx, args.Space, 1800)
+		case "paste_packet":
+			out, err = app.BuildBrainPastePacket(ctx, args.Space, args.Branch, "", args.Query)
 		case "handoff_review":
 			out, err = app.ReviewAndCommitHandoff(ctx, "mcp", args.Space, args.Branch, args.Text, args.AcceptForOwner, args.AutoAnchor)
+		case "confirm_exclude":
+			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
 		default:
 			return nil, nil, fmt.Errorf("ilang: unsupported action %q", args.Action)
 		}

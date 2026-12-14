@@ -60,16 +60,55 @@ type SyncFactsRequest struct {
 	Anchor     bool                      `json:"anchor,omitempty"`
 }
 
+// SyncRulesRequest submits stratified Mangle Horn clauses (e.g. compiled from ::RULE / ::EXCLUDE / ::BOUNDARY) into a nektar Law Book.
+type SyncRulesRequest struct {
+	Shard  string   `json:"shard"`
+	Domain string   `json:"domain,omitempty"`
+	Tier   int      `json:"tier,omitempty"`
+	Path   string   `json:"path,omitempty"`
+	Rules  []string `json:"rules,omitempty"`
+	Anchor bool     `json:"anchor,omitempty"`
+}
+
+// SyncPolicyRequest merges L0 PolicyDAG clauses (e.g. compiled from ::BOUNDARY) into nektar's active PolicyDAG.
+type SyncPolicyRequest struct {
+	Name  string   `json:"name,omitempty"`
+	Merge bool     `json:"merge"`
+	Rules []string `json:"rules"`
+}
+
+// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Robot Judge's
+// zero-trust POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself verifies BRC-100 ECDSA signatures
+// on every L0 ::BOUNDARY / ::EXCLUDE / ::RULE block (Trap 3 — never pre-verified over HTTP).
+type SyncVerifiedILangRequest struct {
+	Shard       string `json:"shard"`
+	Space       string `json:"space"`
+	Domain      string `json:"domain,omitempty"`
+	Tier        int    `json:"tier,omitempty"`
+	Path        string `json:"path,omitempty"`
+	OwnerPubHex string `json:"ownerPubHex"`
+	RawMarkdown string `json:"rawMarkdown"`
+	Anchor      bool   `json:"anchor,omitempty"`
+}
+
 // SyncFactsResult reports the nektar Law Book commit summary.
 type SyncFactsResult struct {
-	Shard      string `json:"shard"`
-	Seq        int64  `json:"seq"`
-	Path       string `json:"path,omitempty"`
-	Tier       int    `json:"tier"`
-	Epoch      uint64 `json:"epoch"`
-	ABoxRoot   string `json:"aboxRoot,omitempty"`
-	RulesRoot  string `json:"rulesRoot,omitempty"`
-	AnchorTxID string `json:"anchorTxid,omitempty"`
+	Shard                string   `json:"shard"`
+	Seq                  int64    `json:"seq"`
+	Path                 string   `json:"path,omitempty"`
+	Tier                 int      `json:"tier"`
+	Epoch                uint64   `json:"epoch"`
+	ABoxRoot             string   `json:"aboxRoot,omitempty"`
+	RulesRoot            string   `json:"rulesRoot,omitempty"`
+	PolicyRoot           string   `json:"policyRoot,omitempty"`
+	AnchorTxID           string   `json:"anchorTxid,omitempty"`
+	AssertionsSynced     int      `json:"assertionsSynced,omitempty"`
+	RulesSynced          int      `json:"rulesSynced,omitempty"`
+	PoliciesSynced       int      `json:"policiesSynced,omitempty"`
+	ILangSourceSHA256    string   `json:"ilangSourceSha256,omitempty"`
+	ILangCompilerVersion string   `json:"ilangCompilerVersion,omitempty"`
+	ILangCompiledMGSHA   string   `json:"ilangCompiledMgSha256,omitempty"`
+	Warnings             []string `json:"warnings,omitempty"`
 }
 
 // AdjudicateRequest mirrors nektar's POST /v1/adjudicate contract.
@@ -78,28 +117,22 @@ type AdjudicateRequest struct {
 	QueryAtom            string            `json:"queryAtom"`
 	ProhibitionQueryAtom string            `json:"prohibitionQueryAtom,omitempty"`
 	ContextAttrs         map[string]string `json:"contextAttrs,omitempty"`
+	ILangJudgeBlock      string            `json:"ilangJudgeBlock,omitempty"`
 	KeyRing              *lattice.KeyRing  `json:"keyRing,omitempty"`
 }
 
-// AttachILangTightenAttrs injects deterministic f_v5 mode metadata extracted from mdBytes as
-// untrusted tighten-only ContextAttrs (never loosening a Mangle or PolicyDAG rule).
+// AttachILangTightenAttrs attaches the verified canonical ::JUDGE{v5.0} block extracted from mdBytes
+// (or a synthesized M8 abort block if mdBytes contained a forged M: header!) so nektar's Robot Judge
+// recomputes EvalFV5Fixed with server-side action-dimension clamping (Trap 1: zero bare ContextAttrs["ilang_mode"]).
 func AttachILangTightenAttrs(req *AdjudicateRequest, mdBytes []byte) {
 	if req == nil || len(mdBytes) == 0 {
 		return
 	}
 	ex := ExtractFrontmatterFacts(mdBytes)
-	if ex.ILangMode == "" {
+	if ex.ILangJudgeBlock == "" {
 		return
 	}
-	if req.ContextAttrs == nil {
-		req.ContextAttrs = make(map[string]string, 2)
-	}
-	req.ContextAttrs["ilang_mode"] = ex.ILangMode
-	if ex.ILangRestrictive {
-		req.ContextAttrs["ilang_restrictive"] = "true"
-	} else {
-		req.ContextAttrs["ilang_restrictive"] = "false"
-	}
+	req.ILangJudgeBlock = ex.ILangJudgeBlock
 }
 
 // AdjudicateResponse captures the deterministic Robot Judge verdict (PROVEN | DENIED | UNPROVABLE).
@@ -301,7 +334,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	return nil
 }
 
-// SyncFacts commits typed ground atoms extracted from a Markdown file into nektar's Law Book.
+// SyncFacts commits typed ground atoms and/or CanonicalAssertions extracted from a Markdown file into nektar's Law Book.
 func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFactsResult, error) {
 	sh := strings.TrimSpace(req.Shard)
 	if sh == "" {
@@ -313,6 +346,41 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 	req.Shard = sh
 	var res SyncFactsResult
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/lawbook/"+url.PathEscape(sh)+"/facts", req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// SyncRules commits stratified Mangle Horn clauses (e.g. compiled from iLang ::RULE / ::EXCLUDE) into nektar's Law Book.
+func (c *Client) SyncRules(ctx context.Context, req SyncRulesRequest) (*SyncFactsResult, error) {
+	sh := strings.TrimSpace(req.Shard)
+	if sh == "" {
+		return nil, errors.New("judgebridge: target Law Book shard is required")
+	}
+	if len(req.Rules) == 0 {
+		return nil, errors.New("judgebridge: at least one Mangle rule is required")
+	}
+	req.Shard = sh
+	var res SyncFactsResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/lawbook/"+url.PathEscape(sh)+"/rules", req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// SyncVerifiedILang sends raw Working Brain iLang declarations + OwnerPubHex to nektar's
+// POST /v1/lawbook/{shard}/sync-ilang so the Robot Judge verifies BRC-100 ECDSA signatures directly (Trap 3).
+func (c *Client) SyncVerifiedILang(ctx context.Context, req SyncVerifiedILangRequest) (*SyncFactsResult, error) {
+	sh := strings.TrimSpace(req.Shard)
+	if sh == "" {
+		return nil, errors.New("judgebridge: target Law Book shard is required")
+	}
+	if strings.TrimSpace(req.RawMarkdown) == "" {
+		return nil, errors.New("judgebridge: rawMarkdown is required")
+	}
+	req.Shard = sh
+	var res SyncFactsResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/lawbook/"+url.PathEscape(sh)+"/sync-ilang", req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil

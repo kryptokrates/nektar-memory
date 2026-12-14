@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
 
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
@@ -286,13 +289,14 @@ func (a *App) ReviewAndCommitHandoffExt(
 		branch = "main"
 	}
 
-	currentMD, soulBounds, _ := a.loadSpaceContextForProvenance(ctx, targetSpace, branch, mdsync.BrainHandoffPath)
+	currentMD, soulBounds, knownIDs := a.loadSpaceContextForProvenance(ctx, targetSpace, branch, mdsync.BrainHandoffPath)
 	rev, err := mdsync.ReviewHandoffCandidateExt(currentMD, candidateMD, mdsync.HandoffReviewOpts{
-		Space:           targetSpace,
-		OwnerPubHex:     a.OwnerProvenancePubHex(ctx),
-		MinHandoffSeq:   a.GetHandoffSeqFloor(targetSpace),
-		ExtraBoundaries: soulBounds,
-		Overlay:         overlay,
+		Space:              targetSpace,
+		OwnerPubHex:        a.OwnerProvenancePubHex(ctx),
+		MinHandoffSeq:      a.GetHandoffSeqFloor(targetSpace),
+		ExtraBoundaries:    soulBounds,
+		KnownRefutationIDs: knownIDs,
+		Overlay:            overlay,
 	})
 	if err != nil {
 		return nil, err
@@ -346,4 +350,81 @@ func (a *App) ReviewAndCommitHandoffExt(
 		out.ReceiptCallout = judgebridge.FormatReceiptCallout("HANDOFF", ga.ReceiptToken, ga.VerifyURL)
 	}
 	return out, nil
+}
+
+// BrainPastePacket holds the self-contained no-tool web-chat message (`docs/PASTE.md` protocol)
+// with secret-free door metadata and `{{UNHARVESTED ...}}` token masking.
+type BrainPastePacket struct {
+	Space         string `json:"space"`
+	Branch        string `json:"branch"`
+	Lang          string `json:"lang"`
+	Bytes         int    `json:"bytes"`
+	ApproxTokens  int    `json:"approxTokens"`
+	DoorsCount    int    `json:"doorsCount"`
+	MaskedSecrets int    `json:"maskedSecrets"`
+	PasteText     string `json:"pasteText"`
+}
+
+// BuildBrainPastePacket builds the single-message brain context for a zero-tool chat AI (`opening + card + --- +
+// handoff declaration blocks + --- + secret-free doors summary`). Decrypted `bsecret://` values are NEVER included.
+func (a *App) BuildBrainPastePacket(ctx context.Context, space, branch, overrideHandoffMD, requestedLang string) (*BrainPastePacket, error) {
+	targetSpace := strings.TrimSpace(space)
+	if targetSpace == "" {
+		targetSpace = memengine.PersonalSpace
+	}
+	if strings.TrimSpace(branch) == "" {
+		branch = "main"
+	}
+	handoffMD := strings.TrimSpace(overrideHandoffMD)
+	if handoffMD == "" {
+		handoffMD, _, _ = a.loadSpaceContextForProvenance(ctx, targetSpace, branch, mdsync.BrainHandoffPath)
+	}
+	if strings.TrimSpace(handoffMD) == "" {
+		return nil, errors.New("service: handoff/CURRENT.md is empty or not found in space")
+	}
+
+	var doorMetas []ilang.PasteDoorMeta
+	if a.DB != nil && a.Port != nil {
+		dm := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
+		if st := dm.Status(targetSpace); st != nil && len(st.Doors) > 0 {
+			names := make([]string, 0, len(st.Doors))
+			for k := range st.Doors {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			for _, k := range names {
+				de := st.Doors[k]
+				lastVer := "none"
+				if de.LastVerifiedAt > 0 {
+					lastVer = time.Unix(de.LastVerifiedAt, 0).UTC().Format("2006-01-02")
+				}
+				doorMetas = append(doorMetas, ilang.PasteDoorMeta{
+					Name:         de.Name,
+					Door:         de.Door,
+					Kind:         de.Kind,
+					Scope:        de.Scope,
+					Top:          de.Top,
+					LastVerified: lastVer,
+					Stale:        de.Stale,
+					RecoverHint:  de.RecoverHint,
+				})
+			}
+		}
+	}
+
+	bundle, err := ilang.BuildPasteBundle(handoffMD, requestedLang, doorMetas)
+	if err != nil {
+		return nil, err
+	}
+	maskedText, maskedCnt := doors.MaskKeyTokensForLog(bundle.Text)
+	return &BrainPastePacket{
+		Space:         targetSpace,
+		Branch:        branch,
+		Lang:          bundle.Lang,
+		Bytes:         len(maskedText),
+		ApproxTokens:  (len(maskedText) + 3) / 4,
+		DoorsCount:    bundle.DoorsCount,
+		MaskedSecrets: maskedCnt,
+		PasteText:     maskedText,
+	}, nil
 }

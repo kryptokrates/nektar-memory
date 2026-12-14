@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/memengine"
 
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/kryptokrates/nektar-memory/internal/gitremote"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
@@ -22,7 +24,7 @@ import (
 
 func cmdBrain(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nektar-memory brain <init|check|boot|handoff|sign-handoff|handoff-close|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
+		return errors.New("usage: nektar-memory brain <init|check|boot|paste|handoff|sign-handoff|handoff-close|confirm-exclude|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -33,12 +35,16 @@ func cmdBrain(args []string) error {
 		return cmdBrainCheck(rest)
 	case "boot":
 		return cmdBrainBoot(rest)
+	case "paste":
+		return cmdBrainPaste(rest)
 	case "handoff":
 		return cmdBrainHandoff(rest)
 	case "sign-handoff":
 		return cmdBrainSignHandoff(rest)
 	case "handoff-close":
 		return cmdBrainHandoffClose(rest)
+	case "confirm-exclude":
+		return cmdBrainConfirmExclude(rest)
 	case "turn-sync":
 		return cmdBrainTurnSync(rest)
 	case "import":
@@ -87,14 +93,42 @@ func cmdBrainInit(args []string) error {
 }
 
 func cmdBrainCheck(args []string) error {
+	var g globalFlags
 	fs := flag.NewFlagSet("brain check", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
 	dir := fs.String("dir", ".", "Brain directory to validate offline")
+	space := fs.String("space", "", "Optional Space/vault name to include bsecret:// doors in constant-edge check")
+	strict := fs.Bool("strict", false, "Fail on 30d/90d non-owner decay, broken constant edges, or expired stale_after files")
+	syncGap := fs.Bool("sync-gap", false, "Run non-destructive v3.4 local-first remote cross-check (git fetch, never pull)")
+	remote := fs.String("remote", "", "Optional remote name for -sync-gap (defaults to origin)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	rep, err := mdsync.CheckBrainDir(*dir)
+	var knownDoors map[string]bool
+	if strings.TrimSpace(*space) != "" || strings.TrimSpace(g.dataDir) != "" {
+		if app, aErr := openApp(context.Background(), g); aErr == nil {
+			targetVault := strings.TrimSpace(*space)
+			if targetVault == "" {
+				targetVault = mdsync.DeriveProjectMemoryName(*dir)
+			}
+			dm := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+			if st := dm.Status(targetVault); st != nil && len(st.Doors) > 0 {
+				knownDoors = make(map[string]bool, len(st.Doors))
+				for k := range st.Doors {
+					knownDoors[k] = true
+				}
+			}
+			_ = app.Close()
+		}
+	}
+	rep, err := mdsync.CheckBrainDirExt(*dir, *strict, knownDoors)
 	if err != nil {
 		return err
+	}
+	if *syncGap {
+		if gap, gErr := mdsync.CheckGitSyncGap(context.Background(), *dir, *remote, true); gErr == nil {
+			rep.SyncGap = gap
+		}
 	}
 	if err := printJSON(rep); err != nil {
 		return err
@@ -103,6 +137,92 @@ func cmdBrainCheck(args []string) error {
 		return errors.New("brain check reported errors")
 	}
 	return nil
+}
+
+func cmdBrainPaste(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain paste", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	dir := fs.String("dir", "", "Optional local brain directory containing handoff/CURRENT.md")
+	space := fs.String("space", "", "Space name (derived from -dir if omitted)")
+	branch := fs.String("branch", "main", "Branch name")
+	lang := fs.String("lang", "auto", "Grammar card language: auto | en | zh")
+	outPath := fs.String("out", "", "Optional file path to write paste bundle")
+	asJSON := fs.Bool("json", false, "Emit JSON packet instead of raw paste text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var overrideHandoff string
+	targetSpace := strings.TrimSpace(*space)
+	if d := strings.TrimSpace(*dir); d != "" {
+		if targetSpace == "" {
+			targetSpace = mdsync.DeriveProjectMemoryName(d)
+		}
+		if raw, rErr := os.ReadFile(filepath.Join(d, filepath.FromSlash(mdsync.BrainHandoffPath))); rErr == nil {
+			overrideHandoff = string(raw)
+		}
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	pkt, err := app.BuildBrainPastePacket(ctx, targetSpace, *branch, overrideHandoff, *lang)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(pkt)
+	}
+	if op := strings.TrimSpace(*outPath); op != "" {
+		if err := os.MkdirAll(filepath.Dir(op), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(op, []byte(pkt.PasteText), 0o600); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "paste   %s: %d bytes (~%d tokens), lang=%s, doors=%d (values omitted), masked=%d\n",
+			op, pkt.Bytes, pkt.ApproxTokens, pkt.Lang, pkt.DoorsCount, pkt.MaskedSecrets)
+		return nil
+	}
+	_, err = os.Stdout.WriteString(pkt.PasteText)
+	fmt.Fprintf(os.Stderr, "paste   %d bytes (~%d tokens), lang=%s, doors=%d (values omitted), masked=%d\n",
+		pkt.Bytes, pkt.ApproxTokens, pkt.Lang, pkt.DoorsCount, pkt.MaskedSecrets)
+	return err
+}
+
+func cmdBrainConfirmExclude(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain confirm-exclude", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	space := fs.String("space", "", "Target Space name")
+	branch := fs.String("branch", "main", "Branch name")
+	relPath := fs.String("path", "", "Optional relative Markdown path inside Space")
+	localFile := fs.String("file", "", "Optional local Markdown file to promote and update in place")
+	excludeID := fs.String("id", "", "Identifier of the ::EXCLUDE block to confirm (or positional arg)")
+	anchor := fs.Bool("anchor", false, "Anchor immediately on BSV")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(*excludeID)
+	if id == "" && fs.NArg() > 0 {
+		id = strings.TrimSpace(fs.Arg(0))
+	}
+	if id == "" {
+		return errors.New("brain confirm-exclude requires -id <exclude_id>")
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	res, err := app.ConfirmBrainExclude(ctx, *space, *branch, *relPath, *localFile, id, *anchor)
+	if err != nil {
+		return err
+	}
+	return printJSON(res)
 }
 
 func cmdBrainBoot(args []string) error {

@@ -21,16 +21,19 @@ Use this skill when operating an AI agent (Hermes, Claude Code, Cursor, Codex, A
 | iLang Operation | Tool / Command | Effect |
 |---|---|---|
 | `[BOOT:@BRAIN]` | `ilang {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with `L80` Locked secrets withheld). |
+| `[PASTE:@BRAIN]` | `ilang {action: "paste_packet", space: "..."}` or `nektar-memory brain paste` | Builds the ~800-token single-message bundle (`GRAMMAR-CARD` + `handoff` blocks + secret-free doors summary + `{{UNHARVESTED ...}}` masking) for zero-tool web chats; merge fenced replies via `nektar-memory brain handoff -overlay`. |
 | `[WRIT:@MEMORY\|tier=private] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts under CLKA v3 (`L25` Private; `> [!LOCK]` auto-siphoned to `L80`), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
 | `[READ:@MEMORY\|asOf=block] => [PROVE:@NEKTAR]` | `recall` → `groundedAnswer` | Recalls via SQLite FTS5 + verifiable decryption and emits a signed `nektarr1.*` receipt footer. |
 | `[HANDOFF:@CURRENT]` | `ilang {action: "handoff_review", space: "...", text: "..."}` | Compares candidate `handoff/CURRENT.md` block-by-block against HEAD (blocks dropped `unverified` items as `for_owner`), commits `TransitionRecord`, and stamps a checkable `nektarr1.*` receipt. |
+| `[CONFIRM:@EXCLUDE]` | `ilang {action: "confirm_exclude", space: "...", query: "<id>"}` | Promotes `::EXCLUDE{<id>|...|left:<val>}` into a BRC-100-owner-signed `::FACT{key:<id>|...|by:owner_confirmed}` while preserving the `::EXCLUDE` line as the elimination trail. |
 | `[PRUNE:@MEMORY]` (*Selective Forgetting*) | `memory {action: "forget", memory: "...", seq: N}` | Shreds plaintext & FTS5 tokens, rotates CLKA epoch, updates 256-bit revocation state while preserving anchored historical ciphertext hashes. |
 | `[VERI:@RECEIPT]` | `verify {token: "nektarr1...."}` | Runs offline verification of a receipt token, `.receipt.json` `AuditBundle`, or `.zip` archive. |
 | `[DOORS:@VAULT]` | `nektar-memory doors import\|list\|unlock\|revoke-device` | Upgrades `env/ledger.env` into `bsecret://` (`ses\x01`) + `borg` BRC-100 machine halls; plaintext `env/ledger.env` is refused fail-closed on `git push nektar main`. |
 
-## 3. Filtered Remote Rule (`nektar://` vs. `origin`)
-- `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into `> [!LOCKED]` stubs and withholds `L80` `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`.
-- Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless the operator explicitly requests redacting `origin`.
+## 3. Local-First (`v3.4`), Zero Second-Copy Drift & Filtered Remote Rules
+- **Local-First (`v3.4`):** Local files on disk and the local `nektar-memory` store are authoritative; read remotes second only to cross-check, and report remote-only deltas as a sync gap rather than blindly overwriting local state.
+- **Zero Second-Copy Drift ($M \cap \operatorname{live}(S) = \varnothing$):** Never store file paths, function behavior, or live server state that `HEAD` or a live tool can read directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
+- **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into `> [!LOCKED]` stubs and withholds `L80` `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
 
 ## 4. Tighten-Only Safety Boundary (`nektar` Robot Judge)
 - High-stakes actions (shell execution, credential paths, API calls, BSV spends) cross into **`nektar` v0.5.5** (`adjudicate`, `nektar gate`, 2-of-2 BSV Spend Vaults).

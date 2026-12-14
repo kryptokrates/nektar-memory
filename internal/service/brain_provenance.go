@@ -730,3 +730,172 @@ func (a *App) HarvestSpaceSecrets(ctx context.Context, space, branch string, dry
 	}
 	return rep, nil
 }
+
+// ConfirmExcludeResult reports BRC-100 Owner promotion of an `::EXCLUDE` block into a confirmed `::FACT`
+// while preserving the `::EXCLUDE` line as the permanent elimination audit trail.
+type ConfirmExcludeResult struct {
+	Space           string `json:"space"`
+	Branch          string `json:"branch"`
+	RelPath         string `json:"relPath"`
+	ExcludeID       string `json:"excludeId"`
+	LeftValue       string `json:"leftValue"`
+	OpenGap         bool   `json:"openGap"`
+	OwnerPubHex     string `json:"ownerPubHex,omitempty"`
+	SignedExclude   string `json:"signedExclude"`
+	SignedFact      string `json:"signedFact,omitempty"`
+	Seq             int64  `json:"seq"`
+	CommitHash      string `json:"commitHash"`
+	UpdatedMarkdown string `json:"updatedMarkdown"`
+}
+
+// ConfirmBrainExclude locates `::EXCLUDE{<excludeID>|...}` (in localFilePath, explicit relPath, or across committed
+// Space files), promotes `left:` into a BRC-100-owner-signed `::FACT{key:<id>|...|by:owner_confirmed}` line directly
+// underneath the preserved `::EXCLUDE` trail, and commits the updated note into the Space.
+func (a *App) ConfirmBrainExclude(
+	ctx context.Context,
+	space, branch, relPath, localFilePath, excludeID string,
+	autoAnchor bool,
+) (*ConfirmExcludeResult, error) {
+	if a == nil || a.Port == nil {
+		return nil, errors.New("service: BRC-100 wallet port unavailable for signing")
+	}
+	wantID := strings.TrimSpace(excludeID)
+	if wantID == "" {
+		return nil, errors.New("service: excludeID is required")
+	}
+	targetSpace := strings.TrimSpace(space)
+	if targetSpace == "" {
+		targetSpace = memengine.PersonalSpace
+	}
+	if strings.TrimSpace(branch) == "" {
+		branch = "main"
+	}
+
+	var srcMD string
+	targetRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./")
+
+	if lf := strings.TrimSpace(localFilePath); lf != "" {
+		raw, err := os.ReadFile(lf)
+		if err != nil {
+			return nil, err
+		}
+		srcMD = string(raw)
+		if targetRel == "" {
+			normLF := filepath.ToSlash(lf)
+			switch {
+			case strings.HasSuffix(strings.ToLower(normLF), "handoff/current.md"):
+				targetRel = mdsync.BrainHandoffPath
+			case strings.Contains(strings.ToLower(normLF), "/memory/"):
+				_, after, _ := strings.Cut(normLF, "/memory/")
+				targetRel = "memory/" + after
+			case strings.Contains(strings.ToLower(normLF), "/soul/"):
+				_, after, _ := strings.Cut(normLF, "/soul/")
+				targetRel = "soul/" + after
+			default:
+				targetRel = "memory/" + filepath.Base(normLF)
+			}
+		}
+	} else if targetRel != "" {
+		srcMD, _, _ = a.loadSpaceContextForProvenance(ctx, targetSpace, branch, targetRel)
+		if strings.TrimSpace(srcMD) == "" {
+			return nil, fmt.Errorf("service: %q not found in space %q", targetRel, targetSpace)
+		}
+	} else {
+		recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
+			Shard:                targetSpace,
+			Branch:               branch,
+			Limit:                256,
+			AllowUnanchoredDraft: true,
+			Principal:            memengine.OwnerPrincipal(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		files, _ := reconstructSpaceFiles(recalled)
+		var candPaths []string
+		for p := range files {
+			candPaths = append(candPaths, p)
+		}
+		sort.Strings(candPaths)
+		for _, p := range candPaths {
+			if _, pErr := ilang.PromoteExcludeToFact(files[p], wantID, ""); pErr == nil {
+				targetRel = p
+				srcMD = files[p]
+				break
+			}
+		}
+		if srcMD == "" {
+			return nil, fmt.Errorf("service: ::EXCLUDE block %q not found in space %q", wantID, targetSpace)
+		}
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+	prom, err := ilang.PromoteExcludeToFact(srcMD, wantID, today)
+	if err != nil {
+		return nil, err
+	}
+
+	nl := "\n"
+	if strings.Contains(prom.UpdatedMarkdown, "\r\n") {
+		nl = "\r\n"
+	}
+	lines := strings.Split(strings.ReplaceAll(prom.UpdatedMarkdown, "\r\n", "\n"), "\n")
+
+	signedExcl, ownerPub, err := a.Port.SignProvenanceBlock(ctx, normSpaceKey(targetSpace), lines[prom.ExcludeLineIndex], map[string]string{
+		"by":   "owner_confirmed",
+		"conf": "confirmed",
+		"last": today,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lines[prom.ExcludeLineIndex] = signedExcl
+
+	var signedFact string
+	if !prom.OpenGap && prom.FactLineIndex >= 0 && prom.FactLineIndex < len(lines) {
+		sf, _, fErr := a.Port.SignProvenanceBlock(ctx, normSpaceKey(targetSpace), lines[prom.FactLineIndex], map[string]string{
+			"by":   "owner_confirmed",
+			"conf": "confirmed",
+			"last": today,
+		})
+		if fErr != nil {
+			return nil, fErr
+		}
+		signedFact = sf
+		lines[prom.FactLineIndex] = sf
+	}
+	finalMD := strings.Join(lines, nl)
+
+	rem, err := a.Remember(ctx, "owner", memengine.RememberInput{
+		Shard:         targetSpace,
+		Branch:        branch,
+		Path:          targetRel,
+		Text:          finalMD,
+		CommitMessage: fmt.Sprintf("exclude confirm: promote %s to owner-signed ::FACT", prom.ExcludeID),
+		Level:         memengine.DefaultPrivateNoteLevel,
+		AutoAnchor:    autoAnchor,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if lf := strings.TrimSpace(localFilePath); lf != "" {
+		tmp := lf + ".confirm.tmp"
+		if wErr := os.WriteFile(tmp, []byte(finalMD), 0o600); wErr == nil {
+			_ = os.Rename(tmp, lf)
+		}
+	}
+	return &ConfirmExcludeResult{
+		Space:           targetSpace,
+		Branch:          branch,
+		RelPath:         targetRel,
+		ExcludeID:       prom.ExcludeID,
+		LeftValue:       prom.LeftValue,
+		OpenGap:         prom.OpenGap,
+		OwnerPubHex:     ownerPub,
+		SignedExclude:   signedExcl,
+		SignedFact:      signedFact,
+		Seq:             rem.Seq,
+		CommitHash:      rem.CommitHash,
+		UpdatedMarkdown: finalMD,
+	}, nil
+}

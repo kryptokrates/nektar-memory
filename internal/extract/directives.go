@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 )
 
@@ -33,18 +34,39 @@ const (
 	KindDecision         DirectiveKind = "decision"
 	KindImperative       DirectiveKind = "imperative"
 	KindIdentityFact     DirectiveKind = "identity_fact"
+	KindILangDeclaration DirectiveKind = "ilang_declaration"
 )
 
 // ExtractedDirective is one zero-LLM, deduplicated human memory candidate extracted from a prompt or transcript.
 type ExtractedDirective struct {
-	Text      string        `json:"text"`
-	Space     string        `json:"space"`
-	Kind      DirectiveKind `json:"kind"`
-	Class     string        `json:"class"`
-	Level     int           `json:"level"`
-	Locked    bool          `json:"locked,omitempty"`
-	HasSecret bool          `json:"hasSecret,omitempty"`
-	DedupKey  string        `json:"dedupKey"`
+	Text              string        `json:"text"`
+	Space             string        `json:"space"`
+	Kind              DirectiveKind `json:"kind"`
+	Class             string        `json:"class"`
+	Level             int           `json:"level"`
+	Locked            bool          `json:"locked,omitempty"`
+	HasSecret         bool          `json:"hasSecret,omitempty"`
+	TentativeFallback bool          `json:"tentativeFallback,omitempty"`
+	ProvenanceTag     string        `json:"provenanceTag,omitempty"` // "by:agent_inferred|conf:tentative" for regex captures
+	DedupKey          string        `json:"dedupKey"`
+}
+
+// QuarantinedText formats regex-inferred fallback captures explicitly as `::FACT{...|by:agent_inferred|conf:tentative}`
+// (Decision 2 Option A) so they are permanently quarantined from L0 rules, Judge Space sync, and Door unlocks,
+// while leaving secret L80 captures and canonical `::` declarations verbatim.
+func (d ExtractedDirective) QuarantinedText() string {
+	if !d.TentativeFallback || d.HasSecret || strings.HasPrefix(strings.TrimSpace(d.Text), "::") {
+		return d.Text
+	}
+	cleanVal := strings.NewReplacer("|", ";", "{", "(", "}", ")", "\n", " ", "\r", " ").Replace(strings.TrimSpace(d.Text))
+	keySuffix := d.DedupKey
+	if len(keySuffix) > 8 {
+		keySuffix = keySuffix[:8]
+	}
+	if keySuffix == "" {
+		keySuffix = "draft"
+	}
+	return "::FACT{key:inferred_" + keySuffix + "|value:" + cleanVal + "|by:agent_inferred|conf:tentative}"
 }
 
 var (
@@ -132,10 +154,42 @@ func isLogOrStackLine(s string) bool {
 }
 
 type classifiedCandidate struct {
-	text  string
-	space string
-	kind  DirectiveKind
-	class string
+	text              string
+	space             string
+	kind              DirectiveKind
+	class             string
+	tentativeFallback bool
+}
+
+// classifyILangDeclarationLine recognizes canonical language-independent iLang v5.0 declarations
+// (::FACT, ::STATE, ::DECIDE, ::BOUNDARY, ::EXCLUDE, ::LESSON, ::RULE) in German, English, Chinese, etc.
+func classifyILangDeclarationLine(line, projectSpace string) (classifiedCandidate, bool) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "::") || len(trimmed) > 800 {
+		return classifiedCandidate{}, false
+	}
+	blk, err := core.ParseProvenanceBlock(trimmed)
+	if err != nil {
+		return classifiedCandidate{}, false
+	}
+	proj := strings.TrimSpace(projectSpace)
+	if proj == "" {
+		proj = PersonalSpace
+	}
+	switch blk.Kind {
+	case "BOUNDARY", "EXCLUDE", "RULE", "POLICY":
+		return classifiedCandidate{text: trimmed, space: proj, kind: KindILangDeclaration, class: "boundary"}, true
+	case "DECIDE":
+		return classifiedCandidate{text: trimmed, space: proj, kind: KindDecision, class: "decision"}, true
+	case "FACT", "STATE", "LESSON":
+		target := proj
+		if strings.EqualFold(strings.TrimSpace(blk.KV["scope"]), "personal") || strings.EqualFold(strings.TrimSpace(blk.Entity), "@USER") {
+			target = PersonalSpace
+		}
+		return classifiedCandidate{text: trimmed, space: target, kind: KindILangDeclaration, class: "fact"}, true
+	default:
+		return classifiedCandidate{}, false
+	}
 }
 
 func classifyCandidateLine(line, projectSpace string) (classifiedCandidate, bool) {
@@ -193,7 +247,9 @@ func ExtractDirectives(rawText, defaultProjectSpace string) []ExtractedDirective
 	return ExtractDirectivesWithSeen(rawText, defaultProjectSpace, nil, MaxAutoDirectivesPerSession)
 }
 
-// ExtractDirectivesWithSeen extracts directives while sharing a per-session deduplication set and cap.
+// ExtractDirectivesWithSeen extracts canonical language-independent iLang declarations (::FACT, ::DECIDE,
+// ::BOUNDARY, ::EXCLUDE, ::STATE, ::LESSON, ::RULE) first, falling back to legacy English regex extraction
+// (flagged TentativeFallback: true) strictly when no canonical :: declarations are present (Decision 2 Option A).
 func ExtractDirectivesWithSeen(rawText, defaultProjectSpace string, seen map[string]bool, maxItems int) []ExtractedDirective {
 	if maxItems <= 0 {
 		maxItems = MaxAutoDirectivesPerSession
@@ -203,6 +259,51 @@ func ExtractDirectivesWithSeen(rawText, defaultProjectSpace string, seen map[str
 	}
 	lines := StripNonDirectiveBlocks(rawText)
 	var out []ExtractedDirective
+
+	appendCandidate := func(cand classifiedCandidate) {
+		dk := CanonicalDedupKey(cand.space, cand.text)
+		if seen[dk] {
+			return
+		}
+		seen[dk] = true
+		sr := policy.Scrub(cand.text)
+		hasSecret := sr.Verdict == policy.ScrubBlocked || len(sr.BlockedRules) > 0
+		lvl := PrivateLevel
+		if hasSecret {
+			lvl = LockedLevel
+		}
+		provTag := ""
+		if cand.tentativeFallback {
+			provTag = "by:agent_inferred|conf:tentative"
+		}
+		out = append(out, ExtractedDirective{
+			Text:              cand.text,
+			Space:             cand.space,
+			Kind:              cand.kind,
+			Class:             cand.class,
+			Level:             lvl,
+			Locked:            hasSecret,
+			HasSecret:         hasSecret,
+			TentativeFallback: cand.tentativeFallback,
+			ProvenanceTag:     provTag,
+			DedupKey:          dk,
+		})
+	}
+
+	// Pass 1: Primary canonical iLang v5.0 declaration extraction (works across all human languages).
+	for _, line := range lines {
+		if len(out) >= maxItems {
+			break
+		}
+		if cand, ok := classifyILangDeclarationLine(line, defaultProjectSpace); ok {
+			appendCandidate(cand)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+
+	// Pass 2: Legacy English regex fallback (tagged tentativeFallback=true) when no :: blocks exist.
 	for _, line := range lines {
 		if len(out) >= maxItems {
 			break
@@ -211,28 +312,8 @@ func ExtractDirectivesWithSeen(rawText, defaultProjectSpace string, seen map[str
 		if !ok {
 			continue
 		}
-		dk := CanonicalDedupKey(cand.space, cand.text)
-		if seen[dk] {
-			continue
-		}
-		seen[dk] = true
-
-		sr := policy.Scrub(cand.text)
-		hasSecret := sr.Verdict == policy.ScrubBlocked || len(sr.BlockedRules) > 0
-		lvl := PrivateLevel
-		if hasSecret {
-			lvl = LockedLevel
-		}
-		out = append(out, ExtractedDirective{
-			Text:      cand.text,
-			Space:     cand.space,
-			Kind:      cand.kind,
-			Class:     cand.class,
-			Level:     lvl,
-			Locked:    hasSecret,
-			HasSecret: hasSecret,
-			DedupKey:  dk,
-		})
+		cand.tentativeFallback = true
+		appendCandidate(cand)
 	}
 	return out
 }

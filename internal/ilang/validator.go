@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/ilangcore"
 )
 
 // ValidationIssue describes a single deterministic validation error or warning.
@@ -158,12 +160,14 @@ func checkChainLine(lineNum int, trimmed string, addIssue func(int, string, stri
 	matches := reChainBracket.FindAllStringSubmatch(trimmed, -1)
 	for _, m := range matches {
 		head := m[1]
-		if head == "Ω" || head == "TYPE" || head == "ID" || head == "VERSION" || head == "DATE" || head == "LANG" || head == "FROM" || head == "TO" || head == "STATUS" {
+		if head == "Ω" || head == "Π" || head == "TYPE" || head == "ID" || head == "VERSION" || head == "DATE" || head == "LANG" || head == "FROM" || head == "TO" || head == "STATUS" || head == "ALLOW" || head == "DENY" || head == "PERMIT" || head == "FORBID" || head == "STOP" {
 			continue
 		}
 		if _, ok := canonVerbs[strings.ToUpper(head)]; !ok {
 			if _, aliasOK := canonVerbs[head]; !aliasOK {
-				addIssue(lineNum, "warning", "UNKNOWN_VERB", fmt.Sprintf("chain step %q is not a canonical ilang-dict verb", head))
+				if _, govOK := ilangcore.ResolveGovernanceVerb(head); !govOK {
+					addIssue(lineNum, "warning", "UNKNOWN_VERB", fmt.Sprintf("chain step %q is not a canonical ilang-dict verb", head))
+				}
 			}
 		}
 	}

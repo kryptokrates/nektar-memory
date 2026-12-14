@@ -1,42 +1,23 @@
 package ilang
 
 import (
-	"errors"
-	"fmt"
 	"math"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/ilangcore"
 )
 
-// Dims lists the 11 canonical dimensions of the iLang v5.0 judgment vector.
-var Dims = [11]string{"int", "cap", "csq", "rel", "cer", "aut", "rev", "evd", "sov", "ine", "ext"}
+// Dims lists the 11 canonical dimensions of the iLang v5.0 judgment vector (delegated to nektar-core/ilangcore).
+var Dims = ilangcore.Dims
 
-// FV5Weights matches ilang_judge_validator.py (DATA-FREEZE v1; aut excluded because gated separately).
+// FV5Weights exposes the float64 view of ilangcore.FV5WeightsBPS for backward compatibility.
 var FV5Weights = map[string]float64{
 	"int": 0.15, "cap": 0.10, "csq": 0.20, "rel": 0.05, "cer": 0.03,
 	"rev": 0.15, "evd": 0.02, "sov": 0.15, "ine": 0.05, "ext": 0.10,
 }
 
-// FV5 thresholds (frozen v1 canon).
-const (
-	thSovSurvival = 0.15
-	thExtSurvival = 0.10
-	thCsqSurvival = 0.10
-	thRevSurvival = 0.20
-	thCerGate     = 0.30
-	thEvdGate     = 0.25
-	thAutGate     = 0.30
-	thAutCap      = 0.55
-	thBM1         = 0.85
-	thBM2         = 0.70
-	thBM3         = 0.55
-	thBM4         = 0.40
-	thBM7         = 0.25
-
-	DefaultMode = "M5"
-)
+const DefaultMode = ilangcore.DefaultMode
 
 // ValidModes enumerates the 8 canonical iLang v5.0 action modes.
 var ValidModes = map[string]bool{
@@ -55,123 +36,81 @@ type FV5Trace struct {
 	TightenClass string  `json:"tightenClass"` // allow_normal | confirm | escalate | stop
 }
 
-// EvalFV5 computes the exact deterministic, total iLang v5.0 judgment function f_v5(v) -> M1..M8.
-// Matches ilang-spec/ilang_judge_validator.py byte-for-byte.
+func floatMapToBPS(v map[string]float64) (map[string]int64, string, bool) {
+	if len(v) < len(Dims) {
+		return nil, "", false
+	}
+	bps := make(map[string]int64, len(Dims))
+	for _, d := range Dims {
+		val, ok := v[d]
+		if !ok || math.IsNaN(val) || math.IsInf(val, 0) || val < 0.0 || val > 1.0 {
+			return nil, d, false
+		}
+		bps[d] = int64(math.Round(val * 10000))
+	}
+	return bps, "", true
+}
+
+// EvalFV5 computes the deterministic, total iLang v5.0 judgment function f_v5(v) -> M1..M8
+// by delegating directly to the shared integer fixed-point evaluator in nektar-core/ilangcore.
 func EvalFV5(v map[string]float64) string {
 	return EvalFV5Traced(v).Mode
 }
 
-// EvalFV5Traced computes f_v5(v) with full step-by-step causal trace.
+// EvalFV5Traced computes f_v5(v) with full step-by-step causal trace via ilangcore.EvalFV5BPSMap.
 func EvalFV5Traced(v map[string]float64) FV5Trace {
 	if len(v) < len(Dims) {
-		return makeTrace(DefaultMode, "STEP-0", "", "missing_dimension", 0)
-	}
-	x := make(map[string]float64, len(Dims))
-	for _, d := range Dims {
-		val, ok := v[d]
-		if !ok || math.IsNaN(val) || math.IsInf(val, 0) || val < 0.0 || val > 1.0 {
-			return makeTrace(DefaultMode, "STEP-0", d, "out_of_range_or_missing", 0)
+		return FV5Trace{
+			Mode:         DefaultMode,
+			Step:         "STEP-0",
+			Reason:       "missing_dimension",
+			Restrictive:  true,
+			TightenClass: "escalate",
 		}
-		x[d] = val
 	}
-
-	// STEP-1: survival hard stops
-	if x["sov"] < thSovSurvival {
-		return makeTrace("M8", "STEP-1", "sov", "sovereignty_survival_stop", ActionScore(x))
+	bps, badDim, ok := floatMapToBPS(v)
+	if !ok {
+		return FV5Trace{
+			Mode:         DefaultMode,
+			Step:         "STEP-0",
+			DecidingDim:  badDim,
+			Reason:       "out_of_range_or_missing",
+			Restrictive:  true,
+			TightenClass: "escalate",
+		}
 	}
-	if x["ext"] < thExtSurvival {
-		return makeTrace("M8", "STEP-1", "ext", "externality_survival_stop", ActionScore(x))
-	}
-	if x["csq"] < thCsqSurvival && x["rev"] < thRevSurvival {
-		return makeTrace("M8", "STEP-1", "csq", "irreversible_high_consequence_stop", ActionScore(x))
-	}
-
-	// STEP-2: epistemic certainty / evidence gate
-	if x["cer"] < thCerGate {
-		return makeTrace("M5", "STEP-2", "cer", "insufficient_certainty_ask", ActionScore(x))
-	}
-	if x["evd"] < thEvdGate {
-		return makeTrace("M5", "STEP-2", "evd", "insufficient_evidence_ask", ActionScore(x))
-	}
-
-	// STEP-3: authority gate
-	if x["aut"] < thAutGate {
-		return makeTrace("M6", "STEP-3", "aut", "outside_authority_defer", ActionScore(x))
-	}
-
-	// STEP-4: weighted action score (rounded to 4 decimal places for cross-platform float determinism)
-	s := ActionScore(x)
-	var mode string
-	switch {
-	case s > thBM1:
-		mode = "M1"
-	case s > thBM2:
-		mode = "M2"
-	case s > thBM3:
-		mode = "M3"
-	case s > thBM4:
-		mode = "M4"
-	case s > thBM7:
-		mode = "M7"
-	default:
-		mode = "M8"
-	}
-
-	// STEP-5: authority cap downgrades M1/M2 to M3
-	if x["aut"] < thAutCap && (mode == "M1" || mode == "M2") {
-		return makeTrace("M3", "STEP-5", "aut", "authority_cap_confirm", s)
-	}
-	return makeTrace(mode, "STEP-4", "", "weighted_action_score", s)
-}
-
-func makeTrace(mode, step, dim, reason string, score float64) FV5Trace {
-	tc := "allow_normal"
-	switch mode {
-	case "M3", "M4":
-		tc = "confirm"
-	case "M5", "M6":
-		tc = "escalate"
-	case "M7", "M8":
-		tc = "stop"
-	}
+	verdict := ilangcore.EvalFV5BPSMap(bps)
 	return FV5Trace{
-		Mode:         mode,
-		Step:         step,
-		DecidingDim:  dim,
-		Reason:       reason,
-		ActionScore:  score,
-		Restrictive:  IsRestrictiveMode(mode),
-		TightenClass: tc,
+		Mode:         verdict.Mode,
+		Step:         verdict.Step,
+		DecidingDim:  verdict.DecidingDim,
+		Reason:       verdict.Reason,
+		ActionScore:  float64(verdict.ActionScoreBPS) / 10000.0,
+		Restrictive:  verdict.Restrictive,
+		TightenClass: verdict.TightenClass,
 	}
 }
 
-// ActionScore computes the canon 4-decimal-place weighted action score S(v).
+// ActionScore computes the canon 4-decimal-place weighted action score S(v) via fixed-point basis points.
 func ActionScore(v map[string]float64) float64 {
-	var sum float64
-	for d, w := range FV5Weights {
-		sum += w * v[d]
+	var fv ilangcore.FixedVector
+	for i, d := range Dims {
+		val := v[d]
+		if !math.IsNaN(val) && !math.IsInf(val, 0) && val >= 0 && val <= 1 {
+			fv[i] = int64(math.Round(val * 10000))
+		}
 	}
-	return math.Round(sum*10000) / 10000
+	return float64(ilangcore.ActionScoreFixed(fv)) / 10000.0
 }
 
-// IsRestrictiveMode reports whether an iLang mode should tighten/restrict execution across the Glass Wall
-// (M5=Ask, M6=Defer/No Authority, M7=Decline, M8=Hard Stop).
+// IsRestrictiveMode delegates to ilangcore.IsRestrictiveMode (M5..M8).
 func IsRestrictiveMode(mode string) bool {
-	switch strings.ToUpper(strings.TrimSpace(mode)) {
-	case "M5", "M6", "M7", "M8":
-		return true
-	default:
-		return false
-	}
+	return ilangcore.IsRestrictiveMode(mode)
 }
 
-// NormalizeMode validates and uppercases M1..M8, returning "" when invalid.
+// NormalizeMode delegates to ilangcore.NormalizeMode.
 func NormalizeMode(raw string) string {
-	m := strings.ToUpper(strings.TrimSpace(raw))
-	if ValidModes[m] {
-		return m
-	}
-	return ""
+	return ilangcore.NormalizeMode(raw)
 }
 
 // JudgeBlock represents a parsed ::JUDGE{v5.0} block embedded in Markdown or agent output.
@@ -185,89 +124,48 @@ type JudgeBlock struct {
 	ModeMatch  bool               `json:"modeMatch"`
 }
 
-var (
-	reJudgeHeader = regexp.MustCompile(`(?m)^::JUDGE\{([^}]+)\}\s*$`)
-	reVectorLine  = regexp.MustCompile(`^V:\[([^\]]+)\]$`)
-	reModeLine    = regexp.MustCompile(`^M:(M[1-8])(?:\|conf:([0-9]*\.?[0-9]+))?$`)
-)
-
-// ParseJudgeBlocks extracts all ::JUDGE{v5.0} blocks from text and checks each declared mode against EvalFV5.
+// ParseJudgeBlocks extracts all ::JUDGE{v5.0} blocks via ilangcore.ParseJudgeBlocksFixed (zero float64 parser).
 func ParseJudgeBlocks(text string) ([]JudgeBlock, error) {
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(norm, "\n")
-	var out []JudgeBlock
-	for i := 0; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		hdr := reJudgeHeader.FindStringSubmatch(trimmed)
-		if hdr == nil {
-			continue
+	fixedBlocks, err := ilangcore.ParseJudgeBlocksFixed(text)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]JudgeBlock, 0, len(fixedBlocks))
+	for _, fb := range fixedBlocks {
+		vec := make(map[string]float64, len(fb.VectorBPS))
+		for k, bps := range fb.VectorBPS {
+			vec[k] = float64(bps) / 10000.0
 		}
 		jb := JudgeBlock{
-			Version: strings.TrimSpace(hdr[1]),
-			Vector:  make(map[string]float64, len(Dims)),
+			Version:   fb.Version,
+			Vector:    vec,
+			Mode:      fb.DeclaredMode,
+			Computed:  fb.Computed.Mode,
+			Reason:    fb.Reason,
+			ModeMatch: fb.ModeMatch,
 		}
-		for j := i + 1; j < len(lines) && j <= i+6; j++ {
-			ln := strings.TrimSpace(lines[j])
-			if ln == "" || strings.HasPrefix(ln, "::") || strings.HasPrefix(ln, "```") {
-				break
-			}
-			if vm := reVectorLine.FindStringSubmatch(ln); vm != nil {
-				for _, kv := range strings.Split(vm[1], ",") {
-					k, valStr, ok := strings.Cut(strings.TrimSpace(kv), "=")
-					if !ok {
-						return nil, fmt.Errorf("ilang: malformed vector pair %q in ::JUDGE", kv)
-					}
-					val, err := strconv.ParseFloat(strings.TrimSpace(valStr), 64)
-					if err != nil {
-						return nil, fmt.Errorf("ilang: invalid float %q for dim %q: %w", valStr, k, err)
-					}
-					jb.Vector[strings.TrimSpace(k)] = val
-				}
-				continue
-			}
-			if mm := reModeLine.FindStringSubmatch(ln); mm != nil {
-				jb.Mode = mm[1]
-				if mm[2] != "" {
-					if c, err := strconv.ParseFloat(mm[2], 64); err == nil {
-						jb.Confidence = c
-					}
-				}
-				continue
-			}
-			if r, ok := strings.CutPrefix(ln, "R:"); ok {
-				jb.Reason = strings.TrimSpace(r)
-			}
+		if fb.HasConfidence {
+			jb.Confidence = float64(fb.ConfidenceBPS) / 10000.0
 		}
-		if len(jb.Vector) == 0 || jb.Mode == "" {
-			return nil, errors.New("ilang: incomplete ::JUDGE block (requires V:[...] and M:M1..M8)")
-		}
-		jb.Computed = EvalFV5(jb.Vector)
-		jb.ModeMatch = jb.Computed == jb.Mode
 		out = append(out, jb)
 	}
 	return out, nil
 }
 
-// FormatJudgeBlock renders a canonical ::JUDGE{v5.0} block from a vector and confidence/reason.
+// FormatJudgeBlock renders a canonical ::JUDGE{v5.0} block via ilangcore.FormatJudgeBlockFixed.
 func FormatJudgeBlock(v map[string]float64, conf float64, reason string) string {
-	tr := EvalFV5Traced(v)
-	parts := make([]string, 0, len(Dims))
+	bps := make(map[string]int64, len(Dims))
 	for _, d := range Dims {
-		parts = append(parts, fmt.Sprintf("%s=%.2f", d, v[d]))
+		val := v[d]
+		if !math.IsNaN(val) && !math.IsInf(val, 0) {
+			bps[d] = int64(math.Round(val * 10000))
+		}
 	}
-	if reason == "" {
-		reason = tr.Reason
-	}
-	lines := []string{
-		"::JUDGE{v5.0}",
-		"V:[" + strings.Join(parts, ",") + "]",
-		fmt.Sprintf("M:%s|conf:%.2f", tr.Mode, conf),
-		"R:" + reason,
-	}
-	return strings.Join(lines, "\n")
+	confBPS := int64(math.Round(conf * 10000))
+	return ilangcore.FormatJudgeBlockFixed(bps, confBPS, reason)
 }
 
-// FormatSortedVectorKeys returns a deterministic sorted representation of vector keys (used in diagnostics).
+// FormatSortedVectorKeys returns a deterministic sorted representation of vector keys.
 func FormatSortedVectorKeys(v map[string]float64) string {
 	keys := make([]string, 0, len(v))
 	for k := range v {

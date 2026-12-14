@@ -198,7 +198,7 @@ func (b *InProcessBackend) SaveDirectives(ctx context.Context, clientID, session
 		}
 		res, err := b.Mem.Remember(ctx, memory.RememberInput{
 			Shard:          d.Space,
-			Text:           d.Text,
+			Text:           d.QuarantinedText(),
 			Class:          d.Class,
 			Level:          memory.ResolveUserNoteLevel(d.Level, false, "", d.Locked),
 			Source:         "hook:" + clientID,
@@ -393,7 +393,7 @@ func (d *DaemonHTTPBackend) SaveDirectives(ctx context.Context, clientID, sessio
 	for _, dir := range dirs {
 		_, rCode, rErr := d.doJSON(ctx, clientID, http.MethodPost, "/v1/tools/remember", false, map[string]any{
 			"memory":         dir.Space,
-			"text":           dir.Text,
+			"text":           dir.QuarantinedText(),
 			"class":          dir.Class,
 			"locked":         dir.Locked,
 			"sessionId":      sessionID,

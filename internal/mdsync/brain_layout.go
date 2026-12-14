@@ -88,7 +88,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 		BrainEntryPath: fmt.Sprintf(`::ILANG::v5.0
 [TYPE:brain][ID:%s][DATE:%s][LANG:en]
 ::MEMORY{layout:mem-forever-compatible|encryption:clka-v3-l80|proof:nektar-bsv}
-::RULE{read_first:BRAIN.md,handoff/CURRENT.md,soul/soul.md,memory/MEMORY.md|secrets:wrap_in_LOCK_callout_never_plaintext}
+::RULE{read_first:BRAIN.md,handoff/CURRENT.md,soul/soul.md,memory/MEMORY.md|local_first:local_clone_and_store_are_authoritative_report_remote_deltas_as_sync_gap|no_second_copy:never_store_code_paths_or_live_state_HEAD_holds|secrets:wrap_in_LOCK_callout_never_plaintext}
 
 # %s Brain
 
@@ -96,6 +96,8 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 - **Owner Profile:** [soul/soul.md](soul/soul.md)
 - **Agent Persona:** [soul/agent.md](soul/agent.md)
 - **Memory Index:** [memory/MEMORY.md](memory/MEMORY.md)
+- **Local-First (v3.4):** Memory on this machine is authoritative; read remotes second only to cross-check and report remote-only deltas as a sync gap, never overwriting local state.
+- **Zero Second-Copy Drift:** Never store file paths, function behavior, or live server state that `+"`HEAD`"+` holds; keep only irreducible reasoning (`+"`why`"+` chosen/rejected, boundaries), doors, and active handoff.
 - **Vault Note:** Wrap any private secret in a `+"`> [!LOCK]`"+` callout so Nektar encrypts it at CLKA Level 80 before Git sync.
 `, proj, today, proj),
 		BrainHandoffPath: fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Project: %s\n- Status: Ready for multi-agent handoff with verifiable receipts.\n", initProg, proj),
@@ -124,22 +126,32 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 
 // BrainCheckReport reports offline integrity & validation checks on a Mem-Forever compatible brain folder.
 type BrainCheckReport struct {
-	OK             bool                   `json:"ok"`
-	RootDir        string                 `json:"rootDir"`
-	MissingFiles   []string               `json:"missingFiles,omitempty"`
-	Progress       *ilang.ProgressEntry   `json:"progress,omitempty"`
+	OK             bool                    `json:"ok"`
+	RootDir        string                  `json:"rootDir"`
+	Strict         bool                    `json:"strict,omitempty"`
+	MissingFiles   []string                `json:"missingFiles,omitempty"`
+	Progress       *ilang.ProgressEntry    `json:"progress,omitempty"`
 	BrainValidate  *ilang.ValidationResult `json:"brainValidate,omitempty"`
-	HandoffErrors  []string               `json:"handoffErrors,omitempty"`
-	PlaintextLocks []string               `json:"plaintextLocks,omitempty"`
+	HandoffErrors  []string                `json:"handoffErrors,omitempty"`
+	PlaintextLocks []string                `json:"plaintextLocks,omitempty"`
+	Hygiene        *ilang.HygieneReport    `json:"hygiene,omitempty"`
+	SyncGap        *SyncGapReport          `json:"syncGap,omitempty"`
 }
 
-// CheckBrainDir validates layout, iLang syntax, ::PROGRESS integrity, and flags unsiphoned [!LOCK] blocks.
+// CheckBrainDir validates layout, iLang syntax, ::PROGRESS integrity, hygiene (30d/90d decay + orphan constants),
+// and flags unsiphoned [!LOCK] blocks.
 func CheckBrainDir(rootDir string) (*BrainCheckReport, error) {
+	return CheckBrainDirExt(rootDir, false, nil)
+}
+
+// CheckBrainDirExt runs CheckBrainDir with optional strict hygiene enforcement (`strict=true` fails on broken
+// constant edges, expired non-owner blocks, or stale_after files) and known door identifiers.
+func CheckBrainDirExt(rootDir string, strict bool, knownDoors map[string]bool) (*BrainCheckReport, error) {
 	absRoot, err := filepath.Abs(strings.TrimSpace(rootDir))
 	if err != nil {
 		return nil, err
 	}
-	rep := &BrainCheckReport{OK: true, RootDir: absRoot}
+	rep := &BrainCheckReport{OK: true, RootDir: absRoot, Strict: strict}
 	for _, req := range []string{BrainEntryPath, BrainHandoffPath, BrainSoulPath, BrainIndexPath} {
 		if _, err := os.Stat(filepath.Join(absRoot, filepath.FromSlash(req))); err != nil {
 			rep.MissingFiles = append(rep.MissingFiles, req)
@@ -147,7 +159,7 @@ func CheckBrainDir(rootDir string) (*BrainCheckReport, error) {
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(absRoot, BrainEntryPath)); err == nil {
-		vr, vErr := ilang.Validate(string(raw), false)
+		vr, vErr := ilang.Validate(string(raw), strict)
 		if vErr != nil {
 			return nil, vErr
 		}
@@ -167,20 +179,41 @@ func CheckBrainDir(rootDir string) (*BrainCheckReport, error) {
 			rep.OK = false
 		}
 	}
-	// Warn if any markdown file still contains an unsiphoned > [!LOCK] block on disk.
+	// Collect Markdown files for unsiphoned [!LOCK] scan and deterministic 30d/90d decay & orphan hygiene scan.
+	mdFiles := make(map[string]string)
 	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, wErr error) error {
-		if wErr != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+		if wErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
 			return nil
 		}
 		if b, rErr := os.ReadFile(path); rErr == nil {
-			if strings.Contains(string(b), "[!LOCK]") || strings.Contains(string(b), "[!ONLY-ME]") {
-				if rel, rErr2 := filepath.Rel(absRoot, path); rErr2 == nil {
-					rep.PlaintextLocks = append(rep.PlaintextLocks, filepath.ToSlash(rel))
+			txt := string(b)
+			rel, rErr2 := filepath.Rel(absRoot, path)
+			if rErr2 == nil {
+				relSlash := filepath.ToSlash(rel)
+				mdFiles[relSlash] = txt
+				if hasPlaintextLockCallout(txt) {
+					rep.PlaintextLocks = append(rep.PlaintextLocks, relSlash)
 				}
 			}
 		}
 		return nil
 	})
+	rep.Hygiene = ilang.ScanBrainHygiene(ilang.ScanHygieneOpts{
+		Files:      mdFiles,
+		KnownDoors: knownDoors,
+	})
+	if strict && rep.Hygiene != nil && (len(rep.Hygiene.MissingEdges) > 0 || len(rep.Hygiene.Decays) > 0 || len(rep.Hygiene.StaleFiles) > 0) {
+		rep.OK = false
+	}
 	return rep, nil
 }
 
@@ -204,11 +237,12 @@ type HandoffReviewResult struct {
 
 // HandoffReviewOpts configures full block-by-block, `--overlay`, provenance, and anti-replay handoff review.
 type HandoffReviewOpts struct {
-	Space           string
-	OwnerPubHex     string
-	MinHandoffSeq   uint64
-	ExtraBoundaries []string
-	Overlay         bool
+	Space              string
+	OwnerPubHex        string
+	MinHandoffSeq      uint64
+	ExtraBoundaries    []string
+	KnownRefutationIDs map[string]bool
+	Overlay            bool
 }
 
 // ReviewHandoffCandidate performs deterministic block-by-block review of a candidate handoff/CURRENT.md
@@ -265,13 +299,14 @@ func ReviewHandoffCandidateExt(currentMD, candidateMD string, opts HandoffReview
 
 	// Run cryptographic provenance, ::BOUNDARY, item-level transition, and monotonic handoff_seq anti-replay review.
 	mutRev, mErr := ilang.ReviewBrainMutation(ilang.BrainMutationReviewOpts{
-		Space:           opts.Space,
-		RelPath:         BrainHandoffPath,
-		OwnerPubHex:     opts.OwnerPubHex,
-		BaseText:        currentMD,
-		CandidateText:   evalMD,
-		MinHandoffSeq:   opts.MinHandoffSeq,
-		ExtraBoundaries: opts.ExtraBoundaries,
+		Space:              opts.Space,
+		RelPath:            BrainHandoffPath,
+		OwnerPubHex:        opts.OwnerPubHex,
+		BaseText:           currentMD,
+		CandidateText:      evalMD,
+		KnownRefutationIDs: opts.KnownRefutationIDs,
+		MinHandoffSeq:      opts.MinHandoffSeq,
+		ExtraBoundaries:    opts.ExtraBoundaries,
 	})
 	if mErr != nil {
 		return nil, mErr
@@ -304,6 +339,24 @@ func ReviewHandoffCandidateExt(currentMD, candidateMD string, opts HandoffReview
 		res.Reasons = append(res.Reasons, fmt.Sprintf("candidate drops %d existing handoff section(s): %s", len(res.DroppedSections), strings.Join(res.DroppedSections, ", ")))
 	}
 	return res, nil
+}
+
+func hasPlaintextLockCallout(text string) bool {
+	inFence := false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if strings.HasPrefix(t, "> [!LOCK]") || strings.HasPrefix(t, "> [!ONLY-ME]") {
+			return true
+		}
+	}
+	return false
 }
 
 func extractMarkdownHeadings(md string) map[string]bool {

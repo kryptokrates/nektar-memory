@@ -5,10 +5,11 @@ Encrypted, Git-versioned Markdown brain powered by the local zero-CGO Go binary
 
 - Session start (`initialize` + `system_prompt_block` + first `prefetch`):
   syncs dirty brain files (atomically siphoning `> [!LOCK]` blocks into CLKA v3
-  Level-80 encrypted vault storage), pulls configured remote updates with repo
-  git hooks disabled (`core.hooksPath=no-hooks`), and injects the compact
+  Level-80 encrypted vault storage), runs a non-destructive v3.4 local-first
+  remote cross-check (`git fetch`, never overwriting local memory) with repo git
+  hooks disabled (`core.hooksPath=no-hooks`), and injects the compact
   ~400-token `BRAIN.md` + `handoff/CURRENT.md` + `soul/` + `memory/MEMORY.md`
-  context.
+  context (reporting any remote-only sync gap).
 - Subsequent turns (`prefetch`): detects disk updates to `handoff/CURRENT.md`
   and runs fast local SQLite FTS5 `recall` for non-trivial prompts.
 - After each turn (`sync_turn`, non-blocking via `spawn_context_thread`):
@@ -278,6 +279,7 @@ class NektarMemoryProvider(MemoryProvider):
         self._reason = ""
         self._injected = False
         self._current_sig = ""
+        self._sync_gap_notice = ""
         self._last_recall: Optional[RecallStatus] = None
         self._log_thread: Optional[threading.Thread] = None
         self._push_thread: Optional[threading.Thread] = None
@@ -369,6 +371,7 @@ class NektarMemoryProvider(MemoryProvider):
         self._context = ctx if isinstance(ctx, str) and ctx.strip() else "primary"
         self._injected = False
         self._current_sig = ""
+        self._sync_gap_notice = ""
         self._last_recall = None
 
         self._bin = self._resolve_binary(self._hermes_home)
@@ -405,10 +408,11 @@ class NektarMemoryProvider(MemoryProvider):
 
         # Sync any dirty Markdown files left by a prior session (siphoning [!LOCK] to CLKA L80).
         self._cli("sync", "-space", self._space, str(self._repo))
+        # Mem-Forever v3.4.0 Local-First invariant: local memory on this machine is authoritative;
+        # cross-check remote via non-destructive fetch and report sync gaps instead of blind startup pull.
         if remote and (self._repo / ".git").exists():
-            pulled = self._pull_remote()
-            if pulled.get("pulled"):
-                self._cli("sync", "-space", self._space, str(self._repo))
+            gap = self._check_remote_sync_gap()
+            self._sync_gap_notice = str(gap.get("notice") or "").strip()
 
     def on_session_switch(
         self,
@@ -449,6 +453,8 @@ class NektarMemoryProvider(MemoryProvider):
         )
         if self._context != "primary":
             head += f"\nThis is a {self._context} run: read the brain, never write to it."
+        if self._sync_gap_notice:
+            head += f"\n> [!NOTE] {self._sync_gap_notice}"
         return f"{head}\n\n{boot_md}" if boot_md else head
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
@@ -724,6 +730,7 @@ class NektarMemoryProvider(MemoryProvider):
                 "context": self._context,
                 "binary": str(self._bin),
                 "remote": self._remote_name(),
+                "syncGap": self._sync_gap_notice or None,
                 "progress": self._progress_line(),
                 "node": st.get("data", st),
             }
@@ -1008,19 +1015,73 @@ class NektarMemoryProvider(MemoryProvider):
                     self._git("commit", "-q", "--no-verify", "-m", msg, timeout=30)
         return res
 
+    def _check_remote_sync_gap(self) -> dict[str, Any]:
+        """Mem-Forever v3.4.0 local-first cross-check: fetch remote metadata without modifying
+        local files or HEAD, reporting remote-only commits as a sync gap."""
+        remote = self._remote_name()
+        if not remote:
+            return {"status": "no_remote"}
+        with self._lock:
+            url_proc = self._git("remote", "get-url", remote, timeout=15)
+            remote_url = (url_proc.stdout or "").strip() if url_proc.returncode == 0 else ""
+            if remote_url.lower().startswith(("nektar://", "nektar+")):
+                return {"status": "filtered_remote", "remote": remote}
+            try:
+                f_proc = self._git("fetch", "-q", remote, timeout=30)
+            except (subprocess.TimeoutExpired, OSError):
+                return {"status": "offline", "remote": remote}
+            if f_proc.returncode != 0:
+                return {"status": "offline", "remote": remote}
+            b_proc = self._git("rev-parse", "--abbrev-ref", "HEAD", timeout=10)
+            branch = (b_proc.stdout or "").strip() if b_proc.returncode == 0 else "main"
+            if not branch or branch == "HEAD":
+                branch = "main"
+            ref = f"{remote}/{branch}"
+            c_proc = self._git("rev-list", "--left-right", "--count", f"HEAD...{ref}", timeout=15)
+            if c_proc.returncode != 0:
+                return {"status": "no_remote_ref", "remote": remote}
+            parts = (c_proc.stdout or "").strip().split()
+            ahead = int(parts[0]) if len(parts) == 2 and parts[0].isdigit() else 0
+            behind = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else 0
+        if behind > 0 and ahead == 0:
+            return {
+                "status": "remote_ahead",
+                "remote": remote,
+                "ahead": ahead,
+                "behind": behind,
+                "notice": (
+                    f"Sync gap: remote {ref} has {behind} commit(s) not on this machine. "
+                    "Local memory kept authoritative (v3.4 local-first); review before pulling."
+                ),
+            }
+        if behind > 0 and ahead > 0:
+            return {
+                "status": "diverged",
+                "remote": remote,
+                "ahead": ahead,
+                "behind": behind,
+                "notice": (
+                    f"Sync gap: local brain (+{ahead}) and remote {ref} (+{behind}) diverged. "
+                    "Local memory kept authoritative (never overwrite blindly)."
+                ),
+            }
+        return {"status": "local_ahead" if ahead > 0 else "in_sync", "remote": remote, "ahead": ahead, "behind": behind}
+
     def _pull_remote(self) -> dict[str, Any]:
         remote = self._remote_name()
         if not remote:
             return {"skipped": "no remote"}
         with self._lock:
             try:
-                proc = self._git("pull", "--rebase", "--autostash", "-q", remote)
+                proc = self._git("pull", "--ff-only", "-q", remote)
             except (subprocess.TimeoutExpired, OSError) as exc:
-                self._git("rebase", "--abort", timeout=20)
-                return {"error": f"git pull failed: {exc}"}
+                return {"error": f"git pull --ff-only failed: {exc}"}
             if proc.returncode != 0:
-                self._git("rebase", "--abort", timeout=20)
-                return {"error": (proc.stderr or proc.stdout).strip() or f"git pull exited {proc.returncode}"}
+                return {
+                    "error": (proc.stderr or proc.stdout).strip()
+                    or f"git pull --ff-only exited {proc.returncode} (local and remote diverged; kept local memory authoritative)"
+                }
+            self._sync_gap_notice = ""
             return {"pulled": True, "remote": remote}
 
     def _push_remote(self) -> dict[str, Any]:

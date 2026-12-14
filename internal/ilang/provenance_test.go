@@ -159,3 +159,114 @@ func TestQuarantineImportMarkdown_StripsSigsAndDemotesBoundaries(t *testing.T) {
 		t.Fatalf("expected 1 stripped sig and 2 advisory conversions, got %+v", res)
 	}
 }
+
+func TestBuildPasteBundle_SecretFreeDoors_LockStripping_AndLangAuto(t *testing.T) {
+	handoffEN := "---\ntype: handoff\nstatus: open\n---\n# Current Handoff\n\n" +
+		"::STATE{@TASK, name:ship v0.5, repo:nektar-memory}\n" +
+		"::PROGRESS{date:2026-12-14|done:step1|next:open @PROD_DB|unverified:none}\n" +
+		"> [!LOCK]\n> top-secret-note-never-paste\n\n" +
+		"## Active Context\n\nProse section after heading must be omitted from paste.\n"
+
+	doors := []PasteDoorMeta{{
+		Name:         "PROD_DB",
+		Door:         "postgres://db.internal:5432",
+		Kind:         "password",
+		Scope:        []string{"db"},
+		Top:          false,
+		LastVerified: "2026-12-10",
+		Stale:        false,
+		RecoverHint:  "rds console",
+	}}
+	bundle, err := BuildPasteBundle(handoffEN, "auto", doors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Lang != "en" || bundle.DoorsCount != 1 {
+		t.Fatalf("unexpected bundle metadata: %+v", bundle)
+	}
+	if strings.Contains(bundle.Text, "top-secret-note-never-paste") || strings.Contains(bundle.Text, "Prose section after heading") {
+		t.Fatalf("paste bundle leaked [!LOCK] block or trailing ## prose:\n%s", bundle.Text)
+	}
+	if !strings.Contains(bundle.Text, "::STATE{@LEDGER, rows:1, values:omitted") || !strings.Contains(bundle.Text, "::STATE{@PROD_DB,") {
+		t.Fatalf("paste bundle missing secret-free @LEDGER/@PROD_DB section:\n%s", bundle.Text)
+	}
+
+	// Auto-detect Chinese grammar card when CJK ratio >= 0.20.
+	handoffZH := "::PROGRESS{date:2026-12-14|done:完成数据库迁移与验证|next:发布新版本并检查日志|unverified:无}\n"
+	bZH, err := BuildPasteBundle(handoffZH, "auto", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bZH.Lang != "zh" || !strings.Contains(bZH.Text, "记法速查") {
+		t.Fatalf("expected auto-selected zh grammar card, got lang=%s:\n%s", bZH.Lang, bZH.Text)
+	}
+}
+
+func TestPromoteExcludeToFact_KeepsTrailAndHandlesOpenGap(t *testing.T) {
+	md := "# DB Notes\n\n" +
+		"::EXCLUDE{db_region|candidates:eu-west;us-east|out:us-east(@PROD_DB)|left:eu-west|conf:tentative|by:agent_inferred}\n" +
+		"::EXCLUDE{unknown_key|candidates:a;b|out:a(@PROD_DB);b(@PROD_DB)|left:none|conf:tentative|by:agent_inferred}\n"
+
+	prom, err := PromoteExcludeToFact(md, "db_region", "2026-12-14")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prom.OpenGap || prom.FactLineIndex < 0 || !strings.Contains(prom.FactRaw, "::FACT{key:db_region|value:eu-west|why:db_region") {
+		t.Fatalf("unexpected promotion result: %+v", prom)
+	}
+	// Both the confirmed ::EXCLUDE trail and the new ::FACT must be present!
+	if !strings.Contains(prom.UpdatedMarkdown, "::EXCLUDE{db_region|") || !strings.Contains(prom.UpdatedMarkdown, "by:owner_confirmed") {
+		t.Fatalf("expected preserved ::EXCLUDE trail + owner_confirmed ::FACT:\n%s", prom.UpdatedMarkdown)
+	}
+
+	gapProm, err := PromoteExcludeToFact(prom.UpdatedMarkdown, "unknown_key", "2026-12-14")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gapProm.OpenGap || gapProm.FactLineIndex != -1 || gapProm.FactRaw != "" {
+		t.Fatalf("expected left:none to remain an explicit open gap without ::FACT, got %+v", gapProm)
+	}
+}
+
+func TestScanBrainHygiene_DecayOwnerImmunityAndOrphans(t *testing.T) {
+	ownerPriv, _ := dsecp.GeneratePrivateKey()
+	ownerPub := hex.EncodeToString(ownerPriv.PubKey().SerializeCompressed())
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	ownerFact := signTestBlock(t, ownerPriv, "ops-brain",
+		`::FACT{key:immutable_owner_choice|value:bsv|why:PROD_DB|conf:confirmed|last:2025-01-01}`,
+		map[string]string{"by": "owner_confirmed"})
+
+	files := map[string]string{
+		"soul/soul.md": "---\ntype: profile\n---\n" + ownerFact + "\n",
+		"memory/stale.md": "---\ntype: project\nstale_after: 2026-11-01\n---\n" +
+			"::FACT{key:old_tentative|value:v1|why:PROD_DB|conf:tentative|by:agent_inferred|last:2026-10-01}\n" +
+			"::FACT{key:old_agent_conf|value:v2|why:MISSING_CONST|conf:confirmed|by:agent_inferred|last:2026-08-01}\n" +
+			"::FACT{key:orphan_const|value:v3|conf:confirmed|by:owner_confirmed|last:2026-12-10}\n" +
+			"::EXCLUDE{region|candidates:a;b|out:a(NO_SUCH_DOOR)|left:b|conf:tentative|by:agent_inferred|last:2026-12-12}\n",
+	}
+
+	rep := ScanBrainHygiene(ScanHygieneOpts{
+		Space:       "ops-brain",
+		OwnerPubHex: ownerPub,
+		Files:       files,
+		KnownDoors:  map[string]bool{"PROD_DB": true},
+		Now:         now,
+	})
+	// 1. Owner-signed block from 2025 MUST NEVER decay; the 2 old agent_inferred blocks MUST decay.
+	if len(rep.Decays) != 2 {
+		t.Fatalf("expected exactly 2 non-owner decays (owner block immune), got %+v", rep.Decays)
+	}
+	// 2. Stale file (`stale_after: 2026-11-01` < `2026-12-14`) detected.
+	if len(rep.StaleFiles) != 1 || rep.StaleFiles[0].File != "memory/stale.md" {
+		t.Fatalf("expected stale_after detection on memory/stale.md, got %+v", rep.StaleFiles)
+	}
+	// 3. Missing edges: `MISSING_CONST` (on why:) and `NO_SUCH_DOOR` (on ::EXCLUDE out:).
+	if len(rep.MissingEdges) != 2 {
+		t.Fatalf("expected 2 missing edges, got %+v", rep.MissingEdges)
+	}
+	// 4. Orphan constant: `orphan_const` has no why: and nothing references it.
+	if len(rep.OrphanFacts) != 1 || rep.OrphanFacts[0].Key != "orphan_const" {
+		t.Fatalf("expected orphan_const flagged as orphan, got %+v", rep.OrphanFacts)
+	}
+}
