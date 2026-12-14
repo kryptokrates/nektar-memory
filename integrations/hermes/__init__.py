@@ -55,33 +55,33 @@ logger = logging.getLogger(__name__)
 
 NAME = "nektar-memory"
 LABEL = "nektar-memory"
-VERSION = "0.3.1"
+VERSION = "0.3.4"
 REPO_SLUG = "kryptokrates/nektar-memory"
 
 # Pinned GitHub Release binary checksums verified before extraction during `hermes memory setup`.
 # Updated alongside tagged releases — never fetches an unpinned "latest" artifact.
-PINNED_RELEASE_TAG = "v0.3.1"
+PINNED_RELEASE_TAG = "v0.3.4"
 PINNED_RELEASE_BASE = f"https://github.com/{REPO_SLUG}/releases/download/{PINNED_RELEASE_TAG}"
 PINNED_ARCHIVE_SHA256: dict[str, tuple[str, str]] = {
     "darwin/amd64": (
         "nektar-memory-darwin-amd64.tar.gz",
-        "86ea9e3ab3da1203ae8bcabb7872e4ab79f9b9386a6945b02fec36ac3b0b1fad",
+        "c0de9ad2d2e11e1b584ae74afa90ddcbd78000e0e89bb0bb52c3b74d2b705071",
     ),
     "darwin/arm64": (
         "nektar-memory-darwin-arm64.tar.gz",
-        "864d2f42f8feebd07409c90c40537bd6f1b0d1fc7db35351fa6f66758a170e97",
+        "ad0483ae7cd7f6e3e205e83ba29c7c7d35fd02696dda7e4aad6bb2266f21722a",
     ),
     "linux/amd64": (
         "nektar-memory-linux-amd64.tar.gz",
-        "f9eb6b0f1db5a29085ee28e176cc6abc9588eeb8c411fb8bc20cae7fe9d18dbe",
+        "585145f418d07eeabd412efbb0ce643cc8a541712ae1b2b292a194208b9b7446",
     ),
     "linux/arm64": (
         "nektar-memory-linux-arm64.tar.gz",
-        "98f60dd133b352de07766b52c8031869efd18273ba37a911b6eac9373b6ee830",
+        "197ec599584c524e6b73ce5a557bf2639aa9a5f4d2c97718f17755423b5e7476",
     ),
     "windows/amd64": (
         "nektar-memory-windows-amd64.zip",
-        "3a95d611bb3882c1d51347f1484f804692a593ffb7d8d505968da5c48c156e85",
+        "6fffd07a528f3226a3fa13891c40aac84bb1f7aa654dd55bf84d34720d06d109",
     ),
 }
 
@@ -820,6 +820,7 @@ class NektarMemoryProvider(MemoryProvider):
         self._hermes_home = hermes_home
         bin_path = self._resolve_binary(hermes_home)
         if bin_path is None:
+            print(f"  Downloading SHA-256-verified nektar-memory {PINNED_RELEASE_TAG} binary...")
             bin_path = install_pinned_binary(self._default_bin_dir(hermes_home))
         self._bin = bin_path
         # Install git-remote-nektar alongside nektar-memory so `nektar://` remotes work natively.
@@ -842,6 +843,11 @@ class NektarMemoryProvider(MemoryProvider):
         ledger = repo / "env" / "ledger.env"
         if ledger.is_file():
             self._cli("doors", "import", "-space", space, "-file", str(ledger))
+
+        print(f"\n  ✓ nektar-memory {VERSION} ready")
+        print(f"    Binary: {bin_path}")
+        print(f"    Brain:  {repo} (space: {space})")
+        print("    Start a new Hermes session to use encrypted memory.\n")
 
     def backup_paths(self) -> list[str]:
         raw = str(self._conf().get("repo") or "").strip()

@@ -1,5 +1,5 @@
 name: nektar-memory
-version: 0.3.1
+version: 0.3.4
 manifest_version: 2
 description: "Encrypted, Git-versioned Markdown brain for Hermes Agent — CommonMark AST sync, [!LOCK] CLKA v3 Level-80 vault siphoning, local SQLite FTS5 recall, 100% offline MIT iLang v5.0, cryptographic bsecret:// + borg doors, signed nektarr1.* receipts, and optional nektar Robot Judge bridge."
 author: kryptokrates
@@ -13,6 +13,3 @@ external_dependencies:
   - name: git
     install: "https://git-scm.com/downloads"
     check: "git --version"
-  - name: nektar-memory
-    install: "https://github.com/kryptokrates/nektar-memory/releases"
-    check: "nektar-memory version"

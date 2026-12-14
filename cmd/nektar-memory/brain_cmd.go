@@ -385,7 +385,9 @@ func cmdBrainTurnSync(args []string) error {
 	if k == "" {
 		k = "turn"
 	}
-	logEntry := fmt.Sprintf("- `%s` [%s/%s] %s\n", now.Format("15:04:05Z"), speaker, k, strings.ReplaceAll(rawText, "\r\n", "\n"))
+	normalizedText := strings.ReplaceAll(rawText, "\r\n", "\n")
+	maskedText, maskedSecrets := doors.MaskKeyTokensForLog(normalizedText)
+	logEntry := fmt.Sprintf("- `%s` [%s/%s] %s\n", now.Format("15:04:05Z"), speaker, k, maskedText)
 
 	if d := strings.TrimSpace(*dir); d != "" {
 		logAbs := filepath.Join(d, filepath.FromSlash(logRel))
@@ -430,7 +432,7 @@ func cmdBrainTurnSync(args []string) error {
 	// For owner turns, extract explicit zero-LLM directives (e.g. "remember that...", "always...", "never...").
 	var captured []map[string]any
 	if speaker == "owner" && k == "turn" {
-		directives := extract.ExtractDirectives(rawText, targetSpace)
+		directives := extract.ExtractDirectives(maskedText, targetSpace)
 		for _, d := range directives {
 			lvl := d.Level
 			if lvl <= 0 {
@@ -465,6 +467,7 @@ func cmdBrainTurnSync(args []string) error {
 		"space":              targetSpace,
 		"logPath":            logRel,
 		"logSeq":             logRes.Seq,
+		"maskedSecrets":      maskedSecrets,
 		"directivesCaptured": len(captured),
 		"directives":         captured,
 	})

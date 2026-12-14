@@ -1,69 +1,113 @@
 # nektar-memory
 
-**Universal Git-Versioned, Encrypted, Provable Markdown Memory, Offline MIT iLang Brain & Execution Traces** — built DRY on [`nektar-core`](../nektar-core) and designed to work standalone or across the Glass Wall alongside [`nektar`](../nektar) (v0.5.5 Robot Judge & Agent Safety Governor).
+**Encrypted, Git-versioned Markdown memory for AI agents — works with Hermes, Claude, Cursor, Codex, and Gemini.**
 
-## Highlights
+`nektar-memory` (`v0.3.4`) gives any AI agent a fast, local Markdown memory folder with full Git history, ~10 ms search, `> [!LOCK]` encryption for private paragraphs, automatic accidental-secret sweeping, and tamper-proof `.zip` backups you can verify offline — **free to start with zero wallet setup**.
 
-- **Markdown-First Git Versioning (`mdsync` + `memrepo`):** CommonMark AST heading-addressed section diffs, 3-way concurrent multi-agent merges, Git branches/tags/diffs, and portable `.zip` Open Memory Archives (`nektar-archive/v2`).
-- **100% Offline MIT iLang + `Mem-Forever` Layout (`internal/ilang`):** Embeds the SHA-256-pinned MIT `ilang-spec` + `ilang-dict` canon directly into the Go binary (`//go:embed` — zero `mcp.ilang.ai` calls, zero Python runtime). Ships compact ~400-token `SessionBootPacket`s, `::PROGRESS` cross-model `HandoffReview` with verifiable `nektarr1.*` receipts, and deterministic `f_v5` evaluation (`M1..M8`).
-- **2-State Privacy & `[!LOCK]` Vault Siphoning:** Notes default to **Private** (CLKA Level 25). Marking a block with `> [!LOCK]` (or `> [!ONLY-ME]`) atomically encrypts it at **Locked** (CLKA Level 80) and replaces it on disk with a tamper-evident `> [!LOCKED]` stub.
-- **Zero-Hook `git-remote-nektar` (`nektar://`) & Cryptographic Doors (`internal/doors`, `internal/gitremote`):**
-  - Native Git remote helper (`git push nektar main` / `git clone nektar://<space>`) that runs **even when `Mem-Forever` sets `core.hooksPath = engine/no-hooks`**.
-  - Refuses plaintext `env/ledger.env` fail-closed on push and upgrades secrets via `nektar-memory doors import` into ciphertext-only `bsecret://` (`ses\x01`) + `borg` BRC-100 device halls (with 1-command lost-laptop revocation via 256-bit `RevocationSMTRoot`).
-  - Streams `log/**` verbatim owner inputs into append-only L80 RFC 6962 `blogs` batches (`blb\x01` / `bla\x01`).
-- **Fast Local FTS5 Recall & 6-Tool Universal MCP:** Connects via universal MCP (`remember`, `recall`, `groundedAnswer`, `verify`, `memory`, `ilang`) + `<150ms` fail-open hooks across Claude, Cursor, Codex, Hermes, Windsurf, and VS Code — coexisting cleanly under server key `"nektar-memory"` alongside `"nektar"`.
-- **Optional Nektar Robot Judge Bridge (`judgebridge`):**
-  - Syncs structured YAML frontmatter (`nektar_shard`, `nektar_facts`) and fenced ```` ```nektar-facts ```` blocks into `nektar` Law Books over BRC-104 mutual auth.
-  - Tightens Robot Judge `PolicyDAG` evaluations deterministically via recomputed `f_v5` (`ilang_mode` — strictly tighten-only; `M1` can never weaken a Mangle rule or BRC-181 spend limit).
-  - Optionally steps an L1 Rúnar `NektarAutomaton` covenant on accepted `handoff/CURRENT.md` transitions.
-- **Headless API + Single Unified Console:** Runs as a hardened headless API & MCP daemon (`http://127.0.0.1:18422` Mainnet / `:18432` Testnet, protected by `<data-dir>/http-token` & Origin/CSRF guards). Browser visits to `:18422/` redirect directly into the **single unified Nektar Console** (`http://127.0.0.1:18420/brain`) served by `nektar` — zero duplicate UIs.
+> **Want hard AI safety rules, tool blockers, 2-of-2 spend vaults, or to run your own Hub?**
+> Pair with **[`nektar`](https://github.com/kryptokrates/nektar)** (`v0.6.1`) — full plain-English docs at **[https://nektar.run/docs](https://nektar.run/docs)**.
+
+<p align="center">
+  <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
+  <a href="https://nektar.run/docs#brain"><strong>Plain-English Memory Docs</strong></a> &middot;
+  <a href="https://nektar.run/verify"><strong>Offline Archive Verifier</strong></a> &middot;
+  <a href="integrations/hermes/README.md"><strong>Hermes Plugin Guide</strong></a> &middot;
+  <a href="https://github.com/kryptokrates/nektar"><strong>nektar (Rules &amp; Hubs)</strong></a> &middot;
+  <a href="https://github.com/kryptokrates/nektar-core"><strong>nektar-core</strong></a>
+</p>
 
 ---
 
-## Quickstart
+## Quickstart (Pick Your Setup)
 
-```sh
-# Build static zero-CGO binary and install git-remote-nektar helpers alongside it
+### Option 1 — Hermes Agent (1-Line Install)
+
+```bash
+hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup nektar-memory
+```
+
+- Automatically downloads the SHA-256-verified `nektar-memory v0.3.4` binary for your OS.
+- Stores your Markdown brain locally (default `<hermes_home>/nektar-memory/brain`), searches in ~10 ms, protects private `> [!LOCK]` paragraphs, preserves active task handoffs across context resets, and keeps subagents/cron read-only.
+- See [integrations/hermes/README.md](integrations/hermes/README.md) for details.
+
+### Option 2 — Claude Code, Cursor, Codex, Gemini, or Standalone CLI
+
+```bash
+# Build from source (Go 1.27+, zero CGO) or grab a release binary from GitHub Releases
 CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
-./nektar-memory remote-install
 
-# Initialize or adopt a Mem-Forever / Markdown brain and start daemon (:18422)
-nektar-memory brain init --dir ./my-brain --space my-brain
-nektar-memory sync ./my-brain
-nektar-memory up
+# 1. Save a note & search it locally (~10 ms)
+nektar-memory remember -space work -title "API conventions" -text "Always use UTC timestamps in JSON payloads."
+nektar-memory recall -space work -query "UTC timestamps"
+
+# 2. Export a tamper-proof .zip backup and verify it 100% offline
+nektar-memory repo export -space work -out work-backup.zip
+nektar-memory verify work-backup.zip
+
+# 3. Connect to Claude, Cursor, Codex, or Gemini via MCP + hooks
+nektar-memory serve
+nektar-memory dock apply -clients claude,cursor,codex
 ```
-
-### Using `git-remote-nektar` (`nektar://`)
-
-```sh
-# 1. Upgrade any legacy plaintext env/ledger.env into encrypted bsecret:// + borg doors
-nektar-memory doors import -space my-brain -file env/ledger.env
-nektar-memory doors list   -space my-brain
-
-# 2. Push any Mem-Forever or plain Markdown Git repo (works even with core.hooksPath=no-hooks)
-git remote add nektar nektar://my-brain
-git push nektar main
-
-# Optional: replicate encrypted capsules to a LightBSV Hub (zero-GitHub sync)
-# git remote add nektar nektar://overlay.nektar.run/my-brain
-
-# 3. Clone a shareable, secret-redacted copy onto another machine
-git clone nektar://my-brain ./my-brain-clone
-```
-
-> [!WARNING]
-> **Filtered Remote & Dual-Remote Expectation (`nektar://` vs. GitHub `origin`):**
-> `git-remote-nektar` is an intentional **filtered cryptographic remote**, not a raw Git byte mirror. On push/clone it transforms `> [!LOCK]` blocks into `> [!LOCKED]` stubs, withholds Locked `L80` verbatim `log/**` files from shareable clones, and refuses plaintext `env/ledger.env` fail-closed.
-> Because the filtered tree differs from an unredacted local repo, **commit SHAs cloned from `nektar://` will intentionally differ from a raw GitHub `origin`**.
-> - **Safe dual-remote workflow:** Push from your primary working repo to `nektar` as a sovereign cryptographic vault/backup (or replace GitHub completely with `nektar://<hub>/<space>`).
-> - **Avoid accidental history overwrite:** Do **not** merge or force-push a redacted `git clone nektar://...` checkout straight back into an unredacted GitHub `origin` branch unless you intentionally want `[!LOCKED]` stubs and stripped `log/**` on `origin`.
 
 ---
 
-## Verification
+## Everyday Features in Plain English
 
-```sh
-go vet ./...
-go test -count=1 ./...
-go test -v -run TestArch .
-```
+- **Lock private paragraphs (`> [!LOCK]`):** Wrap any private detail in a Markdown lock callout:
+  ```markdown
+  > [!LOCK]
+  > Private note or secret that stays encrypted at rest and hidden from untrusted agents.
+  ```
+  `nektar-memory` automatically encrypts it into your local vault and replaces the file text with a safe `> [!LOCKED]` marker.
+- **Sweep accidental API keys into Secret Doors:** Run `nektar-memory doors harvest -dir ./my-brain` to move accidental passwords or tokens out of your Markdown files into encrypted Secret Doors (`{{DOOR_NAME}}`).
+- **Protect against accidental public GitHub pushes:** Run `nektar-memory brain install-push-guard -dir ./my-brain` to block pushes to public GitHub/Gitee repos and scan every commit for leaked secrets.
+- **Sync privately without GitHub (`nektar://`):** Run `nektar-memory remote-install` once, then use standard `git push` and `git clone` against encrypted `nektar://<space>` addresses.
+- **Free 0-sat automatic timestamping (2-hub failover):** By default, every 20 seconds only a 32-byte fingerprint of your latest changes (never your notes) is timestamped for free via two live Mainnet Hubs with automatic failover:
+  `https://overlay.nektar.run` (Hetzner) → `https://overlay2.nektar.run` (GCP).
+  *(Set `NEKTAR_SPONSOR_RELAYS` to point to your own Hub(s), or use `--network memory` for 100% offline local-only mode.)*
+- **Optional self-funding:** If you want to pay for your own direct on-chain timestamps instead of using free Hub sponsorship, send a small amount to `nektar-memory wallet address` and run `nektar-memory wallet sync`.
+
+---
+
+## Command & MCP Cheat Sheet
+
+| Command | Plain-English Purpose |
+|---|---|
+| `nektar-memory remember` / `recall` | Save Markdown notes and search them locally in ~10 ms. |
+| `nektar-memory ground` | Verify claims strictly against cited notes and emit a signed receipt token. |
+| `nektar-memory repo export` / `repo anchor` / `verify` | Timestamp notes, export a readable signed `.zip` archive, and verify it offline (also works at [nektar.run/verify](https://nektar.run/verify)). |
+| `nektar-memory serve` / `mcp` / `dock` | Run the local server (`:18422`), 6-tool MCP server (`remember`, `recall`, `groundedAnswer`, `verify`, `memory`, `ilang`), and 1-command IDE wiring. |
+| `nektar-memory brain` | Initialize a structured Markdown brain, sign task handoffs (`sign-handoff`), quarantine imports, and install the public-repo push guard. |
+| `nektar-memory doors` | Harvest accidental secrets into encrypted Secret Doors (`bsecret://`), enroll/revoke devices, and unlock secrets on demand. |
+| `nektar-memory remote-install` | Install `git-remote-nektar` so standard `git push` / `git clone` works with encrypted `nektar://` remotes. |
+| `nektar-memory ilang` | Validate compact structured memory blocks (MIT iLang v5.0) 100% offline. |
+
+### For Hub Operators
+
+Want to host your own Hub for your team's `nektar-memory` clients? See the **Run Your Own Nektar Hub** guide in **[`nektar`](https://github.com/kryptokrates/nektar#for-hub-operators-run-your-own-nektar-hub)** or **[https://nektar.run/docs#hub-operators](https://nektar.run/docs#hub-operators)** (`nektar hub up --domain ...` + OpenTofu IaC for Hetzner and GCP).
+
+---
+
+## Honesty Rule
+
+> [!IMPORTANT]
+> A `nektar-memory` receipt or signed `.zip` archive proves that a note was **saved, not altered afterward, and existed by its timestamp** — never that the note is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
+
+---
+
+<details>
+<summary><strong>Technical Architecture &amp; Protocol Details (For Developers &amp; Auditors)</strong></summary>
+
+- **Zero-CGO Pure Go (`nektar-core v0.2.4`):** Shares storage (`modernc.org/sqlite` + FTS5), Git-DAG (`memrepo`), `CLKA v3` GGM `KeyRing`s, embedded `BRC-100` wallet custody, `BRC-104` 0-sat Sponsored Notarization with multi-hub failover + post-mining BUMP upgrade (`UpgradeHubProofBEEF`), and offline `.zip` archive verification with [`nektar`](https://github.com/kryptokrates/nektar) without code duplication.
+- **Strictly lightweight:** Zero `mangle-go`, zero UI assets, zero LLM SDK imports inside the binary (enforced by `arch_test.go`).
+- **Provenance & Secret Isolation:** `BRC-100` ECDSA signed `::PROGRESS` / `::BOUNDARY{}` provenance with monotonic `handoff_seq`, ciphertext-only `bsecret://` vaults + `borg` device halls (`256-bit RevocationSMTRoot`), RFC 6962 L80 `blogs`, and optional Glass Wall bridge (`-judge-url http://127.0.0.1:18420`) to the `nektar` Robot Judge.
+- **Verify locally:**
+  ```bash
+  go vet ./...
+  go test -race ./...
+  go test -v -run TestArch .
+  ```
+
+</details>
+
+Released under the [MIT License](LICENSE).
