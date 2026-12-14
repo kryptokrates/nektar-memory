@@ -340,6 +340,35 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 	return out, nil
 }
 
+// StepAutomaton invokes nektar's opt-in L1 Rúnar NektarAutomaton step endpoint (POST /v1/automaton/step)
+// when an operator binds handoff/CURRENT.md milestones to a funded on-chain DFA covenant.
+func (c *Client) StepAutomaton(ctx context.Context, automatonID, symbol, commitHash string) (string, error) {
+	if c == nil || c.baseURL == "" {
+		return "", errors.New("judgebridge: nektar Judge URL not configured")
+	}
+	var res struct {
+		TxID  string `json:"txid"`
+		Steps []struct {
+			TxID string `json:"txid"`
+		} `json:"steps"`
+	}
+	body := map[string]any{
+		"id":         strings.TrimSpace(automatonID),
+		"symbol":     strings.TrimSpace(symbol),
+		"commitHash": strings.TrimSpace(commitHash),
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/automaton/step", body, &res); err != nil {
+		return "", err
+	}
+	if res.TxID != "" {
+		return res.TxID, nil
+	}
+	if len(res.Steps) > 0 {
+		return res.Steps[len(res.Steps)-1].TxID, nil
+	}
+	return "", nil
+}
+
 func sanitizeAtomIdent(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(s)) {

@@ -210,14 +210,19 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatalf("expected unsealed secret back in %s", mdPath)
 	}
 
-	// 8. Smoke-test HTTP server endpoints (/v1/health, /v1/spaces, /v1/judge/status, /).
-	srv := server.New(app, "0.1.0-test")
-	for _, path := range []string{"/v1/health", "/v1/spaces", "/v1/judge/status", "/v1/access-log", "/"} {
+	// 8. Smoke-test headless HTTP server endpoints (/v1/health, /readyz, /v1/spaces, /v1/judge/status, /v1/doors, / redirect).
+	srv := server.New(app, "0.2.0-test")
+	for _, path := range []string{"/v1/health", "/readyz", "/v1/spaces", "/v1/judge/status", "/v1/access-log", "/v1/doors/personal"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s returned HTTP %d: %s", path, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
+	}
+	redir := httptest.NewRecorder()
+	srv.ServeHTTP(redir, httptest.NewRequest(http.MethodGet, "/", nil))
+	if redir.Code != http.StatusFound || !strings.HasSuffix(redir.Header().Get("Location"), "/brain") {
+		t.Fatalf("GET / expected 302 redirect to unified Console /brain, got HTTP %d loc=%q", redir.Code, redir.Header().Get("Location"))
 	}
 }

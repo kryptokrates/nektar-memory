@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 type globalFlags struct {
 	dataDir          string
@@ -83,6 +83,16 @@ func (g globalFlags) appConfig() service.Config {
 }
 
 func main() {
+	// Standard Git Remote Helper argv0 dispatch: invoking a copy/symlink named `git-remote-nektar(.exe)`
+	// routes directly into `nektar://` remote-helper protocol so `git push nektar main` works natively!
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"))
+	if base == "git-remote-nektar" || strings.HasPrefix(base, "git-remote-nektar+") {
+		if err := cmdRemoteHelper(os.Args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "git-remote-nektar: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "nektar-memory: %v\n", err)
 		os.Exit(1)
@@ -147,6 +157,12 @@ func run(args []string) error {
 		return cmdBrain(rest)
 	case "ilang":
 		return cmdILang(rest)
+	case "doors":
+		return cmdDoors(rest)
+	case "remote-helper":
+		return cmdRemoteHelper(rest)
+	case "remote-install":
+		return cmdRemoteInstall(rest)
 	case "status", "wallet":
 		return cmdStatus(rest)
 	default:
@@ -161,10 +177,13 @@ Usage:
   nektar-memory <command> [flags]
 
 Core Commands:
-  serve | up    Start local HTTP API, Streamable HTTP MCP (/mcp), and 3-tab Console (:18422)
+  serve | up    Start headless HTTP API & Streamable HTTP MCP (/mcp) on :18422 (UI served by nektar Console :18420/brain)
   mcp           Run stdio MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
   brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | handoff | export-git | import-git
   ilang         100% offline MIT iLang v5.0 canon & validators: verify | validate | lookup | fv5
+  doors         Cryptographic machine doors (bsecret:// + borg + SMT): import | status | enroll-device | unlock | revoke-device
+  remote-helper Run standard Git remote helper (nektar://) — or invoke via git-remote-nektar binary/symlink
+  remote-install Install git-remote-nektar helper alongside nektar-memory binary so 'git push nektar main' works anywhere
   sync          Sync Markdown workspace with CommonMark AST section diffs & [!LOCK] vault siphoning
   watch         Continuously watch a Markdown workspace and commit section changes
   unseal        Unseal [!LOCKED] vault stubs back to disk (operator-only; supports Nektar Judge gate)

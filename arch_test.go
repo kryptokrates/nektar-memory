@@ -20,8 +20,9 @@ var packageLayer = map[string]int{
 	"importer":    0,
 	"judgebridge": 0,
 
-	// Layer 1: Markdown AST sync, folder ingest, universal multi-client dock & hooks.
+	// Layer 1: Markdown AST sync, folder ingest, universal multi-client dock, hooks, cryptographic doors & blogs.
 	"dock":   1,
+	"doors":  1,
 	"mdsync": 1,
 	"ingest": 1,
 	"hooks":  1,
@@ -29,8 +30,9 @@ var packageLayer = map[string]int{
 	// Layer 2: composed MemoryApp service.
 	"service": 2,
 
-	// Layer 3: HTTP / MCP / embedded dashboard server.
-	"server": 3,
+	// Layer 3: HTTP / MCP / embedded dashboard server and Git remote-helper transport.
+	"server":    3,
+	"gitremote": 3,
 
 	// Layer 4: end-to-end tests.
 	"e2e": 4,

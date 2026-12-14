@@ -1,0 +1,35 @@
+name: ci
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+      - name: go.mod / go.sum hygiene
+        run: go mod tidy -diff
+      - name: vet, arch purity & full test suite (incl. real git push/clone & CHIRP)
+        run: |
+          go vet ./...
+          go test -v -run TestArch .
+          go test -count=1 ./...
+      - name: static cross-compile smoke (CGO_ENABLED=0)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/nektar-memory-linux ./cmd/nektar-memory
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/nektar-memory-darwin ./cmd/nektar-memory
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/nektar-memory-win.exe ./cmd/nektar-memory
+          /tmp/nektar-memory-linux version

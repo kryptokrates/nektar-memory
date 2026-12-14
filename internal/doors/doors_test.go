@@ -1,0 +1,113 @@
+package doors
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/chain"
+	"github.com/kryptokrates/nektar-core/store"
+)
+
+func TestDoorsImportUnlockRevokeAndBlogsStream(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	port, err := chain.Open(ctx, chain.Config{Network: "memory", DataDir: filepath.Join(tmp, "node")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = port.Close() }()
+
+	// 1. Fail-closed push checks reject env/ledger.env while allowing > [!LOCK] blocks for CLKA siphoning.
+	if err := CheckPushSecretSafety("env/ledger.env", []byte("GH_TOKEN=ghp_123456789012345678901234567890123456")); err == nil {
+		t.Fatal("expected env/ledger.env push refused fail-closed")
+	}
+	lockedMD := []byte("# Notes\n\n> [!LOCK]\n> sk-ant-api03-secret-token-value-1234567890\n")
+	if err := CheckPushSecretSafety("memory/notes.md", lockedMD); err != nil {
+		t.Fatalf("expected > [!LOCK] callout to pass through to CLKA L80 siphoning, got: %v", err)
+	}
+
+	// 2. Import env/ledger.env -> ciphertext-only bsecret:// records + borg hall!
+	mgr := NewManager(db, port, bstack.NewGroupRegistry())
+	ledgerRaw := []byte("# Mem-Forever doors\nGITHUB_DOOR=super-secret-door-val\nB64_DOOR=base64:" + base64.StdEncoding.EncodeToString([]byte("decoded-door-token")) + "\n")
+	rep, err := mgr.ImportLedgerEnv(ctx, "my-brain", ledgerRaw)
+	if err != nil {
+		t.Fatalf("ImportLedgerEnv: %v", err)
+	}
+	if rep.ImportedCount != 2 {
+		t.Fatalf("expected 2 imported doors, got %+v", rep)
+	}
+	// Verify zero plaintext stored in SQLite KV!
+	rawRec, ok, _ := db.GetKV("bsecret_rec:my-brain:GITHUB_DOOR")
+	if !ok || strings.Contains(rawRec, "super-secret-door-val") {
+		t.Fatalf("expected ciphertext-only bsecret record in KV, got ok=%v", ok)
+	}
+
+	// 3. Owner unlocks strictly in RAM.
+	val1, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", "")
+	if err != nil || string(val1) != "super-secret-door-val" {
+		t.Fatalf("UnlockDoor(GITHUB_DOOR): got %q err=%v", string(val1), err)
+	}
+	val2, _, err := mgr.UnlockDoor(ctx, "my-brain", "B64_DOOR", "")
+	if err != nil || string(val2) != "decoded-door-token" {
+		t.Fatalf("UnlockDoor(B64_DOOR): got %q err=%v", string(val2), err)
+	}
+
+	// 4. Enroll second device -> unlock succeeds -> revoke lost laptop -> unlock fails closed & SMT root advances!
+	port2, err := chain.Open(ctx, chain.Config{Network: "memory", DataDir: filepath.Join(tmp, "laptop")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = port2.Close() }()
+	laptopPub := port2.IdentityPubHex()
+
+	// Unenrolled device blocked!
+	if _, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", laptopPub); err == nil {
+		t.Fatal("expected unenrolled laptop key blocked")
+	}
+	st1, err := mgr.EnrollDevice("my-brain", laptopPub, "travel-laptop")
+	if err != nil {
+		t.Fatalf("EnrollDevice: %v", err)
+	}
+	if val, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", laptopPub); err != nil || string(val) != "super-secret-door-val" {
+		t.Fatalf("expected enrolled laptop unlock to succeed, got %q err=%v", string(val), err)
+	}
+	st2, err := mgr.RevokeDevice("my-brain", laptopPub)
+	if err != nil {
+		t.Fatalf("RevokeDevice: %v", err)
+	}
+	if st2.Epoch <= st1.Epoch || st2.RevocationSMTRoot == st1.RevocationSMTRoot {
+		t.Fatalf("expected epoch bump and revocation SMT root change: before=%+v after=%+v", st1, st2)
+	}
+	if _, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", laptopPub); err == nil {
+		t.Fatal("CRITICAL: revoked laptop still unlocked door!")
+	}
+
+	// 5. Append verbatim log/** into RFC 6962 blogs stream (`blb\x01` + `bla\x01`) and decode back!
+	rec1, err := AppendOwnerLogStream(db, port, "my-brain", "log/2026-12-14.md", []byte("owner: lock treasury cap at 1000 sats\n"))
+	if err != nil {
+		t.Fatalf("AppendOwnerLogStream #1: %v", err)
+	}
+	rec2, err := AppendOwnerLogStream(db, port, "my-brain", "log/2026-12-14.md", []byte("owner: enable hermes pre_tool_call\n"))
+	if err != nil {
+		t.Fatalf("AppendOwnerLogStream #2: %v", err)
+	}
+	if rec2.Seq != 2 || rec2.IntervalRoot == rec1.IntervalRoot {
+		t.Fatalf("unexpected blogs sequence/root: rec1=%+v rec2=%+v", rec1, rec2)
+	}
+	rawCBOR, _ := base64.StdEncoding.DecodeString(rec2.BatchCBORB64)
+	decoded, err := bstack.DecodeBlogsBatch(rawCBOR)
+	if err != nil || decoded.Seq != 2 || hex.EncodeToString(decoded.Prev[:]) != rec1.Commitment {
+		t.Fatalf("DecodeBlogsBatch hash-chain check failed: decoded=%+v err=%v", decoded, err)
+	}
+}

@@ -1,10 +1,14 @@
 package server
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
@@ -22,31 +27,128 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// Server serves the universal REST API, Streamable HTTP MCP (`/mcp`), SSE live feed (`/events`),
-// and embedded 3-tab Svelte 5 Console for nektar-memory.
+// Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
+// for nektar-memory. Browser requests to `/` redirect to the single unified Nektar Console (`/brain`).
 type Server struct {
-	App     *service.App
-	Version string
-	mux     *http.ServeMux
+	App       *service.App
+	Version   string
+	AuthToken string
+	mux       *http.ServeMux
 }
 
-// New constructs the HTTP/MCP server backed by app.
+// New constructs the hardened headless HTTP/MCP server backed by app.
+// On persistent live networks (`main`, `testnet`, `regtest`) or when `NEKTAR_MEMORY_TOKEN` is set,
+// bearer token authentication is enforced automatically (using `<dataDir>/http-token`, mode 0600).
 func New(app *service.App, version string) *Server {
 	if version == "" {
-		version = "0.1.0"
+		version = "0.2.0"
 	}
+	tok := resolveOrCreateAuthToken(app)
 	s := &Server{
-		App:     app,
-		Version: version,
-		mux:     http.NewServeMux(),
+		App:       app,
+		Version:   version,
+		AuthToken: tok,
+		mux:       http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
 }
 
+func resolveOrCreateAuthToken(app *service.App) string {
+	for _, k := range []string{"NEKTAR_MEMORY_TOKEN", "NEKTAR_HTTP_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	if app == nil || app.Network == "memory" || strings.TrimSpace(app.DataDir) == "" {
+		return ""
+	}
+	tokPath := filepath.Join(app.DataDir, "http-token")
+	if raw, err := os.ReadFile(tokPath); err == nil {
+		if t := strings.TrimSpace(string(raw)); t != "" {
+			return t
+		}
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return ""
+	}
+	tok := hex.EncodeToString(buf)
+	_ = os.MkdirAll(app.DataDir, 0o700)
+	if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); err == nil {
+		_ = core.HardenSecretFileACL(tokPath)
+	}
+	return tok
+}
+
+func (s *Server) consoleRedirectURL() string {
+	if s.App != nil && s.App.Judge != nil && strings.TrimSpace(s.App.Judge.BaseURL()) != "" {
+		return strings.TrimRight(strings.TrimSpace(s.App.Judge.BaseURL()), "/") + "/brain"
+	}
+	if u := strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL")); u != "" {
+		return strings.TrimRight(u, "/") + "/brain"
+	}
+	if s.App != nil && s.App.Network == "testnet" {
+		return "http://127.0.0.1:18430/brain"
+	}
+	return "http://127.0.0.1:18420/brain"
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Nektar-Memory-Version", s.Version)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	if !s.checkAuthAndCSRF(w, r) {
+		return
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
+	p := r.URL.Path
+	// Public read-only health/readiness probes and the browser redirect to the unified Nektar Console.
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" {
+			return true
+		}
+	}
+	// 1. Browser cross-origin / CSRF defense on state-mutating requests.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		if sfs == "cross-site" || sfs == "same-site" {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site request blocked"})
+			return false
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin request blocked"})
+				return false
+			}
+		}
+		if sfs != "" && r.Header.Get("Authorization") == "" && r.Header.Get("X-Nektar-Token") == "" && p != "/mcp" {
+			if strings.TrimSpace(r.Header.Get("X-Nektar-CSRF")) != "1" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "missing X-Nektar-CSRF: 1 header"})
+				return false
+			}
+		}
+	}
+	// 2. Bearer / X-Nektar-Token check when authentication is active.
+	if s.AuthToken == "" {
+		return true
+	}
+	got := strings.TrimSpace(r.Header.Get("X-Nektar-Token"))
+	if got == "" {
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
+		if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+			got = strings.TrimSpace(auth[7:])
+		}
+	}
+	if len(got) != len(s.AuthToken) || subtle.ConstantTimeCompare([]byte(got), []byte(s.AuthToken)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized: provide Authorization: Bearer <http-token>"})
+		return false
+	}
+	return true
 }
 
 func (s *Server) registerRoutes() {
@@ -57,6 +159,8 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("/mcp", mcpHandler)
 
 	s.mux.HandleFunc("GET /v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /v1/spaces", s.handleListSpaces)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/notes", s.handleListSpaceNotes)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/commits", s.handleSpaceLog)
@@ -96,11 +200,20 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/brain/boot", s.handleBrainBoot)
 	s.mux.HandleFunc("POST /v1/brain/handoff-review", s.handleBrainHandoffReview)
 
+	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT) & RFC 6962 L80 blogs summaries
+	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
+	s.mux.HandleFunc("POST /v1/doors/{space}/import", s.handleDoorsImport)
+	s.mux.HandleFunc("POST /v1/doors/{space}/enroll", s.handleDoorsEnroll)
+	s.mux.HandleFunc("POST /v1/doors/{space}/revoke", s.handleDoorsRevoke)
+	s.mux.HandleFunc("GET /v1/logs/{space}", s.handleLogsSummary)
+
 	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
 	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
 
-	// Embedded 3-tab Svelte 5 Console
-	s.mux.Handle("/", uiHandler())
+	// Single Unified UI Policy: nektar-memory runs headless; browser visits redirect to nektar's unified Console.
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, s.consoleRedirectURL(), http.StatusFound)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
