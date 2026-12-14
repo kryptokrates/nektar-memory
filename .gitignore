@@ -1,0 +1,17 @@
+# Compiled binaries (anchored at repo root so cmd/nektar-memory/ and skills/nektar-memory/ stay tracked)
+/nektar-memory
+/nektar-memory.exe
+*.exe
+*.test
+*.out
+
+# Frontend dependencies & staging output (compiled bundle is embedded via internal/server/ui_dist/)
+ui/node_modules/
+ui/dist/
+
+# Local data / IDE files
+.DS_Store
+Thumbs.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

@@ -1,0 +1,272 @@
+package mdsync
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kryptokrates/nektar-memory/internal/ilang"
+)
+
+// Canonical Mem-Forever compatible brain file paths (relative POSIX paths inside a Space/repo).
+const (
+	BrainEntryPath   = "BRAIN.md"
+	BrainHandoffPath = "handoff/CURRENT.md"
+	BrainSoulPath    = "soul/soul.md"
+	BrainAgentPath   = "soul/agent.md"
+	BrainIndexPath   = "memory/MEMORY.md"
+)
+
+// BrainInitOptions configures scaffolding a Mem-Forever compatible brain directory.
+type BrainInitOptions struct {
+	OwnerName string
+	AgentName string
+	Project   string
+	Date      string
+}
+
+// BrainInitReport summarizes files created vs preserved during InitBrainDir.
+type BrainInitReport struct {
+	RootDir   string   `json:"rootDir"`
+	Created   []string `json:"created,omitempty"`
+	Preserved []string `json:"preserved,omitempty"`
+}
+
+// IsBrainDir reports whether rootDir follows the Mem-Forever brain layout (BRAIN.md + handoff/CURRENT.md).
+func IsBrainDir(rootDir string) bool {
+	if strings.TrimSpace(rootDir) == "" {
+		return false
+	}
+	_, err1 := os.Stat(filepath.Join(rootDir, BrainEntryPath))
+	_, err2 := os.Stat(filepath.Join(rootDir, filepath.FromSlash(BrainHandoffPath)))
+	return err1 == nil && err2 == nil
+}
+
+// InitBrainDir creates a Mem-Forever compatible folder layout without overwriting existing user files.
+// Secrets placed in `> [!LOCK]` blocks are automatically encrypted at CLKA Level 80 when synced by mdsync.
+func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, error) {
+	absRoot, err := filepath.Abs(strings.TrimSpace(rootDir))
+	if err != nil {
+		return nil, fmt.Errorf("mdsync: resolve brain root: %w", err)
+	}
+	if err := os.MkdirAll(absRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("mdsync: mkdir brain root: %w", err)
+	}
+	for _, sub := range []string{"handoff", "soul", "memory", "log", "vault"} {
+		if err := os.MkdirAll(filepath.Join(absRoot, sub), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	owner := strings.TrimSpace(opts.OwnerName)
+	if owner == "" {
+		owner = "Owner"
+	}
+	agent := strings.TrimSpace(opts.AgentName)
+	if agent == "" {
+		agent = "Agent"
+	}
+	proj := strings.TrimSpace(opts.Project)
+	if proj == "" {
+		proj = filepath.Base(absRoot)
+	}
+	today := strings.TrimSpace(opts.Date)
+	if today == "" {
+		today = time.Now().Format("2006-01-02")
+	}
+
+	initProg := ilang.FormatProgressBlock(ilang.ProgressEntry{
+		Date:       today,
+		Done:       "Initialized encrypted Nektar + iLang brain",
+		Next:       "Record preferences in soul/ and active tasks in handoff/CURRENT.md",
+		Unverified: "none",
+	})
+
+	templates := map[string]string{
+		BrainEntryPath: fmt.Sprintf(`::ILANG::v5.0
+[TYPE:brain][ID:%s][DATE:%s][LANG:en]
+::MEMORY{layout:mem-forever-compatible|encryption:clka-v3-l80|proof:nektar-bsv}
+::RULE{read_first:BRAIN.md,handoff/CURRENT.md,soul/soul.md,memory/MEMORY.md|secrets:wrap_in_LOCK_callout_never_plaintext}
+
+# %s Brain
+
+- **Handoff:** [handoff/CURRENT.md](handoff/CURRENT.md)
+- **Owner Profile:** [soul/soul.md](soul/soul.md)
+- **Agent Persona:** [soul/agent.md](soul/agent.md)
+- **Memory Index:** [memory/MEMORY.md](memory/MEMORY.md)
+- **Vault Note:** Wrap any private secret in a `+"`> [!LOCK]`"+` callout so Nektar encrypts it at CLKA Level 80 before Git sync.
+`, proj, today, proj),
+		BrainHandoffPath: fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Project: %s\n- Status: Ready for multi-agent handoff with verifiable receipts.\n", initProg, proj),
+		BrainSoulPath:    fmt.Sprintf("# Owner Soul\n\n- Owner: %s\n- Principle: Human sets direction; AI executes within deterministic Nektar rules.\n", owner),
+		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar verifiable memory & Robot Judge.\n", agent),
+		BrainIndexPath:   "# Memory Index\n\nOne file per durable topic under `memory/`. Keep this index compact (~1 line per memory).\n",
+		"log/.gitkeep":   "",
+		"vault/.gitkeep": "",
+	}
+
+	rep := &BrainInitReport{RootDir: absRoot}
+	for rel, content := range templates {
+		dst := filepath.Join(absRoot, filepath.FromSlash(rel))
+		if _, statErr := os.Stat(dst); statErr == nil {
+			rep.Preserved = append(rep.Preserved, rel)
+			continue
+		}
+		if err := os.WriteFile(dst, []byte(content), 0o600); err != nil {
+			return nil, fmt.Errorf("mdsync: write %s: %w", rel, err)
+		}
+		rep.Created = append(rep.Created, rel)
+	}
+	return rep, nil
+}
+
+// BrainCheckReport reports offline integrity & validation checks on a Mem-Forever compatible brain folder.
+type BrainCheckReport struct {
+	OK             bool                   `json:"ok"`
+	RootDir        string                 `json:"rootDir"`
+	MissingFiles   []string               `json:"missingFiles,omitempty"`
+	Progress       *ilang.ProgressEntry   `json:"progress,omitempty"`
+	BrainValidate  *ilang.ValidationResult `json:"brainValidate,omitempty"`
+	HandoffErrors  []string               `json:"handoffErrors,omitempty"`
+	PlaintextLocks []string               `json:"plaintextLocks,omitempty"`
+}
+
+// CheckBrainDir validates layout, iLang syntax, ::PROGRESS integrity, and flags unsiphoned [!LOCK] blocks.
+func CheckBrainDir(rootDir string) (*BrainCheckReport, error) {
+	absRoot, err := filepath.Abs(strings.TrimSpace(rootDir))
+	if err != nil {
+		return nil, err
+	}
+	rep := &BrainCheckReport{OK: true, RootDir: absRoot}
+	for _, req := range []string{BrainEntryPath, BrainHandoffPath, BrainSoulPath, BrainIndexPath} {
+		if _, err := os.Stat(filepath.Join(absRoot, filepath.FromSlash(req))); err != nil {
+			rep.MissingFiles = append(rep.MissingFiles, req)
+			rep.OK = false
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(absRoot, BrainEntryPath)); err == nil {
+		vr, vErr := ilang.Validate(string(raw), false)
+		if vErr != nil {
+			return nil, vErr
+		}
+		rep.BrainValidate = vr
+		if !vr.OK {
+			rep.OK = false
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(BrainHandoffPath))); err == nil {
+		p := ilang.LatestProgress(string(raw))
+		rep.Progress = p
+		if p == nil {
+			rep.HandoffErrors = append(rep.HandoffErrors, "handoff/CURRENT.md missing ::PROGRESS{...} block")
+			rep.OK = false
+		} else if err := ilang.ValidateProgress(*p); err != nil {
+			rep.HandoffErrors = append(rep.HandoffErrors, err.Error())
+			rep.OK = false
+		}
+	}
+	// Warn if any markdown file still contains an unsiphoned > [!LOCK] block on disk.
+	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, wErr error) error {
+		if wErr != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+			return nil
+		}
+		if b, rErr := os.ReadFile(path); rErr == nil {
+			if strings.Contains(string(b), "[!LOCK]") || strings.Contains(string(b), "[!ONLY-ME]") {
+				if rel, rErr2 := filepath.Rel(absRoot, path); rErr2 == nil {
+					rep.PlaintextLocks = append(rep.PlaintextLocks, filepath.ToSlash(rel))
+				}
+			}
+		}
+		return nil
+	})
+	return rep, nil
+}
+
+// HandoffReviewResult classifies a cross-model handoff/CURRENT.md update before it replaces HEAD.
+type HandoffReviewResult struct {
+	Status            string                 `json:"status"` // clean | for_owner | rejected
+	Reasons           []string               `json:"reasons,omitempty"`
+	PreviousProgress  *ilang.ProgressEntry   `json:"previousProgress,omitempty"`
+	CandidateProgress *ilang.ProgressEntry   `json:"candidateProgress,omitempty"`
+	DroppedSections   []string               `json:"droppedSections,omitempty"`
+	Validation        *ilang.ValidationResult `json:"validation,omitempty"`
+}
+
+// ReviewHandoffCandidate performs deterministic block-by-block review of a candidate handoff/CURRENT.md
+// against the currently committed handoff (preventing cross-model context loss or dropped unverified items).
+func ReviewHandoffCandidate(currentMD, candidateMD string) (*HandoffReviewResult, error) {
+	if strings.TrimSpace(candidateMD) == "" {
+		return &HandoffReviewResult{
+			Status:  "rejected",
+			Reasons: []string{"candidate handoff/CURRENT.md is empty"},
+		}, nil
+	}
+	vr, err := ilang.Validate(candidateMD, false)
+	if err != nil {
+		return nil, err
+	}
+	res := &HandoffReviewResult{
+		Status:            "clean",
+		PreviousProgress:  ilang.LatestProgress(currentMD),
+		CandidateProgress: ilang.LatestProgress(candidateMD),
+		Validation:        vr,
+	}
+	if !vr.OK {
+		res.Status = "rejected"
+		res.Reasons = append(res.Reasons, fmt.Sprintf("candidate failed offline iLang validation (%d errors)", vr.Errors))
+		return res, nil
+	}
+	if res.CandidateProgress == nil {
+		res.Status = "rejected"
+		res.Reasons = append(res.Reasons, "candidate handoff/CURRENT.md is missing a ::PROGRESS{date|done|next|unverified} block")
+		return res, nil
+	}
+	if err := ilang.ValidateProgress(*res.CandidateProgress); err != nil {
+		res.Status = "rejected"
+		res.Reasons = append(res.Reasons, err.Error())
+		return res, nil
+	}
+
+	// Guard #1: Did another model silently drop non-empty `unverified` items without noting them in `done`?
+	if res.PreviousProgress != nil {
+		prevUnv := strings.TrimSpace(res.PreviousProgress.Unverified)
+		candUnv := strings.TrimSpace(res.CandidateProgress.Unverified)
+		if prevUnv != "" && !strings.EqualFold(prevUnv, "none") {
+			if candUnv == "" || strings.EqualFold(candUnv, "none") {
+				if !strings.Contains(strings.ToLower(res.CandidateProgress.Done), strings.ToLower(prevUnv)) {
+					res.Status = "for_owner"
+					res.Reasons = append(res.Reasons, fmt.Sprintf("previous unverified item %q disappeared without being marked verified in done", prevUnv))
+				}
+			}
+		}
+	}
+
+	// Guard #2: Did the candidate drop existing non-empty Markdown heading sections?
+	prevHeads := extractMarkdownHeadings(currentMD)
+	candHeads := extractMarkdownHeadings(candidateMD)
+	for h := range prevHeads {
+		if !candHeads[h] {
+			res.DroppedSections = append(res.DroppedSections, h)
+		}
+	}
+	if len(res.DroppedSections) > 0 {
+		res.Status = "for_owner"
+		res.Reasons = append(res.Reasons, fmt.Sprintf("candidate drops %d existing handoff section(s): %s", len(res.DroppedSections), strings.Join(res.DroppedSections, ", ")))
+	}
+	return res, nil
+}
+
+func extractMarkdownHeadings(md string) map[string]bool {
+	out := make(map[string]bool)
+	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "## ") || strings.HasPrefix(t, "### ") {
+			out[strings.ToLower(strings.TrimSpace(strings.TrimLeft(t, "#")))] = true
+		}
+	}
+	return out
+}
+
+// ErrHandoffNeedsOwner signals that ReviewHandoffCandidate classified a candidate as for_owner or rejected.
+var ErrHandoffNeedsOwner = errors.New("mdsync: handoff candidate requires owner confirmation or was rejected")

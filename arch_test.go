@@ -1,0 +1,149 @@
+package nektarmemory_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const moduleInternalPrefix = "github.com/kryptokrates/nektar-memory/internal/"
+
+var packageLayer = map[string]int{
+	// Layer 0: leaf helpers, offline MIT iLang canon/validator, search index, extraction, importers, judge HTTP bridge.
+	"ilang":       0,
+	"memindex":    0,
+	"extract":     0,
+	"importer":    0,
+	"judgebridge": 0,
+
+	// Layer 1: Markdown AST sync, folder ingest, universal multi-client dock & hooks.
+	"dock":   1,
+	"mdsync": 1,
+	"ingest": 1,
+	"hooks":  1,
+
+	// Layer 2: composed MemoryApp service.
+	"service": 2,
+
+	// Layer 3: HTTP / MCP / embedded dashboard server.
+	"server": 3,
+
+	// Layer 4: end-to-end tests.
+	"e2e": 4,
+}
+
+func walkProdGoFiles(t *testing.T, roots []string, fn func(relPath string, f *ast.File)) {
+	t.Helper()
+	fset := token.NewFileSet()
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == "ui_dist" || d.Name() == "testdata" || d.Name() == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			f, pErr := parser.ParseFile(fset, path, nil, 0)
+			if pErr != nil {
+				t.Errorf("parse %s: %v", path, pErr)
+				return nil
+			}
+			fn(filepath.ToSlash(path), f)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", root, err)
+		}
+	}
+}
+
+func internalPkgName(relPath string) string {
+	rest, ok := strings.CutPrefix(relPath, "internal/")
+	if !ok {
+		return ""
+	}
+	pkg, _, _ := strings.Cut(rest, "/")
+	return pkg
+}
+
+func TestArchLayerBoundaries(t *testing.T) {
+	walkProdGoFiles(t, []string{"internal"}, func(relPath string, f *ast.File) {
+		srcPkg := internalPkgName(relPath)
+		srcLayer, ok := packageLayer[srcPkg]
+		if !ok {
+			t.Errorf("%s: internal/%s is not registered in packageLayer (arch_test.go)", relPath, srcPkg)
+			return
+		}
+		for _, imp := range f.Imports {
+			target := strings.Trim(imp.Path.Value, `"`)
+			dstPkg, isInternal := strings.CutPrefix(target, moduleInternalPrefix)
+			if !isInternal {
+				continue
+			}
+			dstPkg, _, _ = strings.Cut(dstPkg, "/")
+			if dstPkg == srcPkg {
+				continue
+			}
+			dstLayer, known := packageLayer[dstPkg]
+			if !known {
+				t.Errorf("%s: imports unregistered internal/%s", relPath, dstPkg)
+				continue
+			}
+			if dstLayer > srcLayer {
+				t.Errorf("%s: layer violation — internal/%s (L%d) must not import internal/%s (L%d)",
+					relPath, srcPkg, srcLayer, dstPkg, dstLayer)
+			}
+		}
+	})
+}
+
+func TestArchDRYAndPurityBoundaries(t *testing.T) {
+	// nektar-memory must never pull in mangle-go or import the nektar Robot Judge Go module directly,
+	// nor duplicate nektar-core's private-key custody boundary.
+	forbiddenImports := []string{
+		"codeberg.org/TauCeti/mangle-go",
+		"github.com/consensys/gnark",
+		"github.com/kryptokrates/nektar",
+	}
+	forbiddenKeySel := map[string]bool{
+		"PrivateKey":          true,
+		"PrivateKeyFromBytes": true,
+		"NewPrivateKey":       true,
+		"PrivKeyFromBytes":    true,
+		"GeneratePrivateKey":  true,
+	}
+	walkProdGoFiles(t, []string{"internal", "cmd"}, func(relPath string, f *ast.File) {
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			if internalPkgName(relPath) == "ilang" && (p == "net/http" || strings.HasPrefix(p, "net/http/")) {
+				t.Errorf("%s: internal/ilang must stay 100%% offline (forbidden import %q)", relPath, p)
+			}
+			for _, bad := range forbiddenImports {
+				if p == bad || strings.HasPrefix(p, bad+"/") {
+					t.Errorf("%s: forbidden import %q (violates 3-repo DRY separation)", relPath, p)
+				}
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if ok && (id.Name == "ec" || id.Name == "dsecp") && forbiddenKeySel[sel.Sel.Name] {
+				t.Errorf("%s: raw %s.%s reference outside nektar-core key-custody packages", relPath, id.Name, sel.Sel.Name)
+			}
+			return true
+		})
+	})
+}

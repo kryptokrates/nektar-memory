@@ -1,0 +1,57 @@
+﻿{
+    "license":  "MIT",
+    "specCommit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+    "schema":  "nektar-ilang-canon/v1",
+    "files":  {
+                  "upstream-manifest.json":  {
+                                                 "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                                 "sha256":  "f5324e775b0efb0e836504de3e208c1b66a20d69475f197f2e6ef3a3cc2f2d25",
+                                                 "bytes":  1438,
+                                                 "repo":  "ilang-ai/ilang-spec",
+                                                 "sourcePath":  "runtime/manifest.json"
+                                             },
+                  "SOURCE-BOOK.ilang.md":  {
+                                               "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                               "sha256":  "d66f4a1a1806dffa2c1d819a756432fa29808b93f46c669e0ae2fa4d57f5c344",
+                                               "bytes":  8324,
+                                               "repo":  "ilang-ai/ilang-spec",
+                                               "sourcePath":  "products/source-book/METHOD-TO-BOOK-MOTHER-v2.10-2026-11-28.ilang.md"
+                                           },
+                  "SOUL.ilang.md":  {
+                                        "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                        "sha256":  "5c89078771b43105db08621a54dd8c5913c5c76c6f2d1ae0dbc186571587c1a3",
+                                        "bytes":  2028,
+                                        "repo":  "ilang-ai/ilang-spec",
+                                        "sourcePath":  "products/soul/SOUL.ilang.md"
+                                    },
+                  "ilang-latest.md":  {
+                                          "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                          "sha256":  "9c50c8f0f9c29eaf8aaf0e83e487d922b043d2f134ab00b6103de9505ff38af6",
+                                          "bytes":  115711,
+                                          "repo":  "ilang-ai/ilang-spec",
+                                          "sourcePath":  "runtime/ilang-latest.md"
+                                      },
+                  "dict.csv":  {
+                                   "commit":  "69dc13c78ad43b15bf7a594530a4ba53cc0781e7",
+                                   "sha256":  "50b3bac269dabe9a6760156d19a69302e37290054ee3abf3e4ae67c55d4d8af8",
+                                   "bytes":  18189,
+                                   "repo":  "ilang-ai/ilang-dict",
+                                   "sourcePath":  "train.csv"
+                               },
+                  "ilang-full.md":  {
+                                        "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                        "sha256":  "331eb374d7f195157da6fab5a5ed5bd8681a9c630c1018a30a40029583a10bb9",
+                                        "bytes":  216091,
+                                        "repo":  "ilang-ai/ilang-spec",
+                                        "sourcePath":  "runtime/ilang-full.md"
+                                    },
+                  "LICENSE-MIT.txt":  {
+                                          "commit":  "f77b9fa8a1e8946308c243410a7bdf0246e7b436",
+                                          "sha256":  "80f9e6d60d5aeef09ca72274b55c54133be5ee330ad42a8ac30e1ba6af38e0da",
+                                          "bytes":  1067,
+                                          "repo":  "ilang-ai/ilang-spec",
+                                          "sourcePath":  "LICENSE"
+                                      }
+              },
+    "dictCommit":  "69dc13c78ad43b15bf7a594530a4ba53cc0781e7"
+}
