@@ -44,6 +44,8 @@ const (
 	maxHubLookupAnswerBytes = 8 << 20
 )
 
+var errLiveCarrierUnfunded = errors.New("gitremote: unfunded wallet on live network")
+
 type gitRemoteSyncManifest struct {
 	Format    string            `json:"format"`
 	Space     string            `json:"space"`
@@ -196,10 +198,15 @@ func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch,
 		_ = bstack.UploadChirpClosure(reqCtx, app.Port.WalletInterface(), hc, peer, rootHash, objStore, hashes, 3600)
 	}
 
-	// Best-effort signed KindLawBookRelease head announcement onto `tm_nektar_<net>_<lane>` for GASP discovery.
+	// Signed KindLawBookRelease head announcement onto `tm_nektar_<net>_<lane>` for cross-hub GASP discovery.
 	zipSum := sha256.Sum256(zipBytes)
 	if aErr := announceRemoteSpaceHeadBestEffort(reqCtx, app, hc, hubURL, space, branch, rootHex, hex.EncodeToString(zipSum[:])); aErr != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: warn: head announce skipped: %v\n", aErr)
+		if errors.Is(aErr, errLiveCarrierUnfunded) {
+			hubHost := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(strings.TrimSpace(hubURL), "/"), "https://"), "http://")
+			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: head discovery skipped (unfunded wallet); clone directly with: git clone nektar://%s/%s@%s\n", hubHost, space, rootHex)
+		} else {
+			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: warn: head announce skipped: %v\n", aErr)
+		}
 	}
 
 	return rootHex, nil
@@ -271,16 +278,24 @@ func mintGitRemoteCarrierBEEF(ctx context.Context, app *service.App, payloadByte
 	}
 	var fundTx *transaction.Transaction
 	if app.Network == "main" || app.Network == "testnet" {
-		ftx, _, _, _, bErr := app.Port.BuildFundedTxWithBasket(ctx, []*transaction.TransactionOutput{{
+		ftx, _, fee, spend, bErr := app.Port.BuildFundedTxWithBasket(ctx, []*transaction.TransactionOutput{{
 			Satoshis:      1,
 			LockingScript: fundLock,
 		}}, "nektar git-remote head announcement", []string{"gitremote"}, nil)
-		if bErr == nil && ftx != nil {
-			fundTx = ftx
+		if bErr != nil || ftx == nil {
+			// Never submit a fake synthetic MerklePath carrier to live Mainnet/Testnet hubs:
+			// surface a clean unfunded sentinel so the caller prints the direct @<chirpRoot> clone command.
+			return nil, fmt.Errorf("%w: %v", errLiveCarrierUnfunded, bErr)
 		}
+		if app.Port.WalletMode() != "client" {
+			if _, brErr := app.Port.Broadcast(ctx, ftx, fee, spend); brErr != nil {
+				return nil, fmt.Errorf("gitremote: broadcast nk\\x02 funding tx: %w", brErr)
+			}
+		}
+		fundTx = ftx
 	}
 	if fundTx == nil {
-		// Unfunded / mock-network synthetic nk\x02 funding parent (admitted on non-live / local hubs).
+		// Local memory/regtest synthetic nk\x02 funding parent (admitted on non-live / local hubs).
 		fundTx = transaction.NewTransaction()
 		var anchorHash chainhash.Hash
 		_, _ = rand.Read(anchorHash[:])
@@ -325,9 +340,45 @@ func submitCarrierBEEFToHub(ctx context.Context, hc *http.Client, hubURL, topic 
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("hub submit HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return verifyHubSubmitSTEAK(topic, raw)
+}
+
+// verifyHubSubmitSTEAK checks the BSV overlay STEAK admission response returned by POST /submit.
+// Live LightBSV hubs return HTTP 200 with `{ "<topic>": { "outputsToAdmit": [...] } }` even when
+// a topic manager refuses a carrier (`outputsToAdmit: []`). Reject zero-admitted STEAK responses!
+func verifyHubSubmitSTEAK(topic string, raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var steak map[string]struct {
+		OutputsToAdmit []uint32 `json:"outputsToAdmit"`
+	}
+	if err := json.Unmarshal(trimmed, &steak); err != nil {
+		return nil
+	}
+	if entry, ok := steak[topic]; ok {
+		if len(entry.OutputsToAdmit) == 0 {
+			return fmt.Errorf("hub submit %s refused carrier (STEAK outputsToAdmit=0)", topic)
+		}
+		return nil
+	}
+	// If the map contains other tm_nektar_* STEAK keys but none admitted any output, fail closed.
+	sawTopic := false
+	for k, entry := range steak {
+		if strings.HasPrefix(k, "tm_") {
+			sawTopic = true
+			if len(entry.OutputsToAdmit) > 0 {
+				return nil
+			}
+		}
+	}
+	if sawTopic {
+		return fmt.Errorf("hub submit %s refused carrier (no topic admitted outputs)", topic)
 	}
 	return nil
 }
@@ -468,8 +519,12 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 			OutputIndex uint32 `json:"outputIndex"`
 		} `json:"outputs"`
 		Result []struct {
+			// Canonical ls_nektar bstack.MarketEvent JSON wire fields:
+			Vout    uint32               `json:"vout"`
+			BEEF    []byte               `json:"beef"`
+			Payload bstack.MarketPayload `json:"payload"`
+			// Legacy / test-mock compatibility fields:
 			BeefBase64 string `json:"beefBase64"`
-			RawCBORB64 string `json:"rawCborB64"`
 			BodyB64    string `json:"bodyB64"`
 		} `json:"result"`
 	}
@@ -571,12 +626,19 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 		extractFromBEEF(o.Beef, int(o.OutputIndex))
 	}
 	for _, item := range env.Result {
-		if item.BeefBase64 != "" {
+		before := len(out)
+		if len(item.BEEF) > 0 {
+			extractFromBEEF(item.BEEF, int(item.Vout))
+		}
+		if len(out) == before && len(item.Payload.Body) > 0 {
+			tryPayload(item.Payload)
+		}
+		if len(out) == before && item.BeefBase64 != "" {
 			if beef, err := base64.StdEncoding.DecodeString(item.BeefBase64); err == nil {
 				extractFromBEEF(beef, -1)
 			}
 		}
-		if item.BodyB64 != "" {
+		if len(out) == before && item.BodyB64 != "" {
 			if body, err := base64.StdEncoding.DecodeString(item.BodyB64); err == nil {
 				tryPayload(bstack.MarketPayload{Kind: bstack.KindLawBookRelease, Body: body})
 			}
