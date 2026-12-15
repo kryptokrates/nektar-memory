@@ -9,6 +9,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gofrs/flock v0.13.2
 	github.com/kryptokrates/nektar-core v0.2.5
+	github.com/lightwebinc/bcommon v0.40.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/natefinch/atomic v1.0.1
 	github.com/pelletier/go-toml/v2 v2.4.3
@@ -28,7 +29,6 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lightwebinc/bbox v0.7.2 // indirect
-	github.com/lightwebinc/bcommon v0.40.0 // indirect
 	github.com/lightwebinc/bdns v0.4.2 // indirect
 	github.com/lightwebinc/beefcat v0.2.3 // indirect
 	github.com/lightwebinc/bfinger v0.9.2 // indirect
