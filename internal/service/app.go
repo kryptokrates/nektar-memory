@@ -140,8 +140,24 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		watches: make(map[string]context.CancelFunc),
 	}
 
+	verifyBase := strings.TrimSpace(cfg.VerifyBaseURL)
+	if verifyBase == "" {
+		verifyBase = strings.TrimSpace(os.Getenv("NEKTAR_VERIFY_URL"))
+	}
+	if verifyBase == "" && (netName == "main" || netName == "testnet") {
+		judgeBase := strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL"))
+		if judgeBase == "" {
+			if netName == "testnet" {
+				judgeBase = "http://127.0.0.1:18430"
+			} else {
+				judgeBase = "http://127.0.0.1:18420"
+			}
+		}
+		verifyBase = strings.TrimRight(judgeBase, "/") + "/verify#"
+	}
+
 	eng, err := memengine.New(db, port, bstack.NewGroupRegistry(), objStore, memengine.Config{
-		VerifyBaseURL: cfg.VerifyBaseURL,
+		VerifyBaseURL: verifyBase,
 		ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
 		EventBus:      bus,
 		Hooks: memengine.Hooks{
