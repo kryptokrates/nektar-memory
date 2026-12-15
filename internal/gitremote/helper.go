@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -92,6 +93,14 @@ func Run(
 }
 
 func handleList(ctx context.Context, app *service.App, target *RemoteTarget, stdout io.Writer) error {
+	if target.HubURL != "" || target.ChirpRootHex != "" || strings.TrimSpace(os.Getenv("NEKTAR_HUB_URLS")) != "" || strings.TrimSpace(os.Getenv("NEKTAR_CLONE_CHIRP_ROOT")) != "" {
+		if err := syncSpaceFromHub(ctx, app, target); err != nil {
+			if target.ChirpRootHex != "" || strings.TrimSpace(os.Getenv("NEKTAR_CLONE_CHIRP_ROOT")) != "" {
+				return err
+			}
+			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: warn: hub sync skipped: %v\n", err)
+		}
+	}
 	branches := listSpaceBranches(ctx, app, target.Space)
 	hasMain := false
 	for _, br := range branches {
@@ -377,6 +386,9 @@ func handleExport(ctx context.Context, app *service.App, target *RemoteTarget, r
 			rep.FilesCommitted, rep.LockedSiphoned, rep.LogsStreamed, rep.Space, rep.Branch)
 		if rep.HandoffReceipt != "" {
 			_, _ = fmt.Fprintf(stderr, " [handoff receipt: %s]", rep.HandoffReceipt)
+		}
+		if rep.ChirpRootHex != "" {
+			_, _ = fmt.Fprintf(stderr, " [chirp: %s]", rep.ChirpRootHex)
 		}
 		_, _ = fmt.Fprint(stderr, "\n")
 		_, _ = fmt.Fprintf(stdout, "ok %s\n", ref)

@@ -2,11 +2,17 @@ package gitremote
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kryptokrates/nektar-core/bstack"
@@ -14,8 +20,6 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
-	"net/http"
-	"net/http/httptest"
 )
 
 func TestParseRemoteURL(t *testing.T) {
@@ -30,6 +34,11 @@ func TestParseRemoteURL(t *testing.T) {
 	t3, err := ParseRemoteURL("nektar+http://127.0.0.1:18420/my-brain")
 	if err != nil || t3.Space != "my-brain" || t3.HubURL != "http://127.0.0.1:18420" {
 		t.Fatalf("nektar+http -> %+v err=%v", t3, err)
+	}
+	root := strings.Repeat("ab", 32)
+	t4, err := ParseRemoteURL("nektar://overlay2.nektar.run/my-brain@" + root)
+	if err != nil || t4.Space != "my-brain" || t4.HubURL != "https://overlay2.nektar.run" || t4.ChirpRootHex != root {
+		t.Fatalf("nektar://hub/space@root -> %+v err=%v", t4, err)
 	}
 }
 
@@ -221,5 +230,144 @@ func TestIngestPushedTree_HubReplicationUsesNativeBRC178Chirp(t *testing.T) {
 	}
 	if !rep.HubSynced || len(rep.ChirpRootHex) != 64 {
 		t.Fatalf("expected HubSynced=true and 64-hex ChirpRootHex, got %+v", rep)
+	}
+}
+
+func TestRealGitPushAndClone_CrossHubDiscoveryAndChirp(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not on PATH")
+	}
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// Spin up TWO independent Hubs (hub1 + hub2):
+	// hub1 accepts Alice's CHIRP upload & signed KindLawBookRelease /submit and gossips the carrier BEEF to hub2's /lookup!
+	var gossipMu sync.Mutex
+	var gossipedBEEFs [][]byte
+
+	mux1 := http.NewServeMux()
+	ts1 := httptest.NewServer(mux1)
+	defer ts1.Close()
+	chirp1, err := bstack.NewChirpHost(ctx, filepath.Join(tmp, "hub1-chirp"), ts1.URL, nil)
+	if err != nil {
+		t.Fatalf("NewChirpHost hub1: %v", err)
+	}
+	chirp1.RegisterRoutes(mux1)
+	mux1.HandleFunc("/submit", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		gossipMu.Lock()
+		gossipedBEEFs = append(gossipedBEEFs, raw)
+		gossipMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"success"}`))
+	})
+
+	mux2 := http.NewServeMux()
+	ts2 := httptest.NewServer(mux2)
+	defer ts2.Close()
+	chirp2, err := bstack.NewChirpHost(ctx, filepath.Join(tmp, "hub2-chirp"), ts2.URL, nil)
+	if err != nil {
+		t.Fatalf("NewChirpHost hub2: %v", err)
+	}
+	chirp2.RegisterRoutes(mux2)
+	var lookupHits int
+	mux2.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+		gossipMu.Lock()
+		lookupHits++
+		items := make([]map[string]any, 0, len(gossipedBEEFs))
+		for _, b := range gossipedBEEFs {
+			items = append(items, map[string]any{"beefBase64": base64.StdEncoding.EncodeToString(b)})
+		}
+		gossipMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "freeform", "result": items})
+	})
+
+	// Build git-remote-nektar+http binary (standard git argv0 dispatch for nektar+http://).
+	binDir := filepath.Join(tmp, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	helperBin := filepath.Join(binDir, "git-remote-nektar+http"+ext)
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", helperBin, "../../cmd/nektar-memory")
+	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build git-remote-nektar+http: %v\n%s", err, string(out))
+	}
+
+	// Alice initializes repo with [!LOCK] secret + L80 log/** and pushes to hub1!
+	aliceRepo := filepath.Join(tmp, "alice-repo")
+	_ = os.MkdirAll(filepath.Join(aliceRepo, "memory"), 0o755)
+	_ = os.MkdirAll(filepath.Join(aliceRepo, "log"), 0o755)
+	_ = os.WriteFile(filepath.Join(aliceRepo, "memory", "notes.md"), []byte("# Cross-Hub Truth\n\nShared line.\n\n> [!LOCK] ULTRA_PRIVATE_KEY\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(aliceRepo, "log", "turn.md"), []byte("Verbatim owner prompt secret\n"), 0o600)
+
+	runGit := func(dir, dataDir string, extraEnv []string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"NEKTAR_MEMORY_DATA_DIR="+dataDir,
+			"NEKTAR_NETWORK=memory",
+			"GIT_AUTHOR_NAME=Alice", "GIT_AUTHOR_EMAIL=alice@nektar.run",
+			"GIT_COMMITTER_NAME=Alice", "GIT_COMMITTER_EMAIL=alice@nektar.run",
+		)
+		cmd.Env = append(cmd.Env, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	aliceData := filepath.Join(tmp, "alice-data")
+	hub1Remote := strings.Replace(ts1.URL, "http://", "nektar+http://", 1) + "/crosshub-space"
+	hub2Remote := strings.Replace(ts2.URL, "http://", "nektar+http://", 1) + "/crosshub-space"
+	for _, args := range [][]string{
+		{"init", "-b", "main"}, {"add", "."}, {"commit", "-m", "alice cross-hub push"},
+		{"remote", "add", "nektar", hub1Remote},
+	} {
+		if out, err := runGit(aliceRepo, aliceData, nil, args...); err != nil {
+			t.Fatalf("alice git %v: %v\n%s", args, err, out)
+		}
+	}
+	pushOut, err := runGit(aliceRepo, aliceData, []string{"NEKTAR_HUB_URLS=" + ts1.URL + "," + ts2.URL}, "push", "nektar", "main")
+	if err != nil {
+		t.Fatalf("alice push to hub1 failed: %v\n%s", err, pushOut)
+	}
+	if !strings.Contains(pushOut, "[chirp: ") {
+		t.Fatalf("expected [chirp: <64-hex>] in push output, got:\n%s", pushOut)
+	}
+
+	// Verify direct syncSpaceFromHub against hub2 into a clean in-memory App to assert exact error/state!
+	bobCheckApp, err := service.Open(ctx, service.Config{DataDir: filepath.Join(tmp, "bob-check"), Network: "memory", InMemory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = bobCheckApp.Close() }()
+	tgt2, _ := ParseRemoteURL(hub2Remote)
+	if sErr := syncSpaceFromHub(ctx, bobCheckApp, tgt2); sErr != nil {
+		t.Fatalf("direct syncSpaceFromHub failed: %v", sErr)
+	}
+	if brs := listSpaceBranches(ctx, bobCheckApp, tgt2.Space); len(brs) == 0 {
+		heads, lErr := lookupRemoteSpaceHeads(ctx, hubHTTPClient(bobCheckApp), []string{ts2.URL}, tgt2.Space)
+		t.Fatalf("syncSpaceFromHub imported 0 branches! heads=%+v lErr=%v", heads, lErr)
+	}
+
+	// Bob (FRESH EMPTY DATA DIR!) clones from hub2 WITHOUT @root -> discovers head via hub2 /lookup & fetches CHIRP!
+	bobData := filepath.Join(tmp, "bob-data")
+	bobRepo := filepath.Join(tmp, "bob-repo")
+	cloneOut, err := runGit(tmp, bobData, nil, "clone", hub2Remote, bobRepo)
+	if err != nil {
+		t.Fatalf("bob cross-hub clone from hub2 failed: %v\n%s", err, cloneOut)
+	}
+	gotNotes, err := os.ReadFile(filepath.Join(bobRepo, "memory", "notes.md"))
+	if err != nil {
+		t.Fatalf("bob missing memory/notes.md after cross-hub clone: %v\npushOut=%s\ncloneOut=%s\ngossiped=%d lookupHits=%d", err, pushOut, cloneOut, len(gossipedBEEFs), lookupHits)
+	}
+	if !strings.Contains(string(gotNotes), "Shared line.") || strings.Contains(string(gotNotes), "ULTRA_PRIVATE_KEY") || !strings.Contains(string(gotNotes), "[!LOCKED]") {
+		t.Fatalf("bob cloned notes.md failed redaction check:\n%s", string(gotNotes))
+	}
+	if _, err := os.Stat(filepath.Join(bobRepo, "log", "turn.md")); err == nil {
+		t.Fatal("bob cross-hub clone leaked L80 log/turn.md!")
 	}
 }

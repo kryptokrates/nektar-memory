@@ -3,17 +3,12 @@ package gitremote
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
-	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
@@ -246,31 +241,4 @@ func IngestPushedTree(
 
 func isMarkdownPath(lower string) bool {
 	return strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") || strings.HasSuffix(lower, ".mdc")
-}
-
-// replicateArchiveToHub uploads the shareable Open Memory Archive (.zip) to a LightBSV Hub
-// via the canonical BRC-104 + BRC-167 CHIRP upload protocol (`/chirp/v1/uploads`).
-func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch, hubURL string) (string, error) {
-	zipBytes, _, err := app.ExportSpaceArchive(ctx, space, branch, "owner", false)
-	if err != nil {
-		return "", err
-	}
-	objStore := app.Objects
-	if objStore == nil {
-		objStore = bstack.NewMemoryObjectStore()
-	}
-	_, rootHash, hashes, err := bstack.StoreChirpWithHashes(objStore, zipBytes)
-	if err != nil {
-		return "", fmt.Errorf("stage chirp closure: %w", err)
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	httpClient := core.SafeHTTPClientForNetwork(app.Network, 20*time.Second)
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 20 * time.Second}
-	}
-	if err := bstack.UploadChirpClosure(reqCtx, app.Port.WalletInterface(), httpClient, hubURL, rootHash, objStore, hashes, 3600); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(rootHash[:]), nil
 }
