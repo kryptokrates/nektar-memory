@@ -180,7 +180,12 @@ func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch,
 	if err != nil {
 		return "", fmt.Errorf("stage chirp closure: %w", err)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	reqTimeout := 25 * time.Second
+	if app != nil && app.Port != nil && app.Port.WalletMode() == "client" {
+		// BSV Desktop interactive protocol/spending prompts may wait up to 180s for user approval.
+		reqTimeout = 180 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, reqTimeout)
 	defer cancel()
 	hc := hubHTTPClient(app)
 
@@ -199,6 +204,9 @@ func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch,
 	}
 
 	// Signed KindLawBookRelease head announcement onto `tm_nektar_<net>_<lane>` for cross-hub GASP discovery.
+	if app != nil && app.Port != nil && app.Port.WalletMode() == "client" {
+		_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: announcing head via BSV Desktop (check BSV Desktop if an approval prompt appears)...\n")
+	}
 	zipSum := sha256.Sum256(zipBytes)
 	if aErr := announceRemoteSpaceHeadBestEffort(reqCtx, app, hc, hubURL, space, branch, rootHex, hex.EncodeToString(zipSum[:])); aErr != nil {
 		if errors.Is(aErr, errLiveCarrierUnfunded) {
