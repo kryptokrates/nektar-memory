@@ -144,7 +144,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 5. memory (Git-versioned Spaces, sync, ingest, anchor, export)
 	type memoryArgs struct {
-		Action string `json:"action" jsonschema:"Action: list | log | diff | branch | merge | anchor | sync | ingest | forget | judge_status"`
+		Action string `json:"action" jsonschema:"Action: list | log | diff | branch | merge | anchor | sync | ingest | forget | status | judge_status"`
 		Memory string `json:"memory,omitempty" jsonschema:"Target Space name."`
 		Branch string `json:"branch,omitempty" jsonschema:"Branch name."`
 		Source string `json:"source,omitempty" jsonschema:"Source branch (for merge) or folder/file path (for sync/ingest)."`
@@ -154,16 +154,27 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Spaces: list, log, diff, branch, merge, anchor, sync Markdown workspace, ingest folders, forget, or check Nektar Judge bridge status.",
+		Description: "Manage Git-versioned Spaces: list, log, diff, branch, merge, anchor, sync Markdown workspace, ingest folders, forget, status, or check Nektar Judge bridge status.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
 		var err error
 		switch act {
 		case "list":
-			out, err = app.Engine.ListRepos(ctx)
+			repos, lErr := app.Engine.ListRepos(ctx)
+			err = lErr
+			if err == nil {
+				out = map[string]any{"count": len(repos), "spaces": repos}
+			}
 		case "log":
-			out, err = app.Engine.RepoLog(ctx, args.Memory, args.Branch, 50)
+			commits, lErr := app.Engine.RepoLog(ctx, args.Memory, args.Branch, 50)
+			err = lErr
+			if err == nil {
+				out = map[string]any{"count": len(commits), "commits": commits}
+			}
+		case "status":
+			repos, _ := app.Engine.ListRepos(ctx)
+			out = map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
 		case "diff":
 			out, err = app.Engine.RepoDiff(ctx, args.Memory, args.From, args.To)
 		case "branch":
