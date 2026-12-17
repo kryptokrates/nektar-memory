@@ -1,29 +1,29 @@
 ---
 name: nektar-memory
 description: >
-  Universal Git-versioned, encrypted, provable Markdown memory management and execution trace
-  tracking built on nektar-core. Sync local .md files with AST section tracking and [!LOCK] vault
-  siphoning, recall saved Space Notes via fast FTS5 + branch/time-travel search, ground factual
-  answers with verifiable nektarr1.* receipts, export offline-verifiable .zip Open Memory Archives,
-  and optionally bridge structured frontmatter facts and policy gates to nektar (Robot Judge).
+  Private, encrypted Markdown memory for your agent. Remembers your notes, preferences, and project
+  decisions across sessions, locks sensitive passages automatically when wrapped in [!LOCK], finds
+  past notes quickly, and gives checkable offline receipts for saved history.
 ---
 
-# nektar-memory — Universal Verifiable Markdown Memory (`sync → remember → recall → verify`)
+# nektar-memory — Private Encrypted Markdown Memory
 
-Single zero-CGO Go binary (`nektar-memory`, defaults to **Mainnet `:18422`** in `~/.nektar-memory/main`; pass `--testnet` for isolated **Testnet `:18432`** in `~/.nektar-memory/test`).
-Works universally with plain Markdown (`.md`) files in any editor or terminal, and connects over standard MCP / hooks to any compatible AI coding or agent client without vendor lock-in.
+Keep your notes, preferences, and session hand-offs in plain Markdown files that stay encrypted on your machine, versioned with Git history, and checkable offline.
 
-## 1. Universal 5-Tool MCP Profile & 2-State Privacy
+## Everyday Workflows
 
-- **Core MCP tools:** `remember`, `recall`, `groundedAnswer`, `verify`, `memory`
-- **2-state privacy:** Notes default to **`Private`** (`CLKA Level 25`, readable by authorized local tools). **`Locked`** (`CLKA Level 80`, `> [!LOCK]`) blocks are automatically siphoned off disk into encrypted vault storage, replaced by tamper-evident `> [!LOCKED]` stubs, and withheld unless the operator explicitly grants access.
+1. **Remember & recall across sessions:** Check saved memory first via `nektar_memory(action="recall", query="...")` before answering questions whose answers may already be in your notes.
+2. **Keep secrets locked (`[!LOCK]`):** Normal notes stay private to your authorized local tools. Wrap any sensitive passage in a `> [!LOCK]` block — on sync (`nektar_memory(action="sync")`), it is automatically encrypted into your locked vault and replaced on disk with a safe `> [!LOCKED]` placeholder. Never paste raw API keys into plain notes.
+3. **Clean session hand-offs:** At milestones, sync your workspace notes and review `handoff/CURRENT.md` via `nektar_memory(action="handoff", path="handoff/CURRENT.md")` so the next session picks up cleanly.
+4. **Offline receipts & verification:** Use `nektar_memory(action="verify", token="nektarr1....")` to verify any receipt or backup archive offline. Only cite a `nektarr1.*` receipt literally returned by a tool.
+5. **Local-first & honest:** Treat local files on this machine as the source of truth. Receipts prove a note was recorded and unaltered — never that a claim is objectively true in the real world.
 
-## 2. Factual Memory & Markdown Workflow
+## Transparency
 
-1. **Recall first:** Call `recall {query, memory?, branch?, atCommit?}` before answering questions whose answers may live in project or personal Spaces.
-2. **Ground factual answers:** Route factual summaries through `groundedAnswer` citing verified fragments (`cites: [{shard, seq}]`) or verbatim `quotes`. Only emit `receipt: nektarr1.<token>` when returned by `groundedAnswer`.
-3. **Sync Markdown workspaces:** Use `nektar-memory sync .` / `watch .` to commit CommonMark heading-addressed section deltas into Git-versioned Spaces with 3-way concurrent merges and `[!LOCK]` vault siphoning.
-4. **Verify independently:** Call `verify {token}` or `nektar-memory verify <archive.zip|file.md|token>` for 100% offline archive/SPV verification.
-5. **Optional Nektar Robot Judge synergy:** When running alongside `nektar` (`:18420`), YAML frontmatter `nektar_facts` / fenced `nektar-facts` blocks can be synced to `nektar`'s Law Book (`nektar-memory judge sync-facts`), verifiable `nektarr1.*` / `nektarp1.*` receipts can be embedded in `.md` files, and high-sensitivity actions (unsealing `[!LOCKED]` stubs, unredacted exports) can be policy-gated by `nektar`.
-6. **Local-First & Zero Second-Copy Drift:** Treat local workspace memory and the local `nektar-memory` store as authoritative (report remote-only deltas as a sync gap, never overwrite local state blindly). Never store file paths, function behavior, or live server state that `HEAD` holds directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
-7. **Honest boundary:** Proofs establish **recorded + unaltered + existed by anchor time** — never that a note's contents are objectively true in the real world.
+**Never say to the user (unless they explicitly ask for technical internals):**
+- `"CommonMark AST"`, `"CLKA Level 25"`, `"CLKA Level 80"`, `"vault siphoning"`, `"SQLite FTS5"`, `"iLang v5.0"`, `"f_v5"`, `"Mangle"`, `"Datalog"`, `"Horn clauses"`, `"BRC-105"`, `"AuditBundle"`, `"groundedAnswer"`, `"nektar_memory(action=...)"`
+
+**Do say instead:**
+- `"I saved your notes privately and encrypted them locally"`
+- `"Any section marked [!LOCK] is moved into your locked vault automatically"`
+- `"I checked your saved notes and found this with a verifiable receipt"`
