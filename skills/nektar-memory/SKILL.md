@@ -12,7 +12,7 @@ Keep your notes, preferences, and session hand-offs in plain Markdown files that
 
 ## Everyday Workflows
 
-1. **Remember & recall across sessions:** Check saved memory first via `nektar_memory(action="recall", query="...")` before answering questions whose answers may already be in your notes.
+1. **Remember & recall across sessions:** Check saved memory first via `nektar_memory(action="recall", query="...")` (or `remember` / `recall` over MCP) before answering questions whose answers may already be in your notes.
 2. **Keep secrets locked (`[!LOCK]`):** Normal notes stay private to your authorized local tools. Wrap any sensitive passage in a `> [!LOCK]` block — on sync (`nektar_memory(action="sync")`), it is automatically encrypted into your locked vault and replaced on disk with a safe `> [!LOCKED]` placeholder. Never paste raw API keys into plain notes.
 3. **Clean session hand-offs:** At milestones, sync your workspace notes and review `handoff/CURRENT.md` via `nektar_memory(action="handoff", path="handoff/CURRENT.md")` so the next session picks up cleanly.
 4. **Offline receipts & verification:** Use `nektar_memory(action="verify", token="nektarr1....")` to verify any receipt or backup archive offline. Only cite a `nektarr1.*` receipt literally returned by a tool.
