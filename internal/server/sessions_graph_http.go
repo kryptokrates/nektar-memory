@@ -154,6 +154,7 @@ func (s *Server) handleAutoPromoteSession(w http.ResponseWriter, r *http.Request
 		"space":         res.Space,
 		"path":          res.Path,
 		"seq":           res.Seq,
+		"title":         res.Title,
 		"reason":        res.Reason,
 		"savedStepsEst": res.SavedStepsEst,
 		"receiptToken":  res.ReceiptToken,
@@ -267,4 +268,47 @@ func (s *Server) handleAdoptProofCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListGraceUndo(w http.ResponseWriter, _ *http.Request) {
+	items := s.App.ListPendingUndo()
+	if items == nil {
+		items = []service.PendingUndoItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"count": len(items),
+		"items": items,
+	})
+}
+
+func (s *Server) handleGraceUndo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CaptureID string `json:"captureId"`
+	}
+	if r.ContentLength != 0 {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+	}
+	res, err := s.App.UndoPendingCapture(r.Context(), body.CaptureID)
+	if err != nil {
+		if errors.Is(err, service.ErrNoPendingUndo) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleWorkImpactStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.App.WorkImpactStats(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"stats": stats,
+	})
 }

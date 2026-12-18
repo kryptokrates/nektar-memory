@@ -45,6 +45,7 @@ type PrefetchRequest struct {
 type PrefetchNote struct {
 	Space string `json:"shard"`
 	Seq   int64  `json:"seq"`
+	Class string `json:"class,omitempty"`
 	Text  string `json:"text"`
 }
 
@@ -139,7 +140,7 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 			if b.Index != nil && it.Class == "work_proof" && it.Seq > 0 {
 				b.Index.IncrementPromotedSessionReuse(ctx, it.Shard, it.Seq)
 			}
-			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Text: it.Text})
+			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, Text: it.Text})
 		}
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace {
@@ -602,7 +603,11 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 			Summary:        fmt.Sprintf("PromptPrefetch (%d notes recalled)", len(resp.Notes)),
 		})
 		if injected != "" {
-			return agenthooks.AcceptPrompt().WithContext(injected), nil
+			dec := agenthooks.AcceptPrompt().WithContext(injected)
+			if sysMsg := formatPromptRecallSystemMessage(resp.Notes); sysMsg != "" {
+				dec = dec.WithSystemMessage(sysMsg)
+			}
+			return dec, nil
 		}
 		return agenthooks.AcceptPrompt(), nil
 	}
@@ -672,6 +677,11 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 				cleanIn, cleanPayload, string(cleanSumBytes), failed, traceHash,
 			); ok {
 				_ = b.CaptureSession(tCtx, stepCap)
+			}
+		}
+		if inSecret || outSecret {
+			if sysMsg := formatSecretScrubSystemMessage(e.Tool.Name); sysMsg != "" {
+				return agenthooks.Observed().WithSystemMessage(sysMsg), nil
 			}
 		}
 		return agenthooks.Observed(), nil
@@ -769,7 +779,7 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 				OutcomeSummary: draft.OutcomeSummary,
 			})
 		}
-		maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
+		_ = maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
 		return nil
 	}
 }
@@ -812,7 +822,10 @@ func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (ag
 				})
 			}
 		}
-		maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
+		promo := maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
+		if sysMsg := formatAutoPromoteSystemMessage(promo); sysMsg != "" {
+			return agenthooks.Finish().WithSystemMessage(sysMsg), nil
+		}
 		return agenthooks.Finish(), nil
 	}
 }

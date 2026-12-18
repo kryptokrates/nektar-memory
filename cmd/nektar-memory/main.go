@@ -113,7 +113,14 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 }
 
 func run(args []string) error {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 {
+		if isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd()) {
+			return cmdPulse()
+		}
+		printUsage()
+		return nil
+	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		if len(args) > 1 && (args[1] == "--all" || args[1] == "-a" || args[1] == "all") {
 			printUsageAll()
 			return nil
@@ -142,6 +149,8 @@ func run(args []string) error {
 		return cmdAdopt(rest)
 	case "recent", "today":
 		return cmdRecent(rest)
+	case "undo":
+		return cmdUndo(rest)
 	case "up":
 		return cmdUp(rest)
 	case "down":
@@ -550,6 +559,13 @@ func cmdVerify(args []string) error {
 	}
 	if strings.EqualFold(filepath.Ext(target), ".zip") {
 		res, err := app.VerifyArchiveBytes(ctx, raw)
+		if err != nil {
+			return err
+		}
+		return printVerify(res)
+	}
+	if embeddedZip, ok := service.ExtractProofCardArchiveBytes(raw); ok {
+		res, err := app.VerifyArchiveBytes(ctx, embeddedZip)
 		if err != nil {
 			return err
 		}

@@ -147,7 +147,11 @@ func verifyAndExtractProofSource(ctx context.Context, source string) (
 	if archive.IsNektarArchiveZIP(raw) || strings.EqualFold(filepath.Ext(src), ".zip") {
 		return verifyZipForAdopt(ctx, raw)
 	}
-	// Standalone `.proof.html` card containing an embedded `#archive=` or `#bundle=` link.
+	// Standalone `.proof.html` card with embedded base64 `.zip` archive.
+	if embeddedZip, ok := ExtractProofCardArchiveBytes(raw); ok {
+		return verifyZipForAdopt(ctx, embeddedZip)
+	}
+	// Legacy `.proof.html` card containing an embedded `#archive=` or `#bundle=` fragment.
 	if m := reEmbeddedProofLink.Find(raw); len(m) > 0 {
 		return verifyAndExtractProofSource(ctx, string(m))
 	}

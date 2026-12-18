@@ -8,7 +8,7 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gofrs/flock v0.13.2
-	github.com/kryptokrates/nektar-core v0.2.21-0.20261218162733-220e6dd56412
+	github.com/kryptokrates/nektar-core v0.2.21-0.20261218221818-a20d51867151
 	github.com/lightwebinc/bcommon v0.40.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/modelcontextprotocol/go-sdk v1.8.0

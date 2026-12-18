@@ -218,6 +218,7 @@ type PromoteSessionResult struct {
 	Path          string                   `json:"path"`
 	Seq           int64                    `json:"seq"`
 	Commit        string                   `json:"commitHash,omitempty"`
+	Title         string                   `json:"title,omitempty"`
 	ReceiptToken  string                   `json:"receiptToken,omitempty"`
 	Capsule       *memindex.SessionCapsule `json:"capsule,omitempty"`
 }
@@ -378,6 +379,7 @@ func (a *App) promoteSessionInternal(
 		Reason:        reason,
 		SavedStepsEst: cap.SavedStepsEst,
 		SessionID:     cap.SessionID,
+		Title:         firstHeadingOrStem(p, mdBody),
 		Space:         rem.Shard,
 		Path:          p,
 		Seq:           rem.Seq,

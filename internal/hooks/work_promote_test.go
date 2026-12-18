@@ -90,11 +90,14 @@ func TestAutoPromoteCompletedWorkAndAgentBRecall(t *testing.T) {
 		OutcomeSummary: "Allowed 30s clock skew leeway in Valid() and verified with go test.",
 	})
 
-	runHookPayload(t, runner, "claude-code", map[string]any{
+	_, outStop := runHookPayload(t, runner, "claude-code", map[string]any{
 		"hook_event_name": "Stop",
 		"session_id":      "agent-a-sess",
 		"cwd":             repoDir,
 	})
+	if !strings.Contains(outStop, "Nektar saved verified fix") || !strings.Contains(outStop, "nektar-memory undo") {
+		t.Fatalf("expected 1-line SystemMessage on Stop auto-promote, got: %s", outStop)
+	}
 
 	cap, err := idx.GetSessionCapsule(context.Background(), "agent-a-sess")
 	if err != nil {
@@ -120,6 +123,25 @@ func TestAutoPromoteCompletedWorkAndAgentBRecall(t *testing.T) {
 	if !strings.Contains(outB, "Verified Agent Work") || !strings.Contains(outB, "clock-skew") {
 		t.Fatalf("expected Agent B to immediately recall Agent A's verified work memory, got: %s", outB)
 	}
+	if !strings.Contains(outB, "Nektar: reused") {
+		t.Fatalf("expected 1-line SystemMessage on verified fix reuse, got: %s", outB)
+	}
+
+	// Verify NEKTAR_QUIET=1 suppresses SystemMessage while keeping context injection intact.
+	t.Setenv("NEKTAR_QUIET", "1")
+	_, outQuiet := runHookPayload(t, runner, "claude-code", map[string]any{
+		"hook_event_name": "UserPromptSubmit",
+		"session_id":      "agent-b-quiet",
+		"cwd":             repoDir,
+		"prompt":          "clock-skew token expiry",
+	})
+	if strings.Contains(outQuiet, "systemMessage") {
+		t.Fatalf("expected NEKTAR_QUIET=1 to suppress systemMessage, got: %s", outQuiet)
+	}
+	if !strings.Contains(outQuiet, "Verified Agent Work") {
+		t.Fatalf("expected context injection to still work under NEKTAR_QUIET=1, got: %s", outQuiet)
+	}
+	t.Setenv("NEKTAR_QUIET", "")
 	capReloaded, err := idx.GetSessionCapsule(context.Background(), "agent-a-sess")
 	if err != nil {
 		t.Fatalf("reload capsule: %v", err)

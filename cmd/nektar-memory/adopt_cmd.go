@@ -13,9 +13,9 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// cmdAdopt verifies a shared Proof Card link (`https://nektar.run/verify#archive=...` or `#bundle=...`),
-// `.proof.html`, `.zip`, or `.receipt.json` 100% offline and imports the verified solution into
-// quarantined `memory/adopted/` so local coding agents can immediately reuse it.
+// cmdAdopt verifies a standalone `.proof.html`, signed `.zip`, `.receipt.json`, or `#archive=`/`#bundle=`
+// payload 100% offline and imports the verified solution into quarantined `memory/adopted/` so local
+// coding agents can immediately reuse it.
 func cmdAdopt(args []string) error {
 	var g globalFlags
 	var space, branch string
@@ -32,7 +32,7 @@ func cmdAdopt(args []string) error {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("usage: nektar-memory adopt [-space <space>] <proof-card-url | card.proof.html | archive.zip | receipt.json>")
+		return errors.New("usage: nektar-memory adopt [-space <space>] <card.proof.html | archive.zip | receipt.json>")
 	}
 	source := strings.TrimSpace(fs.Arg(0))
 	cwd, _ := os.Getwd()

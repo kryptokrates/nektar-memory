@@ -9,7 +9,6 @@
 
 <p align="center">
   <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
-  <a href="https://nektar.run/verify?sample=1"><strong>Live Proof Card</strong></a> &middot;
   <a href="https://nektar.run/docs#brain"><strong>Memory Docs</strong></a> &middot;
   <a href="integrations/hermes/README.md"><strong>Hermes Plugin</strong></a> &middot;
   <a href="https://github.com/kryptokrates/nektar"><strong>nektar (Safety Rules)</strong></a> &middot;
@@ -24,15 +23,15 @@
 # Build from source (Go 1.27+, zero CGO) or grab a release binary
 CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 
-# 1. Experience the 60-second two-agent demo (Agent A solves -> Agent B reuses + Proof Card)
-nektar-memory demo
+# 1. Experience the 60-second two-agent demo & open the self-verifying .proof.html card
+nektar-memory demo -open
 
 # 2. Auto-connect Claude Code, Cursor, Codex & OpenBot + start silent background service
 nektar-memory setup
 
-# 3. Preview "What is shared vs. What stays private" & create a 1-click Proof Card
+# 3. Preview "Shared vs. Private" & export a self-verifying offline .proof.html card
 nektar-memory share -preview
-nektar-memory share -out work.proof.html
+nektar-memory share -open -copy
 ```
 
 **Using Hermes Agent?** Install in one line:
@@ -51,24 +50,27 @@ hermes plugins install kryptokrates/nektar-hermes --enable
   3. **Layer 3 — Verified Library Memory:** Only work that passes a quality gate (**tests passed**, **2+ independent sources**, or **user-confirmed/reused**) is promoted automatically (with a 5-minute undo grace window before background timestamping).
 - **Two agents, one problem:** When a second agent (e.g. Cursor or Codex) starts on the same problem, Nektar injects the verified Library solution (including warnings about discarded dead-ends) at prompt start in ~10 ms.
 - **Safe sharing preview (*Shared vs. Private*):** `nektar-memory share` blocks accidental sharing of unresolved failed drafts, automatically sweeps API keys/tokens into encrypted Secret Doors (`{{DOOR_NAME}}`), strips local home directory paths, and keeps `> [!LOCK]` paragraphs encrypted on your device.
-- **Viral 1-click Proof Card & `adopt`:** Every `nektar-memory share` outputs a zero-upload `https://nektar.run/verify#archive=...` Proof Card (*Task · Result · Evidence · Executed · Status*) anyone can check in their browser without an account — or adopt straight into their own agent memory via `nektar-memory adopt "<link>"` (verified offline & quarantined under `memory/adopted/`).
+- **Whisper-quiet editor feedback & 5-minute `undo`:** Hooks show a single unobtrusive status line inside Claude Code / Cursor / Codex / OpenBot when a verified fix is reused, saved, or a secret is scrubbed (`NEKTAR_QUIET=1` to silence). Run `nektar-memory undo` within 5 minutes to cancel any auto-save before timestamping, or bare `nektar-memory` for a live Brain Pulse.
+- **Self-verifying offline `.proof.html` & `adopt`:** `nektar-memory share` outputs a standalone zero-server `.proof.html` card with the signed `.zip` embedded inside, built-in browser Web Crypto SHA-256 + 1-char tamper test, PR/Slack Markdown copy (`-copy`), and 1-command offline adoption via `nektar-memory adopt <card.proof.html>` (verified offline & quarantined under `memory/adopted/`).
 - **Obsidian & local Markdown native:** Works directly on plain Markdown folders with `> [!LOCK]` paragraph encryption, 1-hop `[[wikilink]]` graphs, zero-LLM `brain consolidate`, and encrypted `nektar://` Git sync.
 
 ---
 
-## Everyday Commands (8 Core Commands)
+## Everyday Commands
 
-Run `nektar-memory help --all` for background daemon (`up`/`down`), Git-DAG (`repo`), Secret Doors (`doors`), Obsidian sync (`watch`), and ChatGPT/Claude archive imports.
+Run bare `nektar-memory` for a live Brain Pulse, or `nektar-memory help --all` for background daemon (`up`/`down`), Git-DAG (`repo`), Secret Doors (`doors`), Obsidian sync (`watch`), and ChatGPT/Claude archive imports.
 
 | Command | Plain-English Purpose |
 |---|---|
-| `nektar-memory setup` | Auto-connect Claude Code, Cursor, Codex, OpenBot & other detected agents + start silent background service. |
-| `nektar-memory demo` | Run the self-contained 60-second two-agent showcase (Flight Recorder -> Library -> Share -> Adopt). |
-| `nektar-memory ask` | Search verified Library memories & `[[wikilinks]]` in ~10 ms (`-include-discarded` to inspect Flight Recorder dead-ends). |
+| `nektar-memory` | Show live Brain Pulse (connected agents, today's verified fixes, cross-agent reuses, active undo window). |
+| `nektar-memory setup` | Auto-connect Claude Code, Cursor, Codex, OpenBot & detect Obsidian vaults + start silent background service. |
+| `nektar-memory demo` | Run the self-contained 60-second two-agent showcase (`-open` to view the offline `.proof.html` card). |
+| `nektar-memory ask` | Search verified Library memories & `[[wikilinks]]` in ~10 ms (`-include-discarded` for Flight Recorder dead-ends). |
 | `nektar-memory remember` | Save a private Markdown note manually into a Space. |
-| `nektar-memory share` | Preview *Shared vs. Private* (auto-scrubs secrets) and emit a 1-click browser Proof Card URL or `.proof.html`. |
-| `nektar-memory adopt` | Verify a shared Proof Card link/file offline & adopt the solution safely into `memory/adopted/` for your agents. |
-| `nektar-memory verify` | Verify any Proof Card (`.zip`), `.md` file with embedded receipts, or `nektarr1.*` token offline. |
+| `nektar-memory undo` | Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (`-list` to inspect pending). |
+| `nektar-memory share` | Preview *Shared vs. Private* (auto-scrubs secrets) and emit a self-verifying `.proof.html` (`-open`, `-copy`). |
+| `nektar-memory adopt` | Verify a `.proof.html` or `.zip` offline & adopt the solution safely into `memory/adopted/` for your agents. |
+| `nektar-memory verify` | Verify any `.proof.html`, `.zip`, `.md` file with embedded receipts, or `nektarr1.*` token offline. |
 | `nektar-memory status` | Check active Spaces and auto-captured agent work logs (add `wallet` only for optional self-funding details). |
 
 ---

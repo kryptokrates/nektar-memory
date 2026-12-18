@@ -17,7 +17,7 @@ func cmdShare(args []string) error {
 	var g globalFlags
 	var space, branch, sessionID, title, text, outFile, portalURL string
 	var seq int64
-	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, asJSON bool
+	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, openCard, copyMD, noFile, asJSON bool
 
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
@@ -27,10 +27,13 @@ func cmdShare(args []string) error {
 	fs.Int64Var(&seq, "seq", 0, "Specific note #seq to share")
 	fs.StringVar(&title, "title", "", "Optional Proof Card title override")
 	fs.StringVar(&text, "text", "", "Optional Markdown text to preview and share")
-	fs.StringVar(&outFile, "out", "", "Write standalone Proof Card (.proof.html) or signed archive (.zip)")
-	fs.StringVar(&portalURL, "portal", "", "Verify portal base URL (default https://nektar.run/verify)")
-	fs.BoolVar(&previewOnly, "preview", false, "Preview 'What is shared' vs 'What stays private' without creating a Proof Card")
+	fs.StringVar(&outFile, "out", "", "Output path for self-verifying Proof Card (.proof.html, default) or signed archive (.zip)")
+	fs.StringVar(&portalURL, "portal", "", "Optional custom self-hosted verify portal URL")
+	fs.BoolVar(&previewOnly, "preview", false, "Preview 'Shared vs. Private' without writing a Proof Card")
 	fs.BoolVar(&previewOnly, "dry-run", false, "Alias for -preview")
+	fs.BoolVar(&openCard, "open", false, "Open the generated .proof.html Proof Card immediately in your browser")
+	fs.BoolVar(&copyMD, "copy", false, "Copy the concise Markdown summary for GitHub PRs / Slack to clipboard")
+	fs.BoolVar(&noFile, "no-file", false, "Do not write a .proof.html file on disk (print preview/summary only)")
 	fs.BoolVar(&harvestSecrets, "harvest", true, "Vault any detected secrets into encrypted local Secret Doors")
 	fs.BoolVar(&wholeSpace, "whole-space", false, "Export full Space archive (redacting private/locked notes as hash stubs)")
 	fs.BoolVar(&allowDraft, "allow-draft", false, "Allow sharing an unverified or failed Flight-Recorder draft explicitly")
@@ -78,67 +81,86 @@ func cmdShare(args []string) error {
 		return err
 	}
 
+	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	var writtenFile string
-	if !previewOnly && strings.TrimSpace(outFile) != "" {
-		cleanOut := filepath.Clean(strings.TrimSpace(outFile))
-		if strings.EqualFold(filepath.Ext(cleanOut), ".zip") {
-			if err := os.WriteFile(cleanOut, res.ArchiveBytes, 0o600); err != nil {
-				return err
-			}
-		} else {
-			cardHTML := service.RenderStandaloneProofCardHTML(res)
-			if err := os.WriteFile(cleanOut, cardHTML, 0o600); err != nil {
-				return err
-			}
+	if !previewOnly && !noFile {
+		target := strings.TrimSpace(outFile)
+		if target == "" && (isTTY || openCard) && !asJSON {
+			target = service.DefaultProofCardFilename(res)
 		}
-		writtenFile = cleanOut
+		if target != "" {
+			cleanOut := filepath.Clean(target)
+			if strings.EqualFold(filepath.Ext(cleanOut), ".zip") {
+				if err := os.WriteFile(cleanOut, res.ArchiveBytes, 0o600); err != nil {
+					return err
+				}
+			} else {
+				cardHTML := service.RenderStandaloneProofCardHTML(res)
+				if err := os.WriteFile(cleanOut, cardHTML, 0o600); err != nil {
+					return err
+				}
+			}
+			writtenFile = cleanOut
+		}
 	}
 
-	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
+	copied := false
+	if copyMD && !previewOnly {
+		if copyToClipboard(service.FormatProofCardMarkdownSummary(res, writtenFile)) == nil {
+			copied = true
+		}
+	}
+	opened := false
+	if openCard && writtenFile != "" && !strings.EqualFold(filepath.Ext(writtenFile), ".zip") {
+		if openInDefaultBrowser(writtenFile) == nil {
+			opened = true
+		}
+	}
+
 	if asJSON || !isTTY {
-		payload := map[string]any{
-			"result": res,
-		}
-		if writtenFile != "" {
-			payload["out"] = writtenFile
-		}
 		return printJSON(res)
 	}
 
-	printHumanSharePreview(res, writtenFile)
+	printHumanSharePreview(res, writtenFile, opened, copied)
 	return nil
 }
 
-func printHumanSharePreview(res *service.ShareResult, writtenFile string) {
+func printHumanSharePreview(res *service.ShareResult, writtenFile string, opened, copied bool) {
 	if res == nil {
 		return
 	}
 	if res.DryRun {
-		fmt.Printf("Share Preview — %s (nothing shared yet)\n\n", res.Title)
+		fmt.Printf("Share Preview — %s (nothing written yet)\n\n", res.Title)
 	} else {
-		fmt.Printf("✓ Proof Card Ready — %s\n\n", res.Title)
+		fmt.Printf("✓ Offline Proof Card Ready — %s\n\n", res.Title)
 	}
 
-	fmt.Println("  [SHARED] What readers can see & verify:")
+	fmt.Println("  [SHARED] What readers can see & verify offline:")
 	for _, item := range res.Shared {
 		fmt.Printf("    + %s\n", item.Label)
 	}
 	fmt.Println()
-	fmt.Println("  [PRIVATE] What stays strictly on your device:")
+	fmt.Println("  [PRIVATE] What stays strictly on your machine:")
 	for _, item := range res.KeptPrivate {
 		fmt.Printf("    * %s\n", item.Label)
 	}
 	fmt.Println()
 
 	if res.DryRun {
-		fmt.Println("  Run without -preview to generate your 1-click Proof Card link.")
+		fmt.Println("  Run without -preview to create the self-verifying .proof.html card (add -open to view).")
 		return
 	}
-	if res.ProofCardURL != "" {
-		fmt.Printf("  1-Click Proof Card (no account, checked 100%% offline in browser):\n    %s\n", res.ProofCardURL)
-	}
 	if writtenFile != "" {
-		fmt.Printf("  Saved file:\n    %s\n", writtenFile)
+		openHint := ""
+		if opened {
+			openHint = " (opened in browser)"
+		}
+		fmt.Printf("  Proof Card : %s%s\n", writtenFile, openHint)
+		fmt.Printf("  Verify CLI : nektar-memory verify %q\n", writtenFile)
+		fmt.Printf("  Adopt CLI  : nektar-memory adopt %q\n", writtenFile)
+	}
+	if copied {
+		fmt.Println("  Clipboard  : copied 5-line Markdown summary (ready for GitHub PR / Slack)")
 	}
 	fmt.Printf("\n  Note: %s\n", res.TruthNote)
 }

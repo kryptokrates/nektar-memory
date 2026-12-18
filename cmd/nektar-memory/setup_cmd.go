@@ -240,9 +240,16 @@ func cmdSetup(args []string) error {
 			fmt.Printf("    • %-16s (%s%s)\n", r.Label, state, extra)
 		}
 	}
+	obsidianVaults := discoverObsidianVaults()
+	if len(obsidianVaults) > 0 {
+		fmt.Printf("\n  Obsidian vaults    : %d detected\n", len(obsidianVaults))
+		for _, v := range obsidianVaults {
+			fmt.Printf("    • %s  →  nektar-memory watch %q\n", v, v)
+		}
+	}
 	fmt.Println()
-	fmt.Println("  Try the 60-second two-agent demo : nektar-memory demo")
-	fmt.Println("  Share a secret-safe Proof Card   : nektar-memory share")
+	fmt.Println("  Try the 60-second two-agent demo : nektar-memory demo -open")
+	fmt.Println("  Share a secret-safe Proof Card   : nektar-memory share -open")
 	return nil
 }
 
@@ -250,16 +257,18 @@ func printUsage() {
 	fmt.Println(`nektar-memory — Every important agent task automatically becomes a verifiable, reusable memory.
 
 Usage:
+  nektar-memory              Show live brain pulse (connected agents, saves, reuse impact)
   nektar-memory <command> [flags]
 
 Everyday Commands:
   setup       Auto-connect Claude Code, Cursor, Codex & OpenBot + start silent background service
-  demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + Proof Card)
+  demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + .proof.html)
   ask         Search verified Library memories & notes (~10 ms; -include-discarded for Flight Recorder)
   remember    Save a private note manually into a Space
-  share       Preview "What is shared vs. private" (auto-scrubs secrets) & create a 1-click Proof Card
-  adopt       Verify a shared Proof Card link offline & adopt the solution for your own agents
-  verify      Verify any Proof Card (.zip), .md file, or receipt offline
+  undo        Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (-list)
+  share       Preview "Shared vs. Private" (auto-scrubs secrets) & save self-verifying .proof.html
+  adopt       Verify a .proof.html or .zip offline & adopt the solution for your own agents
+  verify      Verify any .proof.html, .zip archive, .md file, or receipt offline
   status      Show connected agents, saved memories & automatic work logs
 
 Run 'nektar-memory help --all' for background daemon, Git sync, Secret Doors & advanced commands.`)

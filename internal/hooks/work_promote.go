@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ type AutoPromoteSummary struct {
 	Space         string `json:"space,omitempty"`
 	Path          string `json:"path,omitempty"`
 	Seq           int64  `json:"seq,omitempty"`
+	Title         string `json:"title,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	SavedStepsEst int    `json:"savedStepsEst,omitempty"`
 	ReceiptToken  string `json:"receiptToken,omitempty"`
@@ -193,6 +195,7 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 		Space:         rem.Shard,
 		Path:          relPath,
 		Seq:           rem.Seq,
+		Title:         claimLine,
 		Reason:        dec.Reason,
 		SavedStepsEst: cap.SavedStepsEst,
 		ReceiptToken:  rcptTok,
@@ -215,10 +218,83 @@ func (d *DaemonHTTPBackend) AutoPromoteSession(ctx context.Context, clientID, se
 	return &out, nil
 }
 
-func maybeAutoPromoteBackendSession(ctx context.Context, b Backend, clientID, sessionID string) {
+func maybeAutoPromoteBackendSession(ctx context.Context, b Backend, clientID, sessionID string) *AutoPromoteSummary {
 	if wp, ok := b.(WorkAutoPromoter); ok {
-		_, _ = wp.AutoPromoteSession(ctx, clientID, sessionID)
+		if sum, err := wp.AutoPromoteSession(ctx, clientID, sessionID); err == nil && sum != nil && sum.Promoted {
+			return sum
+		}
 	}
+	return nil
+}
+
+func isHookQuiet() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("NEKTAR_QUIET")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
+func shortWorkTitle(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "# Verified Agent Work — ")
+	s = strings.TrimPrefix(s, "# Verified Agent Work - ")
+	s = strings.TrimPrefix(s, "Verified Agent Work — ")
+	s = strings.TrimPrefix(s, "Verified Agent Work - ")
+	s = strings.TrimPrefix(s, "# ")
+	if first, _, ok := strings.Cut(s, "\n"); ok {
+		s = strings.TrimSpace(first)
+	}
+	if len(s) > 64 {
+		s = s[:61] + "..."
+	}
+	return s
+}
+
+func formatPromptRecallSystemMessage(notes []PrefetchNote) string {
+	if isHookQuiet() || len(notes) == 0 {
+		return ""
+	}
+	workCount := 0
+	var topTitle string
+	for _, n := range notes {
+		isWork := n.Class == "work_proof" || strings.Contains(n.Text, "Verified Agent Work")
+		if isWork {
+			workCount++
+			if topTitle == "" {
+				topTitle = shortWorkTitle(firstHeadingLine(n.Text, ""))
+			}
+		}
+	}
+	if workCount > 0 {
+		if topTitle != "" {
+			return fmt.Sprintf("⚡ Nektar: reused %d verified fix (%q) in local memory", workCount, topTitle)
+		}
+		return fmt.Sprintf("⚡ Nektar: reused %d verified fix(es) from local memory", workCount)
+	}
+	if len(notes) == 1 {
+		return "⚡ Nektar: recalled 1 local memory"
+	}
+	return fmt.Sprintf("⚡ Nektar: recalled %d local memories", len(notes))
+}
+
+func formatAutoPromoteSystemMessage(sum *AutoPromoteSummary) string {
+	if isHookQuiet() || sum == nil || !sum.Promoted {
+		return ""
+	}
+	title := shortWorkTitle(sum.Title)
+	if title == "" {
+		title = sum.SessionID
+	}
+	return fmt.Sprintf("✓ Nektar saved verified fix: %q · undo (5m): nektar-memory undo · share: nektar-memory share", title)
+}
+
+func formatSecretScrubSystemMessage(toolName string) string {
+	if isHookQuiet() {
+		return ""
+	}
+	tn := strings.TrimSpace(toolName)
+	if tn == "" {
+		return "🔒 Nektar scrubbed a secret before writing local session logs"
+	}
+	return fmt.Sprintf("🔒 Nektar scrubbed a secret from %s output before writing local logs", tn)
 }
 
 func firstHeadingLine(md, fallback string) string {

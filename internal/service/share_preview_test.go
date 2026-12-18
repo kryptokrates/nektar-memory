@@ -121,9 +121,24 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 		t.Fatalf("expected shared Proof Card archive to verify 100%% offline, got rep=%+v err=%v", rep, err)
 	}
 
-	cardHTML := string(RenderStandaloneProofCardHTML(shared))
-	if !strings.Contains(cardHTML, shared.ProofCardURL) || !strings.Contains(cardHTML, "Als Erinnerung übernehmen") || strings.Contains(cardHTML, fakeStripe) {
+	cardHTML := RenderStandaloneProofCardHTML(shared)
+	cardStr := string(cardHTML)
+	if !strings.Contains(cardStr, `id="nektar-archive"`) || !strings.Contains(cardStr, "Als Erinnerung übernehmen") || strings.Contains(cardStr, fakeStripe) {
 		t.Fatalf("unexpected standalone Proof Card HTML")
+	}
+	if strings.Contains(cardStr, "nektar.run/verify") {
+		t.Fatalf("standalone Proof Card HTML must not link to removed nektar.run/verify URI")
+	}
+	extractedZip, ok := ExtractProofCardArchiveBytes(cardHTML)
+	if !ok || len(extractedZip) == 0 {
+		t.Fatalf("expected ExtractProofCardArchiveBytes to decode embedded signed .zip from .proof.html")
+	}
+	repHTML, err := archive.VerifySpaceArchive(ctx, extractedZip, archive.ArchiveVerifyOptions{
+		OfflineStructural: true,
+		RequireSignature:  true,
+	})
+	if err != nil || repHTML == nil || !repHTML.OK || !repHTML.ManifestSigned {
+		t.Fatalf("expected embedded .zip from .proof.html to verify offline, got rep=%+v err=%v", repHTML, err)
 	}
 
 	// 5. Anti-Poisoning Share Guard: an unresolved `discarded` dead-end session MUST be blocked by default!

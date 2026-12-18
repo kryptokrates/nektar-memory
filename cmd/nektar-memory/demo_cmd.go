@@ -50,9 +50,10 @@ type demoSummary struct {
 // the verified solution in milliseconds -> 1-click offline Proof Card verified locally.
 func cmdDemo(args []string) error {
 	var outHTML string
-	var asJSON bool
+	var openCard, asJSON bool
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
-	fs.StringVar(&outHTML, "out", "", "Optional path to save the generated standalone offline .proof.html card")
+	fs.StringVar(&outHTML, "out", "", "Optional path to save the generated self-verifying offline .proof.html card")
+	fs.BoolVar(&openCard, "open", false, "Open the generated self-verifying .proof.html card in your browser")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON summary")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -188,7 +189,11 @@ func cmdDemo(args []string) error {
 	})
 	offlineOK := err == nil && verRep != nil && verRep.OK
 
-	// Scene 4: Colleague adopts the shared Proof Card URL into a separate Nektar node (`nektar-memory adopt`)!
+	// Scene 4: Colleague adopts the self-verifying `.proof.html` card into a separate Nektar node (`nektar-memory adopt`)!
+	cardHTMLBytes := service.RenderStandaloneProofCardHTML(shared)
+	demoCardPath := filepath.Join(tmpData, service.DefaultProofCardFilename(shared))
+	_ = os.WriteFile(demoCardPath, cardHTMLBytes, 0o600)
+
 	colleagueApp, cErr := service.Open(ctx, service.Config{
 		DataDir: filepath.Join(tmpData, "colleague-data"),
 		Network: "memory",
@@ -198,7 +203,7 @@ func cmdDemo(args []string) error {
 	if cErr == nil {
 		defer func() { _ = colleagueApp.Close() }()
 		if adoptRes, aErr := colleagueApp.AdoptProofCard(ctx, service.AdoptRequest{
-			Source: shared.ProofCardURL,
+			Source: demoCardPath,
 			Space:  "team-billing",
 		}); aErr == nil && adoptRes != nil && adoptRes.OK {
 			colleagueAdoptOK = true
@@ -209,8 +214,19 @@ func cmdDemo(args []string) error {
 	savedHTML := ""
 	if strings.TrimSpace(outHTML) != "" {
 		cleanOut := filepath.Clean(strings.TrimSpace(outHTML))
-		if wErr := os.WriteFile(cleanOut, service.RenderStandaloneProofCardHTML(shared), 0o600); wErr == nil {
+		if wErr := os.WriteFile(cleanOut, cardHTMLBytes, 0o600); wErr == nil {
 			savedHTML = cleanOut
+		}
+	} else if openCard {
+		persistPath := filepath.Join(os.TempDir(), "nektar-demo-"+service.DefaultProofCardFilename(shared))
+		if wErr := os.WriteFile(persistPath, cardHTMLBytes, 0o600); wErr == nil {
+			savedHTML = persistPath
+		}
+	}
+	opened := false
+	if openCard && savedHTML != "" {
+		if openInDefaultBrowser(savedHTML) == nil {
+			opened = true
 		}
 	}
 
@@ -270,11 +286,16 @@ func cmdDemo(args []string) error {
 	}
 	fmt.Println()
 
-	fmt.Printf("4. 1-Click Proof Card & Viral Adoption (offline verified: %v, colleague adopted: %v -> %s):\n", offlineOK, colleagueAdoptOK, adoptedPath)
-	fmt.Printf("   %s\n", shared.ProofCardURL)
-	fmt.Printf("   Adopt anywhere: nektar-memory adopt %q\n", shared.ProofCardURL)
+	fmt.Printf("4. Self-Verifying Offline Proof Card & Adoption (verified: %v, colleague adopted: %v -> %s):\n", offlineOK, colleagueAdoptOK, adoptedPath)
 	if savedHTML != "" {
-		fmt.Printf("   Saved offline card: %s\n", savedHTML)
+		openNote := ""
+		if opened {
+			openNote = " (opened in browser — try 'Simulate 1-char tamper'!)"
+		}
+		fmt.Printf("   Offline card   : %s%s\n", savedHTML, openNote)
+		fmt.Printf("   Adopt anywhere : nektar-memory adopt %q\n", savedHTML)
+	} else {
+		fmt.Println("   Tip: run `nektar-memory demo -open` to open the self-verifying offline .proof.html card in your browser.")
 	}
 	fmt.Println()
 	fmt.Println("Ready for your real tools? Run: nektar-memory setup")
