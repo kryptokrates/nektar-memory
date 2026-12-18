@@ -5,9 +5,42 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
+	"sync"
 )
+
+var (
+	localVaultBaseURLMu sync.RWMutex
+	localVaultBaseURL   = "http://127.0.0.1:18422"
+)
+
+// SetLocalVaultBaseURL configures the loopback base URL embedded in human-friendly `[!LOCKED]` stubs
+// (e.g. `http://127.0.0.1:18422` on mainnet or `http://127.0.0.1:18432` on testnet).
+func SetLocalVaultBaseURL(raw string) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "http://" + trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return
+	}
+	localVaultBaseURLMu.Lock()
+	localVaultBaseURL = trimmed
+	localVaultBaseURLMu.Unlock()
+}
+
+// LocalVaultBaseURL returns the configured loopback URL for the local Nektar Vault Viewer.
+func LocalVaultBaseURL() string {
+	localVaultBaseURLMu.RLock()
+	defer localVaultBaseURLMu.RUnlock()
+	return localVaultBaseURL
+}
 
 func extractHTMLCommentOnlyMeBlocks(src []byte, codeSpans []byteSpan, headings []rawHeadingSpan, relPath string, plan *ParsedPlan) {
 	pos := 0
@@ -149,11 +182,23 @@ func stripSecretSpansFromRange(src []byte, start, end int, secrets []OnlyMeBlock
 func normalizeMarkdownForHash(s string) string {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 	cleaned := make([]string, 0, len(lines))
+	inLockedQuote := false
 	for _, ln := range lines {
 		t := strings.TrimRight(ln, " \t")
-		// Ignore `[!LOCKED]` stub lines inside public section hash calculation so sealing/updating
-		// an Only Me stub does not spuriously mark the public prose as modified.
-		if strings.HasPrefix(strings.TrimSpace(t), "> [!LOCKED]") || strings.Contains(t, "Sealed in Nektar (`Only Me`") {
+		trimmed := strings.TrimSpace(t)
+		// Ignore `[!LOCKED]` stub blockquote lines inside public section hash calculation so
+		// sealing or updating an Only Me stub does not spuriously mark the public prose as modified.
+		if strings.HasPrefix(trimmed, "> [!LOCKED]") || strings.HasPrefix(strings.ToUpper(trimmed), "> [!LOCKED]") {
+			inLockedQuote = true
+			continue
+		}
+		if inLockedQuote {
+			if strings.HasPrefix(trimmed, ">") {
+				continue
+			}
+			inLockedQuote = false
+		}
+		if strings.Contains(t, "Sealed in Nektar (`Only Me`") {
 			continue
 		}
 		cleaned = append(cleaned, t)
@@ -169,6 +214,8 @@ type StubReplacement struct {
 }
 
 // FormatLockedStub renders the deterministic CommonMark `[!LOCKED]` stub written onto disk.
+// Includes a 1-click loopback link to read, edit, or unlock the encrypted item in the local
+// Nektar Vault Viewer while preserving the exact `<memory>#<seq>` and `eh:<prefix>` tokens.
 func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	ehShort := strings.ToLower(strings.TrimSpace(ehHex))
 	if len(ehShort) > 8 {
@@ -177,9 +224,12 @@ func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	if ehShort == "" {
 		ehShort = "00000000"
 	}
+	viewURL := fmt.Sprintf("%s/vault/item?space=%s&seq=%d", LocalVaultBaseURL(), url.QueryEscape(memoryName), seq)
 	return fmt.Sprintf(
-		"> [!LOCKED]\n> Sealed in Nektar (`Only Me` · `%s#%d` · `eh:%s`) — readable only by AI apps with **Only Me** access enabled.\n",
-		memoryName, seq, ehShort,
+		"> [!LOCKED] Encrypted in Nektar (hidden from disk)\n"+
+			"> [Open, edit, or unlock in Nektar](%s) · or ask **Hermes** to read it.\n"+
+			"> Sealed ref: `%s#%d` · `eh:%s`\n",
+		viewURL, memoryName, seq, ehShort,
 	)
 }
 

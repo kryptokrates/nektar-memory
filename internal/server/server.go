@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,10 +31,12 @@ import (
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
 // for nektar-memory.
 type Server struct {
-	App       *service.App
-	Version   string
-	AuthToken string
-	mux       *http.ServeMux
+	App           *service.App
+	Version       string
+	AuthToken     string
+	mux           *http.ServeMux
+	vaultMu       sync.Mutex
+	vaultSessions map[string]vaultViewerSession
 }
 
 // New constructs the hardened headless HTTP/MCP server backed by app.
@@ -93,9 +96,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
-	// Public read-only health/readiness probes and the browser redirect to the unified Nektar Console.
+	// Public read-only health/readiness probes and the loopback-only local Vault Viewer shell.
+	// Note: GET /vault and /vault/item NEVER return secret plaintext; they enforce strict loopback
+	// Host + non-cross-site Sec-Fetch-Site and mint an HttpOnly SameSite=Strict session + CSRF nonce.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" {
+		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" || p == "/vault" || p == "/vault/item" {
 			return true
 		}
 	}
@@ -119,6 +124,10 @@ func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 				return false
 			}
 		}
+	}
+	// 1b. Local browser Vault Viewer API accepts a verified loopback HttpOnly+CSRF viewer session.
+	if strings.HasPrefix(p, "/vault/api/") && s.validVaultBrowserSession(r) {
+		return true
 	}
 	// 2. Bearer / X-Nektar-Token check when authentication is active.
 	if s.AuthToken == "" {
@@ -194,6 +203,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/vaults/attach", s.handleAttachVault)
 	s.mux.HandleFunc("POST /v1/vaults/detach", s.handleDetachVault)
 	s.mux.HandleFunc("POST /v1/vaults/refresh-rules", s.handleRefreshVaultRules)
+
+	// 1-click loopback-only Local Vault Viewer for reading, editing, and unlocking `[!LOCKED]` secrets
+	s.mux.HandleFunc("GET /vault", s.handleVaultViewerPage)
+	s.mux.HandleFunc("GET /vault/item", s.handleVaultViewerPage)
+	s.mux.HandleFunc("POST /vault/api/list", s.handleVaultAPIList)
+	s.mux.HandleFunc("POST /vault/api/read", s.handleVaultAPIRead)
+	s.mux.HandleFunc("POST /vault/api/save", s.handleVaultAPISave)
+	s.mux.HandleFunc("POST /vault/api/unlock", s.handleVaultAPIUnlock)
 
 	// 100% offline MIT iLang canon, validators, deterministic f_v5, and Mem-Forever brain endpoints
 	s.mux.HandleFunc("GET /v1/ilang/manifest", s.handleILangManifest)
