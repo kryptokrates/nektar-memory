@@ -190,6 +190,14 @@ func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, 
 	return rep, nil
 }
 
+func (e *Engine) isFragmentActive(seq int64) bool {
+	if seq <= 0 || e.mem == nil || e.mem.DB() == nil {
+		return false
+	}
+	f, err := e.mem.DB().GetFragment(e.repo, seq)
+	return err == nil && f.Seq > 0 && !f.Forgotten
+}
+
 func (e *Engine) commitChangedSections(
 	ctx context.Context,
 	plan ParsedPlan,
@@ -204,12 +212,16 @@ func (e *Engine) commitChangedSections(
 	for _, sec := range plan.Sections {
 		prev, hasPrev := state.Sections[sec.Slug]
 		if hasPrev && prev.SHA256Hex == sec.SHA256Hex && prev.Seq > 0 {
+			// Skip unchanged sections even if prev.Seq was cryptographically forgotten so we never
+			// resurrect shredded notes from disk, and avoid wiring forgotten seqs into new edges.
 			rep.SkippedSections++
-			secSeqBySlug[sec.Slug] = prev.Seq
+			if e.isFragmentActive(prev.Seq) {
+				secSeqBySlug[sec.Slug] = prev.Seq
+			}
 			continue
 		}
 		var refines []core.RefinementEdge
-		if hasPrev && prev.Seq > 0 {
+		if hasPrev && prev.Seq > 0 && e.isFragmentActive(prev.Seq) {
 			refines = append(refines, core.RefinementEdge{
 				Kind:        core.RefinementSupersedes,
 				TargetShard: e.repo,
@@ -217,7 +229,7 @@ func (e *Engine) commitChangedSections(
 				Reason:      "markdown-section-update",
 			})
 		}
-		if cf, hasConflict := conflicts[sec.Slug]; hasConflict && cf.remoteSeq > 0 {
+		if cf, hasConflict := conflicts[sec.Slug]; hasConflict && cf.remoteSeq > 0 && e.isFragmentActive(cf.remoteSeq) {
 			refines = append(refines, core.RefinementEdge{
 				Kind:        core.RefinementContradicts,
 				TargetShard: e.repo,
@@ -292,7 +304,7 @@ func (e *Engine) siphonOnlyMeBlocks(
 	inputs := make([]memory.RememberInput, 0, len(req.plan.OnlyMeBlocks))
 	for i, blk := range req.plan.OnlyMeBlocks {
 		var refines []core.RefinementEdge
-		if parentSeq := req.secSeqBySlug[blk.SectionSlug]; parentSeq > 0 {
+		if parentSeq := req.secSeqBySlug[blk.SectionSlug]; parentSeq > 0 && e.isFragmentActive(parentSeq) {
 			refines = append(refines, core.RefinementEdge{
 				Kind:        core.RefinementRefines,
 				TargetShard: e.repo,
@@ -488,6 +500,7 @@ func (e *Engine) StartWatcher(ctx context.Context, onError func(error)) (func() 
 func addWatchDirs(rootDir string, w *fsnotify.Watcher) error {
 	skipDirs := map[string]bool{
 		".git": true, "node_modules": true, "vendor": true, ".nektar": true,
+		".obsidian": true, ".trash": true,
 		"dist": true, "build": true, "ui_dist": true, ".backup-tmp": true,
 	}
 	return filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {

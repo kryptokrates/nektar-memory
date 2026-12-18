@@ -428,3 +428,92 @@ func TestEightConcurrentAgentsAndThreeWaySectionMerge(t *testing.T) {
 		t.Fatalf("FlushAsyncWorkers: %v", err)
 	}
 }
+
+func TestDiscoverPlanFilesSkipsObsidianAndTrashDirs(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("01_Projects/AlpenCloud.md", "# AlpenCloud\n")
+	mustWrite(".obsidian/plugins/sample/README.md", "# Plugin readme\n")
+	mustWrite(".trash/deleted_secret.md", "# Deleted\n")
+
+	files, err := DiscoverPlanFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverPlanFiles: %v", err)
+	}
+	if len(files) != 1 || filepath.Base(files[0]) != "AlpenCloud.md" {
+		t.Fatalf("expected only AlpenCloud.md (skipping .obsidian & .trash), got %v", files)
+	}
+}
+
+func TestSyncHandlesForgottenPreviousSectionWithoutBrickingVault(t *testing.T) {
+	node := openMDSyncTestNode(t, filepath.Join(t.TempDir(), "node"))
+	ctx := context.Background()
+
+	workDir := t.TempDir()
+	inboxPath := filepath.Join(workDir, "00_Inbox", "2026-12-18.md")
+	if err := os.MkdirAll(filepath.Dir(inboxPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	orig := "# Daily Note\n\n## Scratchpad\nTemporary note linking [[AlpenCloud]] with DRAFT_CODE_7711.\n"
+	if err := os.WriteFile(inboxPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	eng, err := NewEngine(Config{
+		Memory:  node.mem,
+		RootDir: workDir,
+		Repo:    "obsidian-forget-sync",
+		DataDir: node.dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep1, err := eng.SyncAll(ctx)
+	if err != nil {
+		t.Fatalf("initial SyncAll: %v", err)
+	}
+	if len(rep1.CreatedSeqs) == 0 {
+		t.Fatalf("expected created seqs, got %+v", rep1)
+	}
+	oldSeq := rep1.CreatedSeqs[0]
+
+	// Cryptographically forget the synced fragment in SQLite/Git-DAG.
+	if err := node.mem.Forget(ctx, "obsidian-forget-sync", oldSeq); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+
+	// Re-syncing while unchanged on disk MUST skip and MUST NOT resurrect the forgotten note.
+	repUnchanged, err := eng.SyncAll(ctx)
+	if err != nil {
+		t.Fatalf("SyncAll unchanged after forget: %v", err)
+	}
+	if repUnchanged.UpdatedSections != 0 || repUnchanged.SkippedSections == 0 {
+		t.Fatalf("expected unchanged forgotten file to be skipped without resurrection, got %+v", repUnchanged)
+	}
+
+	// Editing the file on disk (e.g. Obsidian CLI auto-updating [[AlpenCloud]] -> [[AlpenCloud_2027]])
+	// MUST sync cleanly without failing on RefinementSupersedes referencing the forgotten fragment.
+	edited := "# Daily Note\n\n## Scratchpad\nClean updated note linking [[AlpenCloud_2027]].\n"
+	if err := os.WriteFile(inboxPath, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repEdited, err := eng.SyncAll(ctx)
+	if err != nil {
+		t.Fatalf("SyncAll after editing forgotten file failed: %v", err)
+	}
+	if repEdited.UpdatedSections == 0 || len(repEdited.CreatedSeqs) == 0 {
+		t.Fatalf("expected fresh active section commit after edit, got %+v", repEdited)
+	}
+	if repEdited.CreatedSeqs[0] <= oldSeq {
+		t.Fatalf("expected new seq > %d, got %d", oldSeq, repEdited.CreatedSeqs[0])
+	}
+}
