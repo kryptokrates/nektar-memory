@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,7 +61,7 @@ func CheckGitSyncGap(ctx context.Context, repoDir, preferredRemote string, fetch
 		return &SyncGapReport{Status: "no_remote"}, nil
 	}
 	var names []string
-	for _, r := range strings.Split(remotesOut, "\n") {
+	for r := range strings.SplitSeq(remotesOut, "\n") {
 		if t := strings.TrimSpace(r); t != "" {
 			names = append(names, t)
 		}
@@ -70,11 +71,8 @@ func CheckGitSyncGap(ctx context.Context, repoDir, preferredRemote string, fetch
 	}
 	chosen := strings.TrimSpace(preferredRemote)
 	if chosen == "" {
-		for _, n := range names {
-			if n == "origin" {
-				chosen = "origin"
-				break
-			}
+		if slices.Contains(names, "origin") {
+			chosen = "origin"
 		}
 		if chosen == "" {
 			chosen = names[0]

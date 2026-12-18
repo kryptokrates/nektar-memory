@@ -20,8 +20,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/backup"
 	"github.com/kryptokrates/nektar-core/core"
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
 )
 
 func (e *Engine) fileMutex(absPath string) *sync.Mutex {
@@ -478,11 +478,9 @@ func (e *Engine) StartWatcher(ctx context.Context, onError func(error)) (func() 
 
 	watchCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		e.runWatchLoop(watchCtx, watcher, onError)
-	}()
+	})
 
 	var once sync.Once
 	stopFn := func() error {

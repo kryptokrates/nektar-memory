@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -260,8 +261,8 @@ func UnsealFileFromVaultJournal(ctx context.Context, w sdkwallet.Interface, jour
 func matchVaultJournalStub(entries []VaultJournalEntry, stub LockedStub) (VaultJournalEntry, bool) {
 	wantEH := strings.ToLower(strings.TrimSpace(stub.EHPrefix))
 	// 1. Exact (memory, seq) match with optional ciphertext EH prefix verification.
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
+	for _, e := range slices.Backward(entries) {
+
 		if e.Memory != stub.Memory || e.Seq != stub.Seq {
 			continue
 		}
@@ -272,9 +273,9 @@ func matchVaultJournalStub(entries []VaultJournalEntry, stub LockedStub) (VaultJ
 	}
 	// 2. Fallback: match by unique ciphertext EH prefix if seq numbers shifted after replay.
 	if wantEH != "" {
-		for i := len(entries) - 1; i >= 0; i-- {
-			if strings.HasPrefix(strings.ToLower(entries[i].CiphertextEH), wantEH) {
-				return entries[i], true
+		for _, entrie := range slices.Backward(entries) {
+			if strings.HasPrefix(strings.ToLower(entrie.CiphertextEH), wantEH) {
+				return entrie, true
 			}
 		}
 	}

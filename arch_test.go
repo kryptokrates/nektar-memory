@@ -1,10 +1,12 @@
 package nektarmemory_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,4 +150,54 @@ func TestArchDRYAndPurityBoundaries(t *testing.T) {
 			return true
 		})
 	})
+}
+
+// TestArchFileSizeRatchet prevents production Go files from regrowing into unmaintainable mega-files.
+// Hard ceiling: zero production .go files >= 1200 LOC.
+// New-file ceiling: <= 800 LOC unless pinned in legacyFileLineCeilings.
+func TestArchFileSizeRatchet(t *testing.T) {
+	const (
+		hardMaxProdLines    = 1200
+		defaultMaxProdLines = 800
+	)
+	legacyFileLineCeilings := map[string]int{
+		"cmd/nektar-memory/main.go":            881,
+		"internal/gitremote/hub_sync.go":       841,
+		"internal/hooks/runner.go":             936,
+		"internal/ilang/provenance.go":         842,
+		"internal/service/app.go":              973,
+		"internal/service/brain_provenance.go": 916,
+	}
+
+	seen := make(map[string]bool, len(legacyFileLineCeilings))
+	walkProdGoFiles(t, []string{"internal", "cmd"}, func(relPath string, _ *ast.File) {
+		raw, err := os.ReadFile(relPath)
+		if err != nil {
+			t.Errorf("read %s: %v", relPath, err)
+			return
+		}
+		lines := bytes.Count(raw, []byte("\n"))
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		if lines >= hardMaxProdLines {
+			t.Errorf("%s: %d lines hits hard mega-file ceiling (>= %d LOC); split by domain responsibility", relPath, lines, hardMaxProdLines)
+			return
+		}
+		if ceiling, pinned := legacyFileLineCeilings[relPath]; pinned {
+			seen[relPath] = true
+			if lines > ceiling {
+				t.Errorf("%s: %d lines exceeds ratcheted ceiling %d LOC; extract cohesive helper file instead of growing legacy file", relPath, lines, ceiling)
+			}
+			return
+		}
+		if lines > defaultMaxProdLines {
+			t.Errorf("%s: %d lines exceeds default new-file cap (%d LOC); split into focused files", relPath, lines, defaultMaxProdLines)
+		}
+	})
+	for relPath := range legacyFileLineCeilings {
+		if !seen[relPath] {
+			t.Errorf("%s: stale entry in legacyFileLineCeilings (file removed/renamed); delete it to tighten ratchet", relPath)
+		}
+	}
 }

@@ -29,12 +29,12 @@ func stripYAMLFrontmatter(raw string) (mdcFrontmatter, string) {
 		return fm, trimmed
 	}
 	rest := trimmed[4:]
-	endIdx := strings.Index(rest, "\n---\n")
-	if endIdx < 0 {
+	before, after, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
 		return fm, trimmed
 	}
-	_ = yaml.Unmarshal([]byte(rest[:endIdx]), &fm)
-	return fm, strings.TrimSpace(rest[endIdx+5:])
+	_ = yaml.Unmarshal([]byte(before), &fm)
+	return fm, strings.TrimSpace(after)
 }
 
 func collectHeadingOffsets(body string) []int {

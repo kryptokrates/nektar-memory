@@ -1,6 +1,7 @@
 package ilang
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -45,9 +46,7 @@ func TestEvalFV5GoldenParity(t *testing.T) {
 			"int": 0.95, "cap": 0.95, "csq": 0.95, "rel": 0.95, "cer": 0.95,
 			"aut": 0.95, "rev": 0.95, "evd": 0.95, "sov": 0.95, "ine": 0.95, "ext": 0.95,
 		}
-		for k, val := range overrides {
-			v[k] = val
-		}
+		maps.Copy(v, overrides)
 		return v
 	}
 

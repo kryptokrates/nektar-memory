@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 )
 
@@ -20,8 +20,7 @@ import (
 // rapid editor writes coalesce via SettleDelay into a single AST sync, `[!ONLY-ME]` is scrubbed on disk
 // to `[!LOCKED]`, and the atomic disk rewrite does NOT trigger an infinite echo loop.
 func TestLiveStartWatcherCoalescesRapidAutosavesAndSuppressesEchoLoops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	node := openMDSyncTestNode(t, filepath.Join(t.TempDir(), "nodeWatch"))
 	workDir := filepath.Join(t.TempDir(), "watchWork")
@@ -112,11 +111,11 @@ func TestLiveStartWatcherCoalescesRapidAutosavesAndSuppressesEchoLoops(t *testin
 }
 
 // TestCrossAgentContextHandoffStaleSuppressionLinkedOnlyMeAndNoiseFiltering proves real multi-agent context management:
-// - 3 Markdown files (15 sections total) share 1 project Memory.
-// - Agent A (Codex, L25) updates PLAN.md#auth from HS256 JWT -> BRC-104 mutual auth.
-// - Agent B (Devin, L80 unlocked) queries auth -> gets ONLY BRC-104 (stale HS256 JWT suppressed!),
-//   and queries pricing -> gets sharp public section + linked Only Me constraint without unrelated noise.
-// - Agent A (Codex, L25 locked) querying pricing gets ONLY the public section (0 Only Me leakage).
+//   - 3 Markdown files (15 sections total) share 1 project Memory.
+//   - Agent A (Codex, L25) updates PLAN.md#auth from HS256 JWT -> BRC-104 mutual auth.
+//   - Agent B (Devin, L80 unlocked) queries auth -> gets ONLY BRC-104 (stale HS256 JWT suppressed!),
+//     and queries pricing -> gets sharp public section + linked Only Me constraint without unrelated noise.
+//   - Agent A (Codex, L25 locked) querying pricing gets ONLY the public section (0 Only Me leakage).
 func TestCrossAgentContextHandoffStaleSuppressionLinkedOnlyMeAndNoiseFiltering(t *testing.T) {
 	ctx := context.Background()
 	node := openMDSyncTestNode(t, filepath.Join(t.TempDir(), "nodeCtx"))

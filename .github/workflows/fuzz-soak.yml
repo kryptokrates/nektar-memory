@@ -1,0 +1,27 @@
+name: Nightly Fuzz Hardening
+
+on:
+  schedule:
+    - cron: '45 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-memory:
+    name: Native Go Fuzzers (mdsync, ingest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run native Go fuzzers (10s each)
+        run: |
+          go test -run=^$ -fuzz=FuzzParseMarkdownPlanAndLockSiphon -fuzztime=10s ./internal/mdsync
+          go test -run=^$ -fuzz=FuzzChunkDocument -fuzztime=10s ./internal/ingest

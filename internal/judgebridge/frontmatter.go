@@ -88,7 +88,7 @@ func ExtractFrontmatterFacts(mdBytes []byte) ExtractedMarkdownFacts {
 			if strings.HasPrefix(trimmed, "```nektar-facts") || strings.HasPrefix(trimmed, "~~~nektar-facts") {
 				inFactsFence = true
 				// Optional inline shard=... attribute on the fence info string.
-				for _, tok := range strings.Fields(trimmed[len("```nektar-facts"):]) {
+				for tok := range strings.FieldsSeq(trimmed[len("```nektar-facts"):]) {
 					if sh, ok := strings.CutPrefix(tok, "shard="); ok && out.Shard == "" {
 						out.Shard = strings.TrimSpace(sh)
 					}

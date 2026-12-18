@@ -183,7 +183,7 @@ func CheckBrainDirExt(rootDir string, strict bool, knownDoors map[string]bool) (
 	mdFiles := make(map[string]string)
 	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, wErr error) error {
 		if wErr != nil {
-			return nil
+			return nil //nolint:nilerr // skip unreadable/vanished entries during best-effort layout scan
 		}
 		if d.IsDir() {
 			if d.Name() == ".git" || d.Name() == "node_modules" {
@@ -343,7 +343,7 @@ func ReviewHandoffCandidateExt(currentMD, candidateMD string, opts HandoffReview
 
 func hasPlaintextLockCallout(text string) bool {
 	inFence := false
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 			inFence = !inFence
@@ -361,7 +361,7 @@ func hasPlaintextLockCallout(text string) bool {
 
 func extractMarkdownHeadings(md string) map[string]bool {
 	out := make(map[string]bool)
-	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "## ") || strings.HasPrefix(t, "### ") {
 			out[strings.ToLower(strings.TrimSpace(strings.TrimLeft(t, "#")))] = true

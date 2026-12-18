@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,14 +26,14 @@ const DefaultJudgeURL = "http://127.0.0.1:18420"
 
 // Config configures the optional Nektar Robot Judge HTTP/BRC-104 bridge.
 type Config struct {
-	BaseURL          string
-	BearerToken      string
-	Wallet           sdkwallet.Interface
-	KeyRing          *lattice.KeyRing
+	BaseURL           string
+	BearerToken       string
+	Wallet            sdkwallet.Interface
+	KeyRing           *lattice.KeyRing
 	RequirePolicyGate bool
-	PolicyShard      string
-	Network          string
-	Timeout          time.Duration
+	PolicyShard       string
+	Network           string
+	Timeout           time.Duration
 }
 
 // HealthStatus summarizes connectivity to a co-located or remote nektar Robot Judge.
@@ -195,7 +196,12 @@ func New(cfg Config) *Client {
 }
 
 func (c *Client) Configured() bool { return c != nil && c.baseURL != "" }
-func (c *Client) BaseURL() string  { if c == nil { return "" }; return c.baseURL }
+func (c *Client) BaseURL() string {
+	if c == nil {
+		return ""
+	}
+	return c.baseURL
+}
 func (c *Client) PolicyGateEnabled() bool {
 	if c == nil {
 		return false
@@ -303,9 +309,7 @@ func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, bod
 	)
 	if c.authClient != nil && c.bearerToken == "" {
 		hdrs := map[string]string{"Content-Type": "application/json"}
-		for k, v := range extraHeaders {
-			hdrs[k] = v
-		}
+		maps.Copy(hdrs, extraHeaders)
 		resp, err = c.authClient.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
 			Method:  method,
 			Headers: hdrs,
@@ -519,17 +523,17 @@ type DoorAdjudicateRequest struct {
 
 // DoorAdjudicateResponse reports the Robot Judge's formal door verdict (`PROVEN` | `DENIED` | `ESCALATED_PENDING_APPROVAL`).
 type DoorAdjudicateResponse struct {
-	Verdict        string                   `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
-	Status         string                   `json:"status,omitempty"`
-	Code           string                   `json:"code,omitempty"`
-	ReceiptToken   string                   `json:"receiptToken,omitempty"`
-	VerifyURL      string                   `json:"verifyUrl,omitempty"`
-	Reason         string                   `json:"reason,omitempty"`
-	EscalationID   string                   `json:"escalationId,omitempty"`
-	EscalationKind string                   `json:"escalationKind,omitempty"`
-	ExpiresAt      int64                    `json:"expiresAt,omitempty"`
-	ApprovalTicket string                   `json:"approvalTicket,omitempty"`
-	HandoffSeq     uint64                   `json:"handoffSeq,omitempty"`
+	Verdict        string                    `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
+	Status         string                    `json:"status,omitempty"`
+	Code           string                    `json:"code,omitempty"`
+	ReceiptToken   string                    `json:"receiptToken,omitempty"`
+	VerifyURL      string                    `json:"verifyUrl,omitempty"`
+	Reason         string                    `json:"reason,omitempty"`
+	EscalationID   string                    `json:"escalationId,omitempty"`
+	EscalationKind string                    `json:"escalationKind,omitempty"`
+	ExpiresAt      int64                     `json:"expiresAt,omitempty"`
+	ApprovalTicket string                    `json:"approvalTicket,omitempty"`
+	HandoffSeq     uint64                    `json:"handoffSeq,omitempty"`
 	Failure        *core.FailurePresentation `json:"failure,omitempty"`
 }
 

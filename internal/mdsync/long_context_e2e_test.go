@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 )
 
@@ -63,7 +63,7 @@ func buildLongContextWorkspace(t *testing.T, workDir string) (totalBytes int, to
 
 	for fIdx, fs := range files {
 		var sb strings.Builder
-		for sIdx := 0; sIdx < 10; sIdx++ {
+		for sIdx := range 10 {
 			sectionCount++
 			switch {
 			case fs.name == "SECURITY.md" && sIdx == 4:
@@ -75,7 +75,7 @@ func buildLongContextWorkspace(t *testing.T, workDir string) (totalBytes int, to
 				// Buried ~55% through the corpus: specific numeric fact + long section (>1,500 words).
 				sb.WriteString("## Primary Region Failover\n")
 				sb.WriteString("Cross-region PostgreSQL failover target RTO is 42 seconds and RPO is 0 committed transactions via synchronous Raft quorum.\n\n")
-				for extra := 0; extra < 4; extra++ {
+				for extra := range 4 {
 					sb.WriteString(makeFiller(fs.topic, fIdx, sIdx*10+extra))
 				}
 
@@ -442,10 +442,10 @@ func TestLongContextWindow200kTokensExceedsModelWindow(t *testing.T) {
 	node := openMDSyncTestNode(t, nodeDir)
 
 	var totalBytes, totalWords int
-	for fIdx := 0; fIdx < 36; fIdx++ {
+	for fIdx := range 36 {
 		var sb strings.Builder
 		fileName := fmt.Sprintf("SPEC-%02d.md", fIdx+1)
-		for sIdx := 0; sIdx < 10; sIdx++ {
+		for sIdx := range 10 {
 			switch {
 			case fIdx == 17 && sIdx == 5:
 				sb.WriteString("## Canary Rollback Threshold\n")
@@ -608,10 +608,10 @@ func TestLongContextWindow1MillionTokens(t *testing.T) {
 	node := openMDSyncTestNode(t, nodeDir)
 
 	var totalBytes, totalWords int
-	for fIdx := 0; fIdx < 120; fIdx++ {
+	for fIdx := range 120 {
 		var sb strings.Builder
 		fileName := fmt.Sprintf("DOC-%03d.md", fIdx+1)
-		for sIdx := 0; sIdx < 10; sIdx++ {
+		for sIdx := range 10 {
 			fillerParas := 15
 			switch {
 			case fIdx == 11 && sIdx == 4:

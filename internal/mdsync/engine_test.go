@@ -16,9 +16,9 @@ import (
 	"github.com/kryptokrates/nektar-core/backup"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -366,12 +366,10 @@ func TestEightConcurrentAgentsAndThreeWaySectionMerge(t *testing.T) {
 	// while Agent 1 updates PLAN.md#database via MCP Remember and Agent 2 updates ## Auth on disk!
 	var wg sync.WaitGroup
 	errs := make(chan error, 32)
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		agentIdx := g
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for step := 0; step < 4; step++ {
+		wg.Go(func() {
+			for step := range 4 {
 				_, rErr := node.mem.Remember(ctx, memory.RememberInput{
 					Shard:  "multi-agent",
 					Text:   fmt.Sprintf("Agent %d verified invariant %d holds under load.", agentIdx, step),
@@ -383,7 +381,7 @@ func TestEightConcurrentAgentsAndThreeWaySectionMerge(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

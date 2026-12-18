@@ -164,7 +164,7 @@ func (a *App) BuildSessionBootPacket(ctx context.Context, space string, maxBytes
 		WithheldLocked: withheldLocked,
 		OwnerPubHex:    a.OwnerProvenancePubHex(ctx),
 	}
-	b.WriteString(fmt.Sprintf("<!-- nektar-memory boot packet | space=%s | locked_withheld=%d -->\n", targetSpace, withheldLocked))
+	fmt.Fprintf(&b, "<!-- nektar-memory boot packet | space=%s | locked_withheld=%d -->\n", targetSpace, withheldLocked)
 
 	for _, p := range priorityPaths {
 		txt, ok := lookupCaseInsensitive(byPath, p)

@@ -69,8 +69,8 @@ func Run(
 				if t == "" {
 					break
 				}
-				if strings.HasPrefix(t, "import ") {
-					refs = append(refs, strings.TrimSpace(strings.TrimPrefix(t, "import ")))
+				if after, ok := strings.CutPrefix(t, "import "); ok {
+					refs = append(refs, strings.TrimSpace(after))
 				}
 				if errors.Is(nErr, io.EOF) {
 					break

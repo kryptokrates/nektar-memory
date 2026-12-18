@@ -23,12 +23,12 @@
 ### Option 1 — Hermes Agent (1-Line Install)
 
 ```bash
-hermes plugins install kryptokrates/nektar-memory#integrations/hermes --enable && hermes memory setup nektar-memory
+hermes plugins install kryptokrates/nektar-hermes --enable
 ```
 
-- Automatically downloads the SHA-256-verified latest `nektar-memory` binary for your OS.
-- Stores your Markdown brain locally (default `<hermes_home>/nektar-memory/brain`), searches in ~10 ms, protects private `> [!LOCK]` paragraphs, preserves active task handoffs across context resets, and keeps subagents/cron read-only.
-- See [integrations/hermes/README.md](integrations/hermes/README.md) for details.
+- Installs the single unified Nektar plugin for Hermes, then run `/nektar connect` inside Hermes to wire local `nektar-memory` (`127.0.0.1:18422`) with zero duplicate tools.
+- Stores your Markdown brain locally (including Obsidian vaults), searches in ~10 ms, protects private `> [!LOCK]` paragraphs at CLKA Level 80, supports full Git-DAG branching/diff/merge/tags, and promotes Markdown policies directly to the Nektar Robot Judge.
+- See [nektar-hermes](https://github.com/kryptokrates/nektar-hermes) and [integrations/hermes/README.md](integrations/hermes/README.md) for details.
 
 ### Option 2 — Claude Code, Cursor, Codex, Gemini, or Standalone CLI
 
@@ -61,6 +61,8 @@ nektar-memory dock apply -clients claude,cursor,codex
   `nektar-memory` automatically encrypts it into your local vault and replaces the file text with a safe `> [!LOCKED]` marker.
 - **Sweep accidental API keys into Secret Doors:** Run `nektar-memory doors harvest -dir ./my-brain` to move accidental passwords or tokens out of your Markdown files into encrypted Secret Doors (`{{DOOR_NAME}}`).
 - **Protect against accidental public GitHub pushes:** Run `nektar-memory brain install-push-guard -dir ./my-brain` to block pushes to public GitHub/Gitee repos and scan every commit for leaked secrets.
+- **Auto-capture coding sessions (`sessions` / `ask`):** Once wired via `nektar-memory dock`, `<20 ms` hooks automatically summarize completed Claude Code, Cursor, Codex, and Gemini coding sessions (goal, files touched, commands, outcome — scrubbed of secrets) into a separate local FTS5 session index without cluttering your Markdown vault unless you promote a session.
+- **Obsidian `[[wikilink]]` graph & zero-LLM `brain consolidate`:** Traverse 1-hop `[[wikilinks]]`, backlinks, and `#tags` via `nektar-memory recall -graph`, and audit near-duplicate notes, conflicting `::FACT` values, and broken links offline via `nektar-memory brain consolidate`.
 - **Sync privately without GitHub (`nektar://`):** Run `nektar-memory remote-install` once, then use standard `git push` and `git clone` against encrypted `nektar://<space>` addresses.
 - **Free 0-sat automatic timestamping (2-hub failover):** By default, every 20 seconds only a 32-byte fingerprint of your latest changes (never your notes) is timestamped for free via two live Mainnet Hubs with automatic failover:
   `https://overlay.nektar.run` (Hetzner) → `https://overlay2.nektar.run` (GCP).
@@ -73,11 +75,12 @@ nektar-memory dock apply -clients claude,cursor,codex
 
 | Command | Plain-English Purpose |
 |---|---|
-| `nektar-memory remember` / `recall` | Save Markdown notes and search them locally in ~10 ms. |
+| `nektar-memory remember` / `recall` | Save Markdown notes and search them locally in ~10 ms (`-graph` for 1-hop `[[wikilinks]]`, `-sessions` for coding sessions). |
+| `nektar-memory ask` / `sessions` | Search notes + `[[wikilinks]]` + auto-captured coding sessions together, or list/promote/forget sessions. |
 | `nektar-memory ground` | Verify claims strictly against cited notes and emit a signed receipt token. |
 | `nektar-memory repo export` / `repo anchor` / `verify` | Timestamp notes, export a readable signed `.zip` archive, and verify it offline (also works at [nektar.run/verify](https://nektar.run/verify)). |
 | `nektar-memory serve` / `mcp` / `dock` | Run the local server (`:18422`), 6-tool MCP server (`remember`, `recall`, `groundedAnswer`, `verify`, `memory`, `ilang`), and 1-command IDE wiring. |
-| `nektar-memory brain` | Initialize a structured Markdown brain, sign task handoffs (`sign-handoff`), quarantine imports, and install the public-repo push guard. |
+| `nektar-memory brain` | Initialize a structured Markdown brain, run zero-LLM duplicate/conflict checks (`consolidate`), sign task handoffs (`sign-handoff`), and install the public-repo push guard. |
 | `nektar-memory doors` | Harvest accidental secrets into encrypted Secret Doors (`bsecret://`), enroll/revoke devices, and unlock secrets on demand. |
 | `nektar-memory remote-install` | Install `git-remote-nektar` so standard `git push` / `git clone` works with encrypted `nektar://` remotes. |
 | `nektar-memory ilang` | Validate compact structured memory blocks (MIT iLang v5.0) 100% offline. |
@@ -85,6 +88,17 @@ nektar-memory dock apply -clients claude,cursor,codex
 ### For Hub Operators
 
 Want to host your own Hub for your team's `nektar-memory` clients? See the **Run Your Own Nektar Hub** guide in **[`nektar`](https://github.com/kryptokrates/nektar#for-hub-operators-run-your-own-nektar-hub)** or **[https://nektar.run/docs#hub-operators](https://nektar.run/docs#hub-operators)** (`nektar hub up --domain ...` + OpenTofu IaC for Hetzner and GCP).
+
+---
+
+## How `nektar-memory` + `nektar` Compare
+
+| Capability | Plain Markdown / Obsidian / Git Vaults | Local Session Indexers (`shmem`, Basic Memory) | LLM Graph / Reflective Memory (`GBrain`, Hindsight, Honcho, Cognee) | `nektar-memory` (+ `nektar`) |
+|---|---|---|---|---|
+| **Local-first single binary, zero Postgres/Docker** | Yes (files only) | Yes | Often requires Postgres/pgvector/graph DB + background LLM API calls | **Yes** (single zero-CGO Go binary, ~10 ms SQLite FTS5) |
+| **Passive coding-session capture & `[[wikilink]]` graph** | Manual notes / Obsidian links | Session capture (`shmem`) or wikilinks (Basic Memory) | LLM entity graphs + nightly summarization | **Both** (`<20 ms` hook session capsules + 1-hop `[[wikilinks]]`/backlinks + zero-LLM `brain consolidate`) |
+| **Paragraph encryption (`> [!LOCK]`), Secret Doors & push guard** | Plaintext at rest | Plaintext at rest | Plaintext DB / cloud storage | **Built-in** (CLKA v3 L80 vault, `doors harvest`, encrypted `nektar://` Git sync) |
+| **Signed multi-agent handoffs & hard tool/spend enforcement** | Advisory prose only | Advisory prose only | Advisory prose (subject to background LLM drift) | **Cryptographically signed handoffs + deterministic `nektar` allow/deny gates & offline `.receipt.json` proofs** |
 
 ---
 

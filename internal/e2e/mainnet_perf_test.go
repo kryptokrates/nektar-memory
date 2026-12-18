@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,11 +18,8 @@ func percentile(durs []time.Duration, p float64) time.Duration {
 		return 0
 	}
 	cp := append([]time.Duration(nil), durs...)
-	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
-	idx := int(float64(len(cp)-1) * p)
-	if idx < 0 {
-		idx = 0
-	}
+	slices.Sort(cp)
+	idx := max(int(float64(len(cp)-1)*p), 0)
 	if idx >= len(cp) {
 		idx = len(cp) - 1
 	}
@@ -48,7 +45,7 @@ func TestPerf01_LargeBrainScalingAndLatencyBudgets(t *testing.T) {
 
 	const numFiles = 300
 	memDir := filepath.Join(brainDir, "memory")
-	for i := 0; i < numFiles; i++ {
+	for i := range numFiles {
 		var body string
 		body = fmt.Sprintf(
 			"# Topic %03d — Distributed Systems Note\n\n"+
@@ -86,7 +83,7 @@ func TestPerf01_LargeBrainScalingAndLatencyBudgets(t *testing.T) {
 	// 3. 40x FTS5 Recall queries across the 300-file corpus.
 	queries := []string{"quasar-mainnet-9942", "module_042", "cluster-07", "Merkle paths", "deterministic replay"}
 	var recallDurs []time.Duration
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		q := queries[i%len(queries)]
 		ts := time.Now()
 		items, err := app.Recall(ctx, service.RecallOptions{
@@ -108,7 +105,7 @@ func TestPerf01_LargeBrainScalingAndLatencyBudgets(t *testing.T) {
 	// 4. 20x BuildSessionBootPacket (~400-token boot budget).
 	var bootDurs []time.Duration
 	var bootBytes int
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		ts := time.Now()
 		pkt, err := app.BuildSessionBootPacket(ctx, "scalebrain", 1800)
 		bootDurs = append(bootDurs, time.Since(ts))

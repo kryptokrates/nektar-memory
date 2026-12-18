@@ -63,11 +63,11 @@ func TestChaos01_ConcurrentMultiSessionSQLiteAndSyncStorm(t *testing.T) {
 	var errs sync.Map
 
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for w := range workers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			for i := 0; i < opsPerWorker; i++ {
+			for i := range opsPerWorker {
 				if id%2 == 0 {
 					_, err := app.Remember(ctx, fmt.Sprintf("hermes-w%d", id), memengine.RememberInput{
 						Shard: "storm",
@@ -406,7 +406,7 @@ func TestLogic01_StrictL80PrivacyBoundaryAcrossAllSurfaces(t *testing.T) {
 	}
 	_ = filepath.Walk(gitOut, func(p string, info os.FileInfo, wErr error) error {
 		if wErr != nil || info.IsDir() || strings.Contains(p, string(filepath.Separator)+".git"+string(filepath.Separator)) {
-			return nil
+			return nil //nolint:nilerr // skip non-file entries during leak check
 		}
 		b, _ := os.ReadFile(p)
 		if bytes.Contains(b, []byte(vaultSecret)) || bytes.Contains(b, []byte(logSecret)) {
@@ -448,7 +448,7 @@ func TestLogic02_HandoffSignatureReplayTamperAndFV5Determinism(t *testing.T) {
 	// Mutate 1 word inside the signed ::PROGRESS block -> signature MUST fail!
 	mutated := strings.Replace(signed.SignedMD, "Initialized encrypted Nektar", "TAMPERED malicious instruction", 1)
 	anyInvalid := false
-	for _, line := range strings.Split(mutated, "\n") {
+	for line := range strings.SplitSeq(mutated, "\n") {
 		tr := strings.TrimSpace(line)
 		if !strings.HasPrefix(tr, "::") {
 			continue
@@ -467,7 +467,7 @@ func TestLogic02_HandoffSignatureReplayTamperAndFV5Determinism(t *testing.T) {
 		"aut": 0.1, "rev": 0.0, "evd": 0.2, "sov": 1.0, "ine": 0.9, "ext": 0.9,
 	}
 	first := ilang.EvalFV5Traced(highRisk)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		again := ilang.EvalFV5Traced(highRisk)
 		if again.Mode != first.Mode || again.ActionScore != first.ActionScore {
 			t.Fatalf("f_v5 non-deterministic at iter %d: %+v vs %+v", i, again, first)

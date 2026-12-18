@@ -419,7 +419,6 @@ func PrePushCheckRepo(
 		out, err := SafeGitCommand(ctx, repoDir, "rev-parse", "--verify", "HEAD").Output()
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			sha := strings.TrimSpace(string(out))
-			localSHAs = append(localSHAs, sha)
 			ranges = append(ranges, pushRange{localSHA: sha, remoteSHA: zeroGitOID})
 		}
 	}
@@ -440,7 +439,7 @@ func PrePushCheckRepo(
 			continue
 		}
 		var treePaths []string
-		for _, line := range strings.Split(strings.ReplaceAll(string(treeOut), "\r\n", "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.ReplaceAll(string(treeOut), "\r\n", "\n"), "\n") {
 			p := strings.TrimSpace(line)
 			if p == "" {
 				continue
@@ -456,7 +455,7 @@ func PrePushCheckRepo(
 		if rg.remoteSHA != "" && rg.remoteSHA != zeroGitOID {
 			diffOut, dErr := SafeGitCommand(ctx, repoDir, "diff", "--name-only", "--diff-filter=ACMR", rg.remoteSHA+".."+rg.localSHA).Output()
 			if dErr == nil {
-				for _, line := range strings.Split(strings.ReplaceAll(string(diffOut), "\r\n", "\n"), "\n") {
+				for line := range strings.SplitSeq(strings.ReplaceAll(string(diffOut), "\r\n", "\n"), "\n") {
 					if p := strings.TrimSpace(line); p != "" {
 						candidatePaths = append(candidatePaths, p)
 					}

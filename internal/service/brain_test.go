@@ -126,7 +126,7 @@ func TestBrainLifecycle_EncryptedLock_BootPacket_HandoffReview_GitExport(t *test
 	// Walk exported files and ensure no Locked plaintext exists anywhere!
 	_ = filepath.WalkDir(exportDir, func(path string, d os.DirEntry, wErr error) error {
 		if wErr != nil || d.IsDir() || strings.Contains(path, string(filepath.Separator)+".git"+string(filepath.Separator)) {
-			return nil
+			return nil //nolint:nilerr // skip non-file entries during export scan
 		}
 		if b, rErr := os.ReadFile(path); rErr == nil && strings.Contains(string(b), "PROD_SECRET_DO_NOT_LEAK") {
 			t.Fatalf("CRITICAL: Locked secret leaked into shareable git-brain export at %s", path)

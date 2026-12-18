@@ -88,7 +88,7 @@ func collectCandidateHubs(primary string) []string {
 		out = append(out, u)
 	}
 	add(primary)
-	for _, part := range strings.Split(os.Getenv("NEKTAR_HUB_URLS"), ",") {
+	for part := range strings.SplitSeq(os.Getenv("NEKTAR_HUB_URLS"), ",") {
 		add(part)
 	}
 	return out
@@ -293,7 +293,7 @@ func mintGitRemoteCarrierBEEF(ctx context.Context, app *service.App, payloadByte
 		if bErr != nil || ftx == nil {
 			// Never submit a fake synthetic MerklePath carrier to live Mainnet/Testnet hubs:
 			// surface a clean unfunded sentinel so the caller prints the direct @<chirpRoot> clone command.
-			return nil, fmt.Errorf("%w: %v", errLiveCarrierUnfunded, bErr)
+			return nil, fmt.Errorf("%w: %w", errLiveCarrierUnfunded, bErr)
 		}
 		if app.Port.WalletMode() != "client" {
 			if _, brErr := app.Port.Broadcast(ctx, ftx, fee, spend); brErr != nil {
@@ -367,7 +367,7 @@ func verifyHubSubmitSTEAK(topic string, raw []byte) error {
 		OutputsToAdmit []uint32 `json:"outputsToAdmit"`
 	}
 	if err := json.Unmarshal(trimmed, &steak); err != nil {
-		return nil
+		return nil //nolint:nilerr // non-STEAK HTTP response body; caller already verified 2xx status
 	}
 	if entry, ok := steak[topic]; ok {
 		if len(entry.OutputsToAdmit) == 0 {
@@ -780,7 +780,7 @@ func importVerifiedArchiveIntoLocalSpace(
 			if rep != nil {
 				reason = rep.Reason
 			}
-			return fmt.Errorf("gitremote: remote archive verification failed: %s (%v)", reason, err)
+			return fmt.Errorf("gitremote: remote archive verification failed: %s (%w)", reason, err)
 		}
 		if expectedOwnerPub != "" && rep.SignerPub != "" && !strings.EqualFold(rep.SignerPub, expectedOwnerPub) {
 			return fmt.Errorf("gitremote: remote archive signer %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", rep.SignerPub)
