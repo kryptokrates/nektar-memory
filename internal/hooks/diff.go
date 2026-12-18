@@ -109,8 +109,8 @@ func RenderUnifiedLineDiff(relPath, before, after string) []byte {
 }
 
 func writePrefixedLines(sb *strings.Builder, prefix byte, block string) {
-	lines := strings.Split(strings.TrimSuffix(block, "\n"), "\n")
-	for _, l := range lines {
+	lines := strings.SplitSeq(strings.TrimSuffix(block, "\n"), "\n")
+	for l := range lines {
 		sb.WriteByte(prefix)
 		sb.WriteString(l)
 		sb.WriteByte('\n')

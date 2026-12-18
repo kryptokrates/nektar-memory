@@ -1,0 +1,188 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/kryptokrates/nektar-core/memengine"
+
+	"github.com/kryptokrates/nektar-memory/internal/extract"
+	"github.com/kryptokrates/nektar-memory/internal/hooks"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
+)
+
+func (s *Server) handleHookAppendTrace(w http.ResponseWriter, r *http.Request) {
+	var in memengine.AppendTraceInput
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	backend := hooks.NewInProcessBackendWithIndex(s.App.Engine, s.App.Index, s.App.Grace)
+	res, err := backend.AppendTrace(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if res == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleHookAutoCapture(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ClientID           string                       `json:"clientId"`
+		SessionID          string                       `json:"sessionId"`
+		Directives         []extract.ExtractedDirective `json:"directives"`
+		DerivedFromTraceID string                       `json:"derivedFromTraceId"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	backend := hooks.NewInProcessBackendWithIndex(s.App.Engine, s.App.Index, s.App.Grace)
+	saved, err := backend.SaveDirectives(r.Context(), in.ClientID, in.SessionID, in.Directives, in.DerivedFromTraceID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": saved})
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.URL.Query().Get("space"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 30
+	}
+	items, err := s.App.Index.SearchSessions(r.Context(), q, space, limit)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if items == nil {
+		items = []memindex.SessionCapsule{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"space":    space,
+		"count":    len(items),
+		"sessions": items,
+	})
+}
+
+func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	cap, err := s.App.Index.GetSessionCapsule(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, memindex.ErrSessionNotFound) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "session": cap})
+}
+
+func (s *Server) handleCaptureSession(w http.ResponseWriter, r *http.Request) {
+	var cap memindex.SessionCapsule
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&cap); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.App.CaptureSession(r.Context(), cap); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sessionId": cap.SessionID})
+}
+
+func (s *Server) handlePromoteSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var body struct {
+		Space string `json:"space"`
+		Path  string `json:"path"`
+	}
+	if r.ContentLength != 0 {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body)
+	}
+	res, err := s.App.PromoteSessionToNote(r.Context(), "http", id, body.Space, body.Path)
+	if err != nil {
+		if errors.Is(err, memindex.ErrSessionNotFound) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := s.App.Index.DeleteSessionCapsule(r.Context(), id); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sessionId": id})
+}
+
+func (s *Server) handleSpaceGraph(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	graph, err := s.App.SpaceGraph(r.Context(), space, branch)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, graph)
+}
+
+func (s *Server) handleNoteConnections(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	seq, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("seq")), 10, 64)
+	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	conn, err := s.App.NoteConnections(r.Context(), space, seq, relPath)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, conn)
+}
+
+func (s *Server) handleBrainConsolidate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Space     string  `json:"space"`
+		Branch    string  `json:"branch"`
+		Dir       string  `json:"dir"`
+		Threshold float64 `json:"threshold"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&in); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if strings.TrimSpace(in.Dir) != "" {
+		rep, err := s.App.ConsolidateDir(in.Dir, in.Space, in.Threshold)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, rep)
+		return
+	}
+	rep, err := s.App.ConsolidateSpace(r.Context(), in.Space, in.Branch, in.Threshold)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}

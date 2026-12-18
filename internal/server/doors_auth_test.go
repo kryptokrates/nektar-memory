@@ -38,10 +38,10 @@ func TestHeadlessAuthCSRFDoorsAndReadyz(t *testing.T) {
 			t.Fatalf("GET %s = %d: %s", p, w.Code, w.Body.String())
 		}
 	}
-	wRedir := httptest.NewRecorder()
-	srv.ServeHTTP(wRedir, httptest.NewRequest(http.MethodGet, "/", nil))
-	if wRedir.Code != http.StatusFound || !strings.HasSuffix(wRedir.Header().Get("Location"), "/brain") {
-		t.Fatalf("GET / expected 302 to /brain, got %d loc=%q", wRedir.Code, wRedir.Header().Get("Location"))
+	wRoot := httptest.NewRecorder()
+	srv.ServeHTTP(wRoot, httptest.NewRequest(http.MethodGet, "/", nil))
+	if wRoot.Code != http.StatusOK || !strings.Contains(wRoot.Body.String(), `"mode":"headless"`) {
+		t.Fatalf("GET / expected 200 headless JSON, got %d body=%q", wRoot.Code, wRoot.Body.String())
 	}
 
 	// 2. Unauthenticated API call fails closed with 401.

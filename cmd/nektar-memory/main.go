@@ -14,13 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
-	"github.com/kryptokrates/nektar-memory/internal/hooks"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
@@ -138,6 +138,10 @@ func run(args []string) error {
 		return cmdRemember(rest)
 	case "recall":
 		return cmdRecall(rest)
+	case "ask", "query":
+		return cmdAsk(rest)
+	case "sessions":
+		return cmdSessions(rest)
 	case "ground":
 		return cmdGround(rest)
 	case "verify":
@@ -164,41 +168,40 @@ func run(args []string) error {
 		return cmdRemoteHelper(rest)
 	case "remote-install":
 		return cmdRemoteInstall(rest)
-	case "status", "wallet":
-		return cmdStatus(rest)
+	case "status":
+		return cmdStatus(rest, false)
+	case "wallet":
+		return cmdStatus(rest, true)
 	default:
 		return fmt.Errorf("unknown command %q (run 'nektar-memory help')", cmd)
 	}
 }
 
 func printUsage() {
-	fmt.Println(`nektar-memory — Universal Git-Versioned, Encrypted, Provable Markdown Memory
+	fmt.Println(`nektar-memory — Encrypted, Secret-Safe, Git-Versioned Markdown Memory for AI Agents
 
 Usage:
   nektar-memory <command> [flags]
 
 Core Commands:
-  serve | up    Start headless HTTP API & Streamable HTTP MCP (/mcp) on :18422 (UI served by nektar Console :18420/brain)
+  serve | up    Start headless local HTTP API & MCP server (:18422)
   mcp           Run stdio MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
-  brain         Manage Mem-Forever compatible encrypted Git brains: init | check | boot | paste | handoff | sign-handoff | handoff-close | confirm-exclude | import | remote-check | pre-push-check | install-push-guard | export-git | import-git
-  ilang         100% offline MIT iLang v5.0 canon & validators: verify | validate | lookup | fv5
-  doors         Cryptographic machine doors (bsecret:// + borg + SMT + Judge JIT Gate): harvest | add | unlock | otp | verify | import | import-dir | status | enroll-device | revoke-device
-  remote-helper Run standard Git remote helper (nektar://) — or invoke via git-remote-nektar binary/symlink
-  remote-install Install git-remote-nektar helper alongside nektar-memory binary so 'git push nektar main' works anywhere
-  sync          Sync Markdown workspace with CommonMark AST section diffs & [!LOCK] vault siphoning
-  watch         Continuously watch a Markdown workspace and commit section changes
-  unseal        Unseal [!LOCKED] vault stubs back to disk (operator-only; supports Nektar Judge gate)
-  remember      Save a Git-versioned encrypted note into a Space
-  recall        Search and recall notes (SQLite FTS5 + branch/commit time-travel)
-  ground        Verify claims against committed notes and emit a signed nektarr1.* receipt
-  verify        Verify a .zip Open Memory Archive, .md file with receipts, or nektarr1.* token
+  remember      Save an encrypted, Git-versioned Markdown note into a Space
+  recall        Search notes (~10 ms SQLite FTS5, -graph 1-hop [[wikilinks]], -sessions, -at commit)
+  ask           Search notes + 1-hop [[wikilinks]] + auto-captured coding sessions in one command
+  sessions      Manage passive coding-session capsules: list | search | show | promote | forget
+  brain         Structured Markdown brains: init | check | consolidate | boot | paste | handoff | sign-handoff | install-push-guard
+  doors         Encrypted Secret Doors: harvest | add | unlock | otp | verify | status | enroll-device | revoke-device
+  sync | watch  Sync or continuously watch a Markdown folder with > [!LOCK] vault encryption
+  unseal        Unseal [!LOCKED] vault blocks back to disk (operator-only; optional Judge gate)
+  ground        Verify claims against cited notes and emit a signed nektarr1.* receipt
+  verify        Verify a .zip memory archive, .md file with receipts, or nektarr1.* token offline
   repo          Manage Spaces: list | log | diff | branch | merge | anchor | export | markdown
-  ingest        Ingest a local directory or document tree with secret scrubbing
-  import        Import Markdown, text, ChatGPT .zip, Claude .zip, or DeepSeek .zip archives
-  dock          Connect nektar-memory to any compatible AI/editor client (or --project for .mcp.json)
-  hook          Run fast <150ms fail-open pre/post/stop agent hooks
-  judge         Optional nektar Robot Judge bridge: status | sync-facts | adjudicate
-  status|wallet Show node status, wallet balance, identity pubkey, and Judge connectivity
+  remote-install Install git-remote-nektar so standard 'git push' works with encrypted nektar:// remotes
+  ingest|import Ingest folders or import Markdown, ChatGPT .zip, Claude .zip, or DeepSeek .zip
+  dock | hook   Connect Claude, Cursor, Codex, Gemini, Hermes & 16+ AI clients with <20 ms hooks
+  ilang | judge Offline MIT iLang v5.0 validator & optional Nektar Safety Rule Engine bridge
+  status|wallet Show local memory status (free 0-sat timestamping by default; 'wallet' for optional funding)
   version       Print version`)
 }
 
@@ -419,7 +422,7 @@ func cmdRecall(args []string) error {
 	var g globalFlags
 	var space, branch, atCommit, query string
 	var limit int
-	var includeLocked bool
+	var includeLocked, includeGraph, includeSessions bool
 	fs := flag.NewFlagSet("recall", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", "", "Space name (omit to search all active Spaces)")
@@ -428,6 +431,8 @@ func cmdRecall(args []string) error {
 	fs.StringVar(&query, "query", "", "Search query")
 	fs.IntVar(&limit, "limit", 12, "Max results")
 	fs.BoolVar(&includeLocked, "locked", false, "Include Locked L80 notes (owner clearance)")
+	fs.BoolVar(&includeGraph, "graph", false, "Expand top matches by 1-hop [[wikilink]] and backlink neighbors")
+	fs.BoolVar(&includeSessions, "sessions", false, "Include matching auto-captured coding-session capsules")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -449,6 +454,8 @@ func cmdRecall(args []string) error {
 		Limit:                limit,
 		AllowUnanchoredDraft: true,
 		IncludeLocked:        includeLocked,
+		IncludeGraph:         includeGraph,
+		IncludeSessions:      includeSessions,
 		OwnerView:            true,
 	})
 	if err != nil {
@@ -745,20 +752,9 @@ func cmdHook(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	ctx := context.Background()
-	app, err := openApp(ctx, g)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = app.Close() }()
-	backend := hooks.NewInProcessBackend(app.Engine, app.Grace)
-	runner := hooks.NewRunner(backend)
 	_ = client
 	_ = event
-	if code := runner.Run(ctx, fs.Args(), os.Stdin, os.Stdout, os.Stderr); code != 0 {
-		return fmt.Errorf("hook exited with code %d", code)
-	}
-	return nil
+	return runHookFastOrInProcess(context.Background(), g, fs.Args())
 }
 
 func cmdJudge(args []string) error {
@@ -816,10 +812,13 @@ func cmdJudge(args []string) error {
 	}
 }
 
-func cmdStatus(args []string) error {
+func cmdStatus(args []string, showWallet bool) error {
 	var g globalFlags
+	var asJSON, verbose bool
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
+	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
+	fs.BoolVar(&verbose, "verbose", false, "Include optional wallet and funding details")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -832,15 +831,36 @@ func cmdStatus(args []string) error {
 	bal := app.Port.BalanceSats()
 	addr, _ := app.Port.FundAddress()
 	repos, _ := app.Engine.ListRepos(ctx)
-	return printJSON(map[string]any{
-		"app":         "nektar-memory",
-		"version":     version,
-		"network":     app.Network,
-		"dataDir":     app.DataDir,
-		"identityPub": app.Port.IdentityPubHex(),
-		"address":     addr,
-		"balanceSats": bal,
-		"spaceCount":  len(repos),
-		"judge":       app.Judge.Health(ctx),
-	})
+	sessCount := app.Index.CountSessions(ctx, "")
+	jh := app.Judge.Health(ctx)
+	payload := map[string]any{
+		"app":          "nektar-memory",
+		"version":      version,
+		"network":      app.Network,
+		"dataDir":      app.DataDir,
+		"identityPub":  app.Port.IdentityPubHex(),
+		"address":      addr,
+		"balanceSats":  bal,
+		"spaceCount":   len(repos),
+		"sessionCount": sessCount,
+		"judge":        jh,
+	}
+	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
+	if asJSON || !isTTY {
+		return printJSON(payload)
+	}
+	fmt.Printf("nektar-memory v%s (%s)\n", version, app.DataDir)
+	fmt.Printf("  spaces       : %d encrypted Git Space(s)\n", len(repos))
+	fmt.Printf("  sessions     : %d auto-captured coding session(s)\n", sessCount)
+	if jh.Connected {
+		fmt.Printf("  rule engine  : connected (%s)\n", jh.BaseURL)
+	} else {
+		fmt.Printf("  rule engine  : standalone local mode (pair with 'nektar serve' for hard safety gates)\n")
+	}
+	if showWallet || verbose || bal > 0 {
+		fmt.Printf("  wallet       : %s (%d sats)\n", addr, bal)
+	} else {
+		fmt.Printf("  timestamping : free automatic mode (0-sat sponsored; run 'nektar-memory wallet' for optional self-funding)\n")
+	}
+	return nil
 }

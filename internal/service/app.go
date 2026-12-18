@@ -283,15 +283,17 @@ func (a *App) Close() error {
 
 // RecallOptions configures universal Space recall combining FTS5 ranking + memengine verification.
 type RecallOptions struct {
-	ClientID             string
-	Space                string
-	Query                string
-	Branch               string
-	AtCommit             string
-	Limit                int
-	AllowUnanchoredDraft bool
-	IncludeLocked        bool
-	OwnerView            bool
+	ClientID             string `json:"clientId,omitempty"`
+	Space                string `json:"space,omitempty"`
+	Query                string `json:"query,omitempty"`
+	Branch               string `json:"branch,omitempty"`
+	AtCommit             string `json:"atCommit,omitempty"`
+	Limit                int    `json:"limit,omitempty"`
+	AllowUnanchoredDraft bool   `json:"allowUnanchoredDraft,omitempty"`
+	IncludeLocked        bool   `json:"includeLocked,omitempty"`
+	IncludeGraph         bool   `json:"includeGraph,omitempty"`
+	IncludeSessions      bool   `json:"includeSessions,omitempty"`
+	OwnerView            bool   `json:"ownerView,omitempty"`
 }
 
 // Recall performs fast FTS5-assisted keyword recall combined with verifiable memengine decryption
@@ -444,7 +446,7 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 							Tool:   "recall",
 						})
 					}
-					return fastResults, nil
+					return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults), nil
 				}
 			}
 		}
@@ -504,7 +506,7 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 			})
 		}
 	}
-	return results, nil
+	return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results), nil
 }
 
 // Remember commits a note into a Git-versioned Space, indexes it in FTS5 (unless Locked), and logs access.

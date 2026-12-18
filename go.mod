@@ -8,8 +8,9 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gofrs/flock v0.13.2
-	github.com/kryptokrates/nektar-core v0.2.21-0.20261218065610-6b9a5342cd42
+	github.com/kryptokrates/nektar-core v0.2.21-0.20261218083743-8b6bf3b686e2
 	github.com/lightwebinc/bcommon v0.40.0
+	github.com/mattn/go-isatty v0.0.24
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/natefinch/atomic v1.0.1
 	github.com/pelletier/go-toml/v2 v2.4.3
@@ -37,7 +38,6 @@ require (
 	github.com/lightwebinc/interest-relay v0.1.0 // indirect
 	github.com/lightwebinc/overlay-bridge v0.18.2 // indirect
 	github.com/lightwebinc/shard-common v0.29.0 // indirect
-	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mrz1836/go-whatsonchain v1.4.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pandatix/go-abnf v0.5.2 // indirect

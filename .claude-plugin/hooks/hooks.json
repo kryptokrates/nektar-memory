@@ -4,7 +4,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]
@@ -14,7 +14,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]
@@ -24,7 +24,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]
@@ -34,7 +34,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]
@@ -44,7 +44,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]
@@ -54,7 +54,7 @@
       {
         "hooks": [
           {
-            "command": "nektar hook run --provider=claude-code",
+            "command": "nektar-memory hook run --provider=claude-code",
             "type": "command"
           }
         ]

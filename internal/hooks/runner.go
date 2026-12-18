@@ -18,10 +18,11 @@ import (
 	"github.com/speakeasy-api/agenthooks/transcript"
 
 	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
-	memory "github.com/kryptokrates/nektar-core/memengine"
-	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
 const (
@@ -62,24 +63,31 @@ type Backend interface {
 	Prefetch(ctx context.Context, req PrefetchRequest) (*PrefetchResponse, error)
 	AppendTrace(ctx context.Context, in memory.AppendTraceInput) (*memory.AppendTraceResult, error)
 	SaveDirectives(ctx context.Context, clientID, sessionID string, dirs []extract.ExtractedDirective, derivedFromTraceID string) (int, error)
+	CaptureSession(ctx context.Context, cap memindex.SessionCapsule) error
 }
 
 // InProcessBackend executes hook operations directly against an in-memory/local *memory.Service.
 type InProcessBackend struct {
 	Mem          *memory.Service
+	Index        *memindex.Index
 	Grace        *extract.GraceQueue
 	PolicyLookup func(clientID string) (paused bool, guardSecrets bool, allowSpace func(string) bool)
 }
 
 // NewInProcessBackend wraps mem and an optional 5-minute Undo GraceQueue.
 func NewInProcessBackend(mem *memory.Service, grace *extract.GraceQueue) *InProcessBackend {
+	return NewInProcessBackendWithIndex(mem, nil, grace)
+}
+
+// NewInProcessBackendWithIndex wraps mem, an optional FTS5/session Index, and a 5-minute Undo GraceQueue.
+func NewInProcessBackendWithIndex(mem *memory.Service, idx *memindex.Index, grace *extract.GraceQueue) *InProcessBackend {
 	if grace == nil {
 		grace = extract.NewGraceQueue(extract.AutoCaptureUndoGraceWindow)
 	}
 	if mem != nil {
 		mem.SetAnchorHoldCheck(grace.IsNoteHeldFromAnchor)
 	}
-	return &InProcessBackend{Mem: mem, Grace: grace}
+	return &InProcessBackend{Mem: mem, Index: idx, Grace: grace}
 }
 
 func (b *InProcessBackend) ResolveSpaceForCWD(cwd string) string {
@@ -215,7 +223,54 @@ func (b *InProcessBackend) SaveDirectives(ctx context.Context, clientID, session
 	return saved, nil
 }
 
-// DaemonHTTPBackend talks to a live loopback Nektar daemon (`127.0.0.1:18420`) using a client-scoped dock token.
+// CaptureSession stores or merges a passive coding-session capsule into b.Index when available.
+func (b *InProcessBackend) CaptureSession(ctx context.Context, cap memindex.SessionCapsule) error {
+	if b == nil || b.Index == nil || strings.TrimSpace(cap.SessionID) == "" {
+		return nil
+	}
+	paused, _, allowFn := b.ClientPolicy(ctx, cap.Client)
+	if paused {
+		return nil
+	}
+	if allowFn != nil && !allowFn(cap.Space) {
+		return nil
+	}
+	return b.Index.UpsertSessionCapsule(ctx, cap)
+}
+
+// ProbeDaemonHTTPBackend probes a running loopback nektar-memory daemon (`/v1/health`) within 35 ms.
+// When reachable, callers use DaemonHTTPBackend (<20 ms per hook) instead of cold-opening SQLite + chain ports.
+func ProbeDaemonHTTPBackend(ctx context.Context, baseURL, authToken string) (*DaemonHTTPBackend, bool) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return nil, false
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 35*time.Millisecond)
+	defer cancel()
+	hc := &http.Client{Timeout: 35 * time.Millisecond}
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, base+"/v1/health", nil)
+	if err != nil {
+		return nil, false
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var payload struct {
+		OK  bool   `json:"ok"`
+		App string `json:"app"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&payload) != nil || !payload.OK {
+		return nil, false
+	}
+	return NewDaemonHTTPBackend(base, authToken, ""), true
+}
+
+// DaemonHTTPBackend talks to a live loopback Nektar daemon (`127.0.0.1:18422`) using a bearer token.
 type DaemonHTTPBackend struct {
 	BaseURL    string
 	OperatorTk string
@@ -316,10 +371,11 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 	var notes []PrefetchNote
 	seen := make(map[string]bool)
 	fetchSpace := func(space string, limit int) (paused bool) {
-		raw, code, err := d.doJSON(ctx, req.ClientID, http.MethodPost, "/v1/tools/recall", false, map[string]any{
-			"memory": space,
-			"query":  req.Query,
-			"limit":  limit,
+		raw, code, err := d.doJSON(ctx, req.ClientID, http.MethodPost, "/v1/recall", true, map[string]any{
+			"clientId": req.ClientID,
+			"space":    space,
+			"query":    req.Query,
+			"limit":    limit,
 		})
 		if err != nil || code != http.StatusOK {
 			return false
@@ -327,6 +383,7 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 		var resp struct {
 			Paused bool           `json:"paused"`
 			Items  []PrefetchNote `json:"items"`
+			Notes  []PrefetchNote `json:"notes"`
 		}
 		if json.Unmarshal(raw, &resp) != nil {
 			return false
@@ -334,7 +391,11 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 		if resp.Paused {
 			return true
 		}
-		for _, it := range resp.Items {
+		candidates := resp.Notes
+		if len(candidates) == 0 {
+			candidates = resp.Items
+		}
+		for _, it := range candidates {
 			key := fmt.Sprintf("%s#%d", it.Space, it.Seq)
 			if !seen[key] && strings.TrimSpace(it.Text) != "" {
 				seen[key] = true
@@ -359,7 +420,7 @@ func (d *DaemonHTTPBackend) AppendTrace(ctx context.Context, in memory.AppendTra
 		return nil, nil
 	}
 	cid := strings.TrimPrefix(in.Client, "dock:")
-	raw, code, err := d.doJSON(ctx, cid, http.MethodPost, "/v1/traces", false, in)
+	raw, code, err := d.doJSON(ctx, cid, http.MethodPost, "/v1/hooks/trace", true, in)
 	if err != nil || code != http.StatusOK {
 		return nil, err
 	}
@@ -372,7 +433,7 @@ func (d *DaemonHTTPBackend) SaveDirectives(ctx context.Context, clientID, sessio
 	if d == nil || d.BaseURL == "" || len(dirs) == 0 {
 		return 0, nil
 	}
-	raw, code, err := d.doJSON(ctx, clientID, http.MethodPost, "/v1/notes/autocapture", false, map[string]any{
+	raw, code, err := d.doJSON(ctx, clientID, http.MethodPost, "/v1/hooks/autocapture", true, map[string]any{
 		"clientId":           clientID,
 		"sessionId":          sessionID,
 		"directives":         dirs,
@@ -391,19 +452,35 @@ func (d *DaemonHTTPBackend) SaveDirectives(ctx context.Context, clientID, sessio
 		derived = []string{derivedFromTraceID}
 	}
 	for _, dir := range dirs {
-		_, rCode, rErr := d.doJSON(ctx, clientID, http.MethodPost, "/v1/tools/remember", false, map[string]any{
-			"memory":         dir.Space,
-			"text":           dir.QuarantinedText(),
-			"class":          dir.Class,
-			"locked":         dir.Locked,
-			"sessionId":      sessionID,
-			"derivedFromIds": derived,
+		lvl := memory.ResolveUserNoteLevel(dir.Level, false, "", dir.Locked)
+		_, rCode, rErr := d.doJSON(ctx, clientID, http.MethodPost, "/v1/remember", true, memory.RememberInput{
+			Shard:          dir.Space,
+			Text:           dir.QuarantinedText(),
+			Class:          dir.Class,
+			Level:          lvl,
+			Source:         "hook:" + clientID,
+			SessionID:      sessionID,
+			DerivedFromIDs: derived,
 		})
 		if rErr == nil && rCode == http.StatusOK {
 			saved++
 		}
 	}
 	return saved, nil
+}
+
+func (d *DaemonHTTPBackend) CaptureSession(ctx context.Context, cap memindex.SessionCapsule) error {
+	if d == nil || d.BaseURL == "" || strings.TrimSpace(cap.SessionID) == "" {
+		return nil
+	}
+	_, code, err := d.doJSON(ctx, cap.Client, http.MethodPost, "/v1/sessions/capture", true, cap)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("hooks: session capture returned HTTP %d", code)
+	}
+	return nil
 }
 
 // FormatInjectedContext renders prefetched Notes into a compact, bounded `<nektar-memory>` block.
@@ -582,6 +659,33 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 			Summary:      string(cleanSumBytes),
 			HasSecret:    inSecret || outSecret || sumSecret,
 		})
+		if !isSubagentHookEvent(&e.Event) {
+			var tin commonEditInput
+			_ = json.Unmarshal(e.Tool.Input, &tin)
+			draft := extract.SynthesizeSessionCapsule(extract.SessionTranscriptInput{
+				SessionID: sessionID,
+				Client:    clientID,
+				Space:     space,
+				CWD:       cwd,
+				Tools: []extract.SessionToolActivity{{
+					ToolName: e.Tool.Name,
+					FilePath: firstNonEmptyStr(tin.FilePath, tin.Path, tin.TargetFile),
+					Command:  tin.Command,
+					Summary:  string(cleanSumBytes),
+				}},
+			})
+			if len(draft.FilesTouched) > 0 || len(draft.CommandsRun) > 0 {
+				_ = b.CaptureSession(tCtx, memindex.SessionCapsule{
+					SessionID:    sessionID,
+					Client:       clientID,
+					Space:        space,
+					CWD:          cwd,
+					FilesTouched: draft.FilesTouched,
+					CommandsRun:  draft.CommandsRun,
+					ToolCount:    1,
+				})
+			}
+		}
 		return agenthooks.Observed(), nil
 	}
 }
@@ -601,7 +705,7 @@ func extractLatestProgressLineFromNotes(notes []PrefetchNote) string {
 	latest := ""
 	for _, n := range notes {
 		inFence := false
-		for _, rawLine := range strings.Split(strings.ReplaceAll(n.Text, "\r\n", "\n"), "\n") {
+		for rawLine := range strings.SplitSeq(strings.ReplaceAll(n.Text, "\r\n", "\n"), "\n") {
 			t := strings.TrimSpace(rawLine)
 			if strings.HasPrefix(t, "```") {
 				inFence = !inFence
@@ -656,6 +760,27 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 			HasSecret:   hadSecret,
 			Summary:     summary,
 		})
+		msgs := collectSessionMessagesFromTranscript(e.Provider, e.Session.TranscriptPath)
+		draft := extract.SynthesizeSessionCapsule(extract.SessionTranscriptInput{
+			SessionID: sessionID,
+			Client:    clientID,
+			Space:     space,
+			CWD:       cwd,
+			Messages:  msgs,
+		})
+		if draft.OutcomeSummary == "" && progressLine != "" {
+			draft.OutcomeSummary = progressLine
+		}
+		if draft.PromptGoal != "" || draft.OutcomeSummary != "" {
+			_ = b.CaptureSession(tCtx, memindex.SessionCapsule{
+				SessionID:      sessionID,
+				Client:         clientID,
+				Space:          space,
+				CWD:            cwd,
+				PromptGoal:     draft.PromptGoal,
+				OutcomeSummary: draft.OutcomeSummary,
+			})
+		}
 		return nil
 	}
 }
@@ -676,6 +801,26 @@ func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (ag
 			dirs := extract.ExtractDirectives(userCorpus, space)
 			if len(dirs) > 0 {
 				_, _ = b.SaveDirectives(tCtx, clientID, sessionID, dirs, "")
+			}
+		}
+		msgs := collectSessionMessagesFromTranscript(e.Provider, e.Session.TranscriptPath)
+		if len(msgs) > 0 {
+			draft := extract.SynthesizeSessionCapsule(extract.SessionTranscriptInput{
+				SessionID: sessionID,
+				Client:    clientID,
+				Space:     space,
+				CWD:       cwd,
+				Messages:  msgs,
+			})
+			if draft.PromptGoal != "" || draft.OutcomeSummary != "" {
+				_ = b.CaptureSession(tCtx, memindex.SessionCapsule{
+					SessionID:      sessionID,
+					Client:         clientID,
+					Space:          space,
+					CWD:            cwd,
+					PromptGoal:     draft.PromptGoal,
+					OutcomeSummary: draft.OutcomeSummary,
+				})
 			}
 		}
 		return agenthooks.Finish(), nil
@@ -733,4 +878,44 @@ func collectUserPromptsFromTranscript(p agenthooks.Provider, transcriptPath stri
 		}
 	}
 	return sb.String()
+}
+
+func collectSessionMessagesFromTranscript(p agenthooks.Provider, transcriptPath string) []extract.SessionMessage {
+	tp := strings.TrimSpace(transcriptPath)
+	if tp == "" {
+		return nil
+	}
+	entries, err := transcript.ReadFile(p, tp)
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	var out []extract.SessionMessage
+	const headKeep = 8
+	const tailKeep = 40
+	appendEntry := func(ent transcript.Entry) {
+		txt := strings.TrimSpace(ent.Text)
+		if txt == "" {
+			return
+		}
+		role := strings.ToLower(strings.TrimSpace(ent.Role))
+		if role == "" {
+			role = strings.ToLower(strings.TrimSpace(ent.Type))
+		}
+		if role == "user" || role == "human" || role == "assistant" || role == "agent" || role == "model" {
+			out = append(out, extract.SessionMessage{Role: role, Text: txt})
+		}
+	}
+	if len(entries) <= headKeep+tailKeep {
+		for _, ent := range entries {
+			appendEntry(ent)
+		}
+		return out
+	}
+	for i := 0; i < headKeep; i++ {
+		appendEntry(entries[i])
+	}
+	for i := len(entries) - tailKeep; i < len(entries); i++ {
+		appendEntry(entries[i])
+	}
+	return out
 }

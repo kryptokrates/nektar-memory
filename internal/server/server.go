@@ -28,7 +28,7 @@ import (
 )
 
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
-// for nektar-memory. Browser requests to `/` redirect to the single unified Nektar Console (`/brain`).
+// for nektar-memory.
 type Server struct {
 	App       *service.App
 	Version   string
@@ -79,19 +79,6 @@ func resolveOrCreateAuthToken(app *service.App) string {
 		_ = core.HardenSecretFileACL(tokPath)
 	}
 	return tok
-}
-
-func (s *Server) consoleRedirectURL() string {
-	if s.App != nil && s.App.Judge != nil && strings.TrimSpace(s.App.Judge.BaseURL()) != "" {
-		return strings.TrimRight(strings.TrimSpace(s.App.Judge.BaseURL()), "/") + "/brain"
-	}
-	if u := strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL")); u != "" {
-		return strings.TrimRight(u, "/") + "/brain"
-	}
-	if s.App != nil && s.App.Network == "testnet" {
-		return "http://127.0.0.1:18430/brain"
-	}
-	return "http://127.0.0.1:18420/brain"
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +159,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/spaces/{space}/anchor", s.handleAnchorSpace)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/export", s.handleExportSpace)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/markdown", s.handleExportMarkdown)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/graph", s.handleSpaceGraph)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/connections", s.handleNoteConnections)
 
 	s.mux.HandleFunc("POST /v1/remember", s.handleRemember)
 	s.mux.HandleFunc("POST /v1/recall", s.handleRecall)
@@ -179,6 +168,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/sync", s.handleSync)
 	s.mux.HandleFunc("POST /v1/import", s.handleImport)
 	s.mux.HandleFunc("POST /v1/ingest", s.handleIngest)
+
+	s.mux.HandleFunc("POST /v1/hooks/trace", s.handleHookAppendTrace)
+	s.mux.HandleFunc("POST /v1/hooks/autocapture", s.handleHookAutoCapture)
+	s.mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
+	s.mux.HandleFunc("GET /v1/sessions/{id}", s.handleGetSession)
+	s.mux.HandleFunc("POST /v1/sessions/capture", s.handleCaptureSession)
+	s.mux.HandleFunc("POST /v1/sessions/{id}/promote", s.handlePromoteSession)
+	s.mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleDeleteSession)
 
 	s.mux.HandleFunc("GET /v1/traces", s.handleListTraces)
 	s.mux.HandleFunc("GET /v1/access-log", s.handleAccessLog)
@@ -208,6 +205,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/brain/sign-handoff", s.handleBrainSignHandoff)
 	s.mux.HandleFunc("POST /v1/brain/handoff-close", s.handleBrainHandoffClose)
 	s.mux.HandleFunc("POST /v1/brain/confirm-exclude", s.handleBrainConfirmExclude)
+	s.mux.HandleFunc("POST /v1/brain/consolidate", s.handleBrainConsolidate)
 
 	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT + Robot Judge JIT Gate) & RFC 6962 L80 blogs summaries
 	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
@@ -222,9 +220,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
 	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
 
-	// Single Unified UI Policy: nektar-memory runs headless; browser visits redirect to nektar's unified Console.
-	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, s.consoleRedirectURL(), http.StatusFound)
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"service": "nektar-memory",
+			"mode":    "headless",
+			"version": s.Version,
+			"mcp":     "/mcp",
+			"health":  "/v1/health",
+		})
 	})
 }
 
@@ -248,14 +252,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		canonPin = cm
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"app":         "nektar-memory",
-		"version":     s.Version,
-		"network":     s.App.Network,
-		"identityPub": pub,
-		"dataDir":     s.App.DataDir,
-		"judge":       s.App.Judge.Health(r.Context()),
-		"ilangCanon":  canonPin,
+		"ok":           true,
+		"app":          "nektar-memory",
+		"version":      s.Version,
+		"network":      s.App.Network,
+		"identityPub":  pub,
+		"dataDir":      s.App.DataDir,
+		"sessionCount": s.App.Index.CountSessions(r.Context(), ""),
+		"judge":        s.App.Judge.Health(r.Context()),
+		"ilangCanon":   canonPin,
 	})
 }
 

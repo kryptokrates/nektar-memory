@@ -71,10 +71,7 @@ func (a *App) AdvanceHandoffSeqFloor(ctx context.Context, space string, minSeq u
 	}
 	key := handoffSeqFloorPrefix + normSpaceKey(space)
 	cur := a.GetHandoffSeqFloor(space)
-	next := cur
-	if minSeq > next {
-		next = minSeq
-	}
+	next := max(minSeq, cur)
 	if err := a.DB.SetKV(key, strconv.FormatUint(next, 10)); err != nil {
 		return cur, err
 	}
@@ -205,17 +202,17 @@ func (a *App) checkAndNormalizeBrainWrite(ctx context.Context, in *memengine.Rem
 
 // SignHandoffResult summarizes BRC-100 Owner signing of handoff/CURRENT.md (and any ::BOUNDARY blocks inside).
 type SignHandoffResult struct {
-	Space         string `json:"space"`
-	Branch        string `json:"branch"`
-	OwnerPubHex   string `json:"ownerPubHex"`
-	HandoffSeq    uint64 `json:"handoffSeq"`
-	ExpiresAt     string `json:"expiresAt"`
-	SignedBlocks  int    `json:"signedBlocks"`
-	SignedMD      string `json:"signedMarkdown"`
-	Committed     bool   `json:"committed"`
-	Seq           int64  `json:"seq,omitempty"`
-	CommitHash    string `json:"commitHash,omitempty"`
-	ReceiptToken  string `json:"receiptToken,omitempty"`
+	Space        string `json:"space"`
+	Branch       string `json:"branch"`
+	OwnerPubHex  string `json:"ownerPubHex"`
+	HandoffSeq   uint64 `json:"handoffSeq"`
+	ExpiresAt    string `json:"expiresAt"`
+	SignedBlocks int    `json:"signedBlocks"`
+	SignedMD     string `json:"signedMarkdown"`
+	Committed    bool   `json:"committed"`
+	Seq          int64  `json:"seq,omitempty"`
+	CommitHash   string `json:"commitHash,omitempty"`
+	ReceiptToken string `json:"receiptToken,omitempty"`
 }
 
 // SignBrainDocument signs all `::PROGRESS`, `::BOUNDARY`, and `@OWNER` `::DECIDE` tombstone blocks in markdownText

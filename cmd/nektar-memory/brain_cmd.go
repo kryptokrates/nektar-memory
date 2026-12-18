@@ -24,7 +24,7 @@ import (
 
 func cmdBrain(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nektar-memory brain <init|check|boot|paste|handoff|sign-handoff|handoff-close|confirm-exclude|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
+		return errors.New("usage: nektar-memory brain <init|check|consolidate|boot|paste|handoff|sign-handoff|handoff-close|confirm-exclude|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -33,6 +33,8 @@ func cmdBrain(args []string) error {
 		return cmdBrainInit(rest)
 	case "check":
 		return cmdBrainCheck(rest)
+	case "consolidate":
+		return cmdBrainConsolidate(rest)
 	case "boot":
 		return cmdBrainBoot(rest)
 	case "paste":
@@ -135,6 +137,43 @@ func cmdBrainCheck(args []string) error {
 	}
 	if !rep.OK {
 		return errors.New("brain check reported errors")
+	}
+	return nil
+}
+
+func cmdBrainConsolidate(args []string) error {
+	var g globalFlags
+	fs := flag.NewFlagSet("brain consolidate", flag.ContinueOnError)
+	bindGlobalFlags(fs, &g)
+	dir := fs.String("dir", "", "Local Markdown brain folder to audit offline (omit to audit -space in SQLite)")
+	space := fs.String("space", "", "Space name to audit (defaults to 'personal' when -dir is omitted)")
+	branch := fs.String("branch", "main", "Branch name when auditing a Space")
+	threshold := fs.Float64("threshold", ilang.DefaultConsolidateThreshold, "Duplicate similarity threshold (0..1)")
+	strict := fs.Bool("strict", false, "Exit non-zero when duplicates, conflicts, broken wikilinks, or hygiene decays are found")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	app, err := openApp(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+
+	var rep *ilang.ConsolidateReport
+	if strings.TrimSpace(*dir) != "" {
+		rep, err = app.ConsolidateDir(*dir, *space, *threshold)
+	} else {
+		rep, err = app.ConsolidateSpace(ctx, *space, *branch, *threshold)
+	}
+	if err != nil {
+		return err
+	}
+	if err := printJSON(rep); err != nil {
+		return err
+	}
+	if *strict && !rep.OK {
+		return errors.New("brain consolidate found duplicates, conflicts, broken wikilinks, or hygiene issues")
 	}
 	return nil
 }

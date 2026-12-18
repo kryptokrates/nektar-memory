@@ -2,37 +2,37 @@
   "hooks": {
     "beforeSubmitPrompt": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ],
     "postToolUse": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ],
     "preCompact": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ],
     "preToolUse": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ],
     "sessionStart": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ],
     "stop": [
       {
-        "command": "nektar hook run --provider=cursor",
+        "command": "nektar-memory hook run --provider=cursor",
         "type": "command"
       }
     ]

@@ -90,7 +90,7 @@ func DockClientForProvider(p agenthooks.Provider) string {
 func DeclarativeHookManifest(exeCommand string) install.Manifest {
 	cmd := strings.TrimSpace(exeCommand)
 	if cmd == "" {
-		cmd = "nektar"
+		cmd = "nektar-memory"
 	}
 	return install.Manifest{
 		Command: []string{cmd},
@@ -114,7 +114,10 @@ func DeclarativeHookManifest(exeCommand string) install.Manifest {
 // FormatHookRunCommand returns the canonical CLI command string invoking Nektar's unified Tier-1 hook runner.
 func FormatHookRunCommand(exePath string, provider agenthooks.Provider) string {
 	exe := strings.TrimSpace(exePath)
-	if exe == "" || exe == "nektar" {
+	if exe == "" || exe == "nektar-memory" {
+		return "nektar-memory hook run --provider=" + string(provider)
+	}
+	if exe == "nektar" {
 		return "nektar hook run --provider=" + string(provider)
 	}
 	return quoteHookCommand(exe, "hook run --provider="+string(provider))
@@ -204,7 +207,7 @@ func geminiHookEntriesForExe(exePath string) map[string]hookEventEntry {
 
 // RenderClaudePluginHooksJSON deterministically renders `.claude-plugin/hooks/hooks.json`.
 func RenderClaudePluginHooksJSON() ([]byte, error) {
-	cmd := FormatHookRunCommand("nektar", agenthooks.ProviderClaudeCode)
+	cmd := FormatHookRunCommand("nektar-memory", agenthooks.ProviderClaudeCode)
 	events := []string{"PreCompact", "PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"}
 	hooks := make(map[string]any, len(events))
 	for _, ev := range events {
@@ -224,7 +227,7 @@ func RenderClaudePluginHooksJSON() ([]byte, error) {
 
 // RenderCursorPluginHooksJSON deterministically renders `.cursor-plugin/hooks/hooks.json`.
 func RenderCursorPluginHooksJSON() ([]byte, error) {
-	cmd := FormatHookRunCommand("nektar", agenthooks.ProviderCursor)
+	cmd := FormatHookRunCommand("nektar-memory", agenthooks.ProviderCursor)
 	events := []string{"beforeSubmitPrompt", "postToolUse", "preCompact", "preToolUse", "sessionStart", "stop"}
 	hooks := make(map[string]any, len(events))
 	for _, ev := range events {

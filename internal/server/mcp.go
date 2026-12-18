@@ -81,15 +81,17 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 2. recall
 	type recallArgs struct {
-		Query    string `json:"query,omitempty" jsonschema:"Keyword or phrase query (uses FTS5 + verifiable recall)."`
-		Memory   string `json:"memory,omitempty" jsonschema:"Optional Space name (omit to search all active Spaces)."`
-		Branch   string `json:"branch,omitempty" jsonschema:"Optional Git branch name."`
-		AtCommit string `json:"atCommit,omitempty" jsonschema:"Optional commit hash or tag (e.g. 'anchor/0') for time-travel recall."`
-		Limit    int    `json:"limit,omitempty" jsonschema:"Max notes to return (default 12)."`
+		Query           string `json:"query,omitempty" jsonschema:"Keyword or phrase query (uses FTS5 + verifiable recall)."`
+		Memory          string `json:"memory,omitempty" jsonschema:"Optional Space name (omit to search all active Spaces)."`
+		Branch          string `json:"branch,omitempty" jsonschema:"Optional Git branch name."`
+		AtCommit        string `json:"atCommit,omitempty" jsonschema:"Optional commit hash or tag (e.g. 'anchor/0') for time-travel recall."`
+		Limit           int    `json:"limit,omitempty" jsonschema:"Max notes to return (default 12)."`
+		IncludeGraph    bool   `json:"includeGraph,omitempty" jsonschema:"Expand top matches by 1-hop Obsidian [[wikilink]] and backlink neighbors."`
+		IncludeSessions bool   `json:"includeSessions,omitempty" jsonschema:"Include matching auto-captured coding-session capsules alongside notes."`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Recall saved Markdown notes across active Spaces via FTS5 keyword ranking, branch, or time-travel commit.",
+		Description: "Recall saved Markdown notes across active Spaces via FTS5 keyword ranking, optional 1-hop [[wikilink]] graph expansion, optional coding-session capsules, branch, or time-travel commit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		items, err := app.Recall(ctx, service.RecallOptions{
 			ClientID:             clientID,
@@ -99,6 +101,8 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			AtCommit:             args.AtCommit,
 			Limit:                args.Limit,
 			AllowUnanchoredDraft: true,
+			IncludeGraph:         args.IncludeGraph,
+			IncludeSessions:      args.IncludeSessions,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -143,26 +147,26 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(res), res, nil
 	})
 
-	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge)
+	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | ingest | promote_to_judge | status | judge_status"`
+		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | ingest | promote_to_judge | sessions | promote_session | graph | backlinks | consolidate | status | judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Target Space name."`
 		Branch      string            `json:"branch,omitempty" jsonschema:"Branch name (target branch for merge, new branch for branch, or branch to inspect)."`
-		Path        string            `json:"path,omitempty" jsonschema:"Relative file path inside the Space (for read or promote_to_judge)."`
+		Path        string            `json:"path,omitempty" jsonschema:"Relative file path inside the Space (for read, promote_session, backlinks, or promote_to_judge)."`
 		AtCommit    string            `json:"atCommit,omitempty" jsonschema:"Optional commit hash/prefix or tag name (for read or tag)."`
-		Source      string            `json:"source,omitempty" jsonschema:"Source branch (for merge or branch base alias) or folder/file path (for sync/ingest)."`
+		Source      string            `json:"source,omitempty" jsonschema:"Source branch (for merge or branch base alias), folder/file path (for sync/ingest), search query (for sessions), or sessionId (for promote_session)."`
 		From        string            `json:"from,omitempty" jsonschema:"Base commit or branch (for diff or branch)."`
 		To          string            `json:"to,omitempty" jsonschema:"Target commit or branch (for diff)."`
-		Strategy    string            `json:"strategy,omitempty" jsonschema:"Optional 3-way merge conflict resolution strategy: 'ours' or 'theirs'."`
-		Resolutions map[string]string `json:"resolutions,omitempty" jsonschema:"Optional explicit per-path resolved file contents for 3-way merge conflicts."`
+		Strategy    string            `json:"strategy,omitempty" jsonschema:"Optional 3-way merge conflict resolution strategy: 'ours' (keep target branch, e.g. main) or 'theirs' (keep incoming source branch)."`
+		Resolutions map[string]string `json:"resolutions,omitempty" jsonschema:"Optional explicit per-path resolved file contents for 3-way merge conflicts (map of relative path -> merged markdown text)."`
 		Tag         string            `json:"tag,omitempty" jsonschema:"Signed Git tag name (for action='tag')."`
 		Message     string            `json:"message,omitempty" jsonschema:"Optional commit, merge, or tag message."`
 		TargetShard string            `json:"targetShard,omitempty" jsonschema:"Optional target Robot Judge Rulebook name (for action='promote_to_judge')."`
-		Seq         int64             `json:"seq,omitempty" jsonschema:"Fragment seq (for forget)."`
+		Seq         int64             `json:"seq,omitempty" jsonschema:"Fragment seq (for forget or backlinks)."`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Memory Spaces: list, log, branches, read exact file, diff (with text hunks), branch, merge (with conflict details + ours/theirs/resolutions), tag/tags, forget/shred, anchor, sync/ingest, promote_to_judge, status, or judge_status.",
+		Description: "Manage Git-versioned Memory Spaces: list, log, branches, read exact file, diff, branch, merge (supports strategy='ours'|'theirs' or explicit resolutions[path] for 3-way conflicts), tag/tags, forget/shred, anchor, sync/ingest, promote_to_judge, sessions/promote_session, [[wikilink]] graph/backlinks, zero-LLM consolidate, status, or judge_status.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
@@ -208,27 +212,48 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				out = map[string]any{"ok": true, "space": args.Memory, "branch": ref.Branch, "headCommit": ref.HeadCommit, "from": baseRef}
 			}
 		case "merge":
+			strategy := normalizeMergeStrategy(args.Strategy)
+			targetBranch := strings.TrimSpace(args.Branch)
+			if targetBranch == "" {
+				targetBranch = "main"
+			}
 			mRes, mErr := app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
 				Repo:         args.Memory,
 				SourceBranch: args.Source,
-				TargetBranch: args.Branch,
+				TargetBranch: targetBranch,
 				Message:      args.Message,
-				Strategy:     args.Strategy,
+				Strategy:     strategy,
 				Resolutions:  args.Resolutions,
 			})
 			if mErr != nil && errors.Is(mErr, memengine.ErrMergeConflict) && mRes != nil {
-				// Return structured conflict details (including oursText & theirsText) so the agent can explain
-				// the exact clash or resolve cleanly with strategy='ours'|'theirs' or explicit resolutions.
+				// Return structured conflict details (including oursText & theirsText) plus ready-to-invoke
+				// resolveWith templates so the agent resolves conflicts in 1 follow-up call with zero guessing.
 				out = map[string]any{
 					"ok":             false,
 					"conflict":       true,
 					"error":          mErr.Error(),
 					"space":          args.Memory,
 					"sourceBranch":   args.Source,
-					"targetBranch":   args.Branch,
+					"targetBranch":   targetBranch,
 					"baseCommitHash": mRes.BaseCommitHash,
 					"conflicts":      mRes.Conflicts,
-					"hint":           "Re-run merge with strategy='ours' or strategy='theirs', or supply explicit resolutions[path].",
+					"hint":           "Re-run memory(action='merge') in one call with strategy='ours' (keep target branch), strategy='theirs' (keep incoming source branch), or resolutions[path] with merged text.",
+					"resolveWith": map[string]any{
+						"ours": map[string]any{
+							"action":   "merge",
+							"memory":   args.Memory,
+							"source":   args.Source,
+							"branch":   targetBranch,
+							"strategy": "ours",
+						},
+						"theirs": map[string]any{
+							"action":   "merge",
+							"memory":   args.Memory,
+							"source":   args.Source,
+							"branch":   targetBranch,
+							"strategy": "theirs",
+						},
+					},
 				}
 				err = nil
 			} else {
@@ -268,6 +293,20 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			if err == nil {
 				out = map[string]any{"ok": true, "space": args.Memory, "extracted": extracted, "result": res}
 			}
+		case "sessions":
+			caps, sErr := app.Index.SearchSessions(ctx, args.Source, args.Memory, 25)
+			err = sErr
+			if err == nil {
+				out = map[string]any{"count": len(caps), "sessions": caps}
+			}
+		case "promote_session":
+			out, err = app.PromoteSessionToNote(ctx, clientID, args.Source, args.Memory, args.Path)
+		case "graph":
+			out, err = app.SpaceGraph(ctx, args.Memory, args.Branch)
+		case "backlinks":
+			out, err = app.NoteConnections(ctx, args.Memory, args.Seq, args.Path)
+		case "consolidate":
+			out, err = app.ConsolidateSpace(ctx, args.Memory, args.Branch, 0)
 		case "judge_status":
 			out = app.Judge.Health(ctx)
 		default:
@@ -337,6 +376,17 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	})
 
 	return srv
+}
+
+func normalizeMergeStrategy(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ours", "keep_ours", "keep-ours", "target":
+		return "ours"
+	case "theirs", "keep_theirs", "keep-theirs", "incoming", "source":
+		return "theirs"
+	default:
+		return strings.TrimSpace(raw)
+	}
 }
 
 func jsonToolResult(v any) *mcp.CallToolResult {

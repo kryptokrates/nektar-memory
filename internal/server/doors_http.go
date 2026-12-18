@@ -45,7 +45,6 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		"version":        s.Version,
 		"network":        s.App.Network,
 		"headless":       true,
-		"consoleUrl":     s.consoleRedirectURL(),
 		"authEnforced":   s.AuthToken != "",
 		"ilangOffline":   true,
 		"ilangCanonSha":  cm.Files["ilang-latest.md"].SHA256,

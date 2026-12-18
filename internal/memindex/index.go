@@ -79,6 +79,63 @@ CREATE TABLE IF NOT EXISTS access_log (
 );
 CREATE INDEX IF NOT EXISTS idx_access_log_note ON access_log(shard, seq, ts);
 CREATE INDEX IF NOT EXISTS idx_access_log_ts ON access_log(ts DESC);
+
+CREATE TABLE IF NOT EXISTS session_capsules (
+	session_id      TEXT PRIMARY KEY,
+	client          TEXT NOT NULL,
+	space           TEXT NOT NULL,
+	cwd             TEXT NOT NULL DEFAULT '',
+	branch          TEXT NOT NULL DEFAULT '',
+	prompt_goal     TEXT NOT NULL DEFAULT '',
+	files_touched   TEXT NOT NULL DEFAULT '[]',
+	commands_run    TEXT NOT NULL DEFAULT '[]',
+	outcome_summary TEXT NOT NULL DEFAULT '',
+	tool_count      INTEGER NOT NULL DEFAULT 0,
+	promoted_seq    INTEGER NOT NULL DEFAULT 0,
+	created_unix    INTEGER NOT NULL,
+	updated_unix    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_capsules_space_ts ON session_capsules(space, updated_unix DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS session_capsules_fts USING fts5(
+	session_id UNINDEXED,
+	space UNINDEXED,
+	prompt_goal,
+	files_touched,
+	commands_run,
+	outcome_summary,
+	tokenize='unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS memory_edges (
+	shard      TEXT NOT NULL,
+	src_seq    INTEGER NOT NULL,
+	src_path   TEXT NOT NULL DEFAULT '',
+	dst_target TEXT NOT NULL,
+	raw_target TEXT NOT NULL DEFAULT '',
+	edge_kind  TEXT NOT NULL,
+	PRIMARY KEY (shard, src_seq, dst_target, edge_kind)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_edges_dst ON memory_edges(shard, dst_target);
+
+CREATE TABLE IF NOT EXISTS memory_tags (
+	shard TEXT NOT NULL,
+	seq   INTEGER NOT NULL,
+	tag   TEXT NOT NULL,
+	PRIMARY KEY (shard, seq, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_tags_tag ON memory_tags(shard, tag);
+
+CREATE TABLE IF NOT EXISTS memory_node_meta (
+	shard      TEXT NOT NULL,
+	seq        INTEGER NOT NULL,
+	path       TEXT NOT NULL DEFAULT '',
+	norm_stem  TEXT NOT NULL DEFAULT '',
+	norm_path  TEXT NOT NULL DEFAULT '',
+	aliases    TEXT NOT NULL DEFAULT '[]',
+	PRIMARY KEY (shard, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_node_meta_stem ON memory_node_meta(shard, norm_stem);
 `
 	if _, err := tx.ExecContext(context.Background(), ddl); err != nil {
 		return fmt.Errorf("memindex: migrate fts/access tables: %w", err)
@@ -120,19 +177,23 @@ func (idx *Index) IndexFragment(ctx context.Context, shard string, seq int64, le
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, trimmed)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, trimmed); err != nil {
+			return err
+		}
+		return indexFragmentGraphTx(ctx, tx, shard, seq, relPath, trimmed)
 	})
 }
 
-// DeleteFragment removes a forgotten or locked note from the FTS5 index.
+// DeleteFragment removes a forgotten or locked note from the FTS5 and Markdown graph indexes.
 func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) error {
 	if idx == nil || idx.db == nil {
 		return nil
 	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
+			return err
+		}
+		return deleteFragmentGraphTx(ctx, tx, shard, seq)
 	})
 }
 
