@@ -10,6 +10,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -180,9 +182,13 @@ func New(cfg Config) *Client {
 			}
 		}
 	}
+	tok := strings.TrimSpace(cfg.BearerToken)
+	if tok == "" && cfg.Network != "memory" && base != "" {
+		tok = discoverLocalJudgeHTTPToken(base)
+	}
 	c := &Client{
 		baseURL:           base,
-		bearerToken:       strings.TrimSpace(cfg.BearerToken),
+		bearerToken:       tok,
 		wallet:            cfg.Wallet,
 		keyRing:           cfg.KeyRing,
 		requirePolicyGate: cfg.RequirePolicyGate,
@@ -464,13 +470,19 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 	tok := strings.TrimSpace(token)
 	var out map[string]any
 	hdrs := map[string]string{HeaderNoCompanionForward: "1"}
-	// Prefer authenticated owner-clearance POST /v1/tools/verify so classified Tier-25/Tier-80
-	// receipts verify cleanly; fall back to public GET /v1/verify/{token} for older Judge daemons.
-	if err := c.doJSONWithHeaders(ctx, http.MethodPost, "/v1/tools/verify", map[string]any{"token": tok}, hdrs, &out); err == nil && out != nil {
-		return out, nil
-	}
 	if err := c.doJSONWithHeaders(ctx, http.MethodGet, "/v1/verify/"+url.PathEscape(tok), nil, hdrs, &out); err != nil {
 		return nil, err
+	}
+	// If GET /v1/verify/{token} reports insufficient clearance for a classified Tier-25/Tier-80
+	// receipt and an owner bearer token is available, upgrade to authenticated POST /v1/tools/verify.
+	if okVal, _ := out["ok"].(bool); !okVal && c.bearerToken != "" {
+		reason, _ := out["reason"].(string)
+		if strings.Contains(strings.ToLower(reason), "clearance") {
+			var authOut map[string]any
+			if err := c.doJSONWithHeaders(ctx, http.MethodPost, "/v1/tools/verify", map[string]any{"token": tok}, hdrs, &authOut); err == nil && authOut != nil {
+				return authOut, nil
+			}
+		}
 	}
 	return out, nil
 }
@@ -619,6 +631,35 @@ func (c *Client) AdvanceDoorHandoffSeq(ctx context.Context, space string, minSeq
 		"minSeq":      minSeq,
 		"ownerPubHex": strings.ToLower(strings.TrimSpace(ownerPubHex)),
 	}, nil)
+}
+
+func discoverLocalJudgeHTTPToken(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	h := strings.ToLower(u.Hostname())
+	if h != "127.0.0.1" && h != "localhost" && h != "::1" {
+		return ""
+	}
+	var sub string
+	switch u.Port() {
+	case "18420":
+		sub = "main"
+	case "18430":
+		sub = "test"
+	default:
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".nektar", sub, "http-token")) //nolint:gosec // standard loopback nektar daemon token path
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func sanitizeAtomIdent(s string) string {
