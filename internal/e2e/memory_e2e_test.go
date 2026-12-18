@@ -220,9 +220,9 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 			t.Fatalf("GET %s returned HTTP %d: %s", path, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
 	}
-	redir := httptest.NewRecorder()
-	srv.ServeHTTP(redir, httptest.NewRequest(http.MethodGet, "/", nil))
-	if redir.Code != http.StatusFound || !strings.HasSuffix(redir.Header().Get("Location"), "/brain") {
-		t.Fatalf("GET / expected 302 redirect to unified Console /brain, got HTTP %d loc=%q", redir.Code, redir.Header().Get("Location"))
+	rootRec := httptest.NewRecorder()
+	srv.ServeHTTP(rootRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rootRec.Code != http.StatusOK || !strings.Contains(rootRec.Body.String(), `"mode":"headless"`) {
+		t.Fatalf("GET / expected HTTP 200 headless JSON descriptor, got HTTP %d body=%q", rootRec.Code, rootRec.Body.String())
 	}
 }

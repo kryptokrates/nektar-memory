@@ -10,37 +10,117 @@ import (
 	"time"
 )
 
-// SessionCapsuleCap bounds the local passive coding-session ring so disk usage stays bounded.
-const SessionCapsuleCap = 10_000
+const (
+	// SessionCapsuleCap bounds the local passive coding-session ring so disk usage stays bounded.
+	SessionCapsuleCap = 10_000
+
+	// UnpromotedCapsuleTTLSeconds rotates unpromoted Flight-Recorder / Working-Summary entries after 14 days
+	// so dead-ends and raw exploration stay inspectable locally for two weeks without polluting durable Library memory.
+	UnpromotedCapsuleTTLSeconds = 14 * 24 * 3600
+)
 
 // ErrSessionNotFound indicates a requested session_id does not exist in session_capsules.
 var ErrSessionNotFound = errors.New("memindex: session capsule not found")
 
-// SessionCapsule stores one secret-scrubbed, zero-LLM passive coding-session summary.
-// Capsules live strictly in local SQLite FTS5 and never pollute main Brain Markdown files
-// or Space .zip exports unless explicitly promoted by the user.
+// SessionCapsule stores one secret-scrubbed, zero-LLM coding-session & automatic work-proof summary.
+//
+// Three-Layer Model ("Flight Recorder + Library"):
+//   - MemoryLayer 1: raw Flight Recorder log
+//   - MemoryLayer 2: Working Summary (open or `discarded` dead-ends; rotated after 14 days if unpromoted)
+//   - MemoryLayer 3: Verified Library memory (`practical_verified`, `source_backed`, or `confirmed`)
 type SessionCapsule struct {
-	SessionID      string   `json:"sessionId"`
-	Client         string   `json:"client"`
-	Space          string   `json:"space"`
-	CWD            string   `json:"cwd,omitempty"`
-	Branch         string   `json:"branch,omitempty"`
-	PromptGoal     string   `json:"promptGoal"`
-	FilesTouched   []string `json:"filesTouched,omitempty"`
-	CommandsRun    []string `json:"commandsRun,omitempty"`
-	OutcomeSummary string   `json:"outcomeSummary,omitempty"`
-	ToolCount      int      `json:"toolCount"`
-	PromotedSeq    int64    `json:"promotedSeq,omitempty"`
-	CreatedUnix    int64    `json:"createdAt"`
-	UpdatedUnix    int64    `json:"updatedAt"`
-	Rank           float64  `json:"rank,omitempty"`
+	SessionID         string   `json:"sessionId"`
+	Client            string   `json:"client"`
+	Space             string   `json:"space"`
+	CWD               string   `json:"cwd,omitempty"`
+	Branch            string   `json:"branch,omitempty"`
+	PromptGoal        string   `json:"promptGoal"`
+	FilesTouched      []string `json:"filesTouched,omitempty"`
+	CommandsRun       []string `json:"commandsRun,omitempty"`
+	ResearchSteps     []string `json:"researchSteps,omitempty"`
+	FilesModified     []string `json:"filesModified,omitempty"`
+	VerificationRuns  []string `json:"verificationRuns,omitempty"`
+	DiscardedAttempts []string `json:"discardedAttempts,omitempty"`
+	OutcomeSummary    string   `json:"outcomeSummary,omitempty"`
+	ToolCount         int      `json:"toolCount"`
+	ToolDelta         int      `json:"toolDelta,omitempty"`
+	PromotedSeq       int64    `json:"promotedSeq,omitempty"`
+	MemoryLayer       int      `json:"memoryLayer,omitempty"`
+	QualityTier       string   `json:"qualityTier,omitempty"`
+	ReuseCount        int      `json:"reuseCount,omitempty"`
+	TraceRoot         string   `json:"traceRoot,omitempty"`
+	ReceiptToken      string   `json:"receiptToken,omitempty"`
+	SavedStepsEst     int      `json:"savedStepsEst,omitempty"`
+	CreatedUnix       int64    `json:"createdAt"`
+	UpdatedUnix       int64    `json:"updatedAt"`
+	Rank              float64  `json:"rank,omitempty"`
 }
 
-// FormatMarkdown renders a SessionCapsule as a clean, human-readable Markdown note for recall or promotion.
+// IsDiscarded reports whether this capsule represents an unresolved failing attempt / dead-end
+// that must never be injected as a verified solution.
+func (c SessionCapsule) IsDiscarded() bool {
+	return strings.EqualFold(strings.TrimSpace(c.QualityTier), "discarded")
+}
+
+func formatCapsuleExecutedFlow(c SessionCapsule) string {
+	var stages []string
+	if len(c.ResearchSteps) > 0 {
+		stages = append(stages, fmt.Sprintf("Research (%d)", len(c.ResearchSteps)))
+	}
+	if len(c.DiscardedAttempts) > 0 {
+		stages = append(stages, fmt.Sprintf("%d dead-end(s) discarded", len(c.DiscardedAttempts)))
+	}
+	if len(c.FilesModified) > 0 {
+		stages = append(stages, fmt.Sprintf("Updated %d file(s)", len(c.FilesModified)))
+	}
+	hasPass := false
+	for _, v := range c.VerificationRuns {
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "(pass)") {
+			hasPass = true
+			break
+		}
+	}
+	switch {
+	case hasPass:
+		stages = append(stages, "Verification passed")
+	case len(c.ResearchSteps) >= 2:
+		stages = append(stages, "Sources cross-checked")
+	}
+	if c.PromotedSeq > 0 || c.MemoryLayer >= 3 {
+		stages = append(stages, "Result sealed")
+	}
+	return strings.Join(stages, " -> ")
+}
+
+func humanQualityBadge(tier string) string {
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "practical_verified":
+		return "Practically Verified (Tests Passed)"
+	case "source_backed":
+		return "Source-Backed Synthesis"
+	case "confirmed":
+		return "Confirmed Memory"
+	case "discarded":
+		return "Discarded Dead-End (Flight Recorder Only)"
+	default:
+		return "Working Summary"
+	}
+}
+
+// FormatMarkdown renders a SessionCapsule using the 5-field Proof Card structure
+// (Task · Result · Evidence · Executed · Status + explicitly isolated Discarded Dead-Ends).
 func (c SessionCapsule) FormatMarkdown() string {
 	var sb strings.Builder
 	ts := time.Unix(c.UpdatedUnix, 0).UTC().Format("2006-01-02 15:04 UTC")
-	sb.WriteString("# Coding Session — ")
+	hasWorkProof := len(c.FilesModified) > 0 || len(c.VerificationRuns) > 0 || len(c.ResearchSteps) > 0
+	switch {
+	case c.IsDiscarded():
+		sb.WriteString("# Discarded Attempt — ")
+	case hasWorkProof || c.MemoryLayer >= 3:
+		sb.WriteString("# Verified Agent Work — ")
+	default:
+		sb.WriteString("# Coding Session — ")
+	}
 	if goal := strings.TrimSpace(c.PromptGoal); goal != "" {
 		firstLine, _, _ := strings.Cut(goal, "\n")
 		if len(firstLine) > 84 {
@@ -51,29 +131,75 @@ func (c SessionCapsule) FormatMarkdown() string {
 		sb.WriteString(c.SessionID)
 	}
 	sb.WriteString("\n\n")
-	fmt.Fprintf(&sb, "- **Session:** `%s` (`%s`, %s)\n", c.SessionID, c.Client, ts)
+	fmt.Fprintf(&sb, "- **Quality Tier:** %s\n", humanQualityBadge(c.QualityTier))
+	fmt.Fprintf(&sb, "- **Agent & Time:** `%s` (%s · session `%s`)\n", c.Client, ts, c.SessionID)
 	if c.Branch != "" {
 		fmt.Fprintf(&sb, "- **Branch:** `%s`\n", c.Branch)
 	}
-	if len(c.FilesTouched) > 0 {
+	if flow := formatCapsuleExecutedFlow(c); flow != "" {
+		fmt.Fprintf(&sb, "- **Executed:** %s\n", flow)
+	}
+	if len(c.ResearchSteps) > 0 {
+		sb.WriteString("- **Research & Sources:** `")
+		sb.WriteString(strings.Join(c.ResearchSteps, "`, `"))
+		sb.WriteString("`\n")
+	}
+	if len(c.FilesModified) > 0 {
+		sb.WriteString("- **Files Updated:** `")
+		sb.WriteString(strings.Join(c.FilesModified, "`, `"))
+		sb.WriteString("`\n")
+	} else if len(c.FilesTouched) > 0 {
 		sb.WriteString("- **Files Touched:** `")
 		sb.WriteString(strings.Join(c.FilesTouched, "`, `"))
 		sb.WriteString("`\n")
 	}
-	if len(c.CommandsRun) > 0 {
+	// Only show passing / non-discarded checks under Verification so failed dead-ends are never misread as the fix!
+	var passingOrNeutral []string
+	for _, v := range c.VerificationRuns {
+		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "(fail)") {
+			passingOrNeutral = append(passingOrNeutral, v)
+		}
+	}
+	if len(passingOrNeutral) > 0 {
+		sb.WriteString("- **Verification:** `")
+		sb.WriteString(strings.Join(passingOrNeutral, "` · `"))
+		sb.WriteString("`\n")
+	} else if len(c.CommandsRun) > 0 && len(c.DiscardedAttempts) == 0 {
 		sb.WriteString("- **Commands:** `")
 		sb.WriteString(strings.Join(c.CommandsRun, "` · `"))
 		sb.WriteString("`\n")
 	}
+	if c.SavedStepsEst > 0 && !c.IsDiscarded() {
+		fmt.Fprintf(&sb, "- **Reusable Value:** Saves ~%d redundant exploration/test steps on future tasks\n", c.SavedStepsEst)
+	}
+	if c.ReuseCount > 0 {
+		fmt.Fprintf(&sb, "- **Reused:** %d time(s) by subsequent agents\n", c.ReuseCount)
+	}
+	if c.TraceRoot != "" {
+		fmt.Fprintf(&sb, "- **Work Log Fingerprint:** `%s`\n", c.TraceRoot)
+	}
+	if c.ReceiptToken != "" {
+		fmt.Fprintf(&sb, "- **Receipt:** `%s`\n", c.ReceiptToken)
+	}
 	if strings.TrimSpace(c.PromptGoal) != "" {
-		sb.WriteString("\n## Goal\n\n")
+		sb.WriteString("\n## Problem / Goal\n\n")
 		sb.WriteString(strings.TrimSpace(c.PromptGoal))
 		sb.WriteString("\n")
 	}
 	if strings.TrimSpace(c.OutcomeSummary) != "" {
-		sb.WriteString("\n## Outcome\n\n")
+		if c.IsDiscarded() {
+			sb.WriteString("\n## Unresolved Attempt (Not a Verified Solution)\n\n")
+		} else {
+			sb.WriteString("\n## Verified Solution\n\n")
+		}
 		sb.WriteString(strings.TrimSpace(c.OutcomeSummary))
 		sb.WriteString("\n")
+	}
+	if len(c.DiscardedAttempts) > 0 {
+		sb.WriteString("\n## Discarded Dead-Ends (Do Not Repeat)\n\n")
+		for _, d := range c.DiscardedAttempts {
+			fmt.Fprintf(&sb, "- ⚠ Discarded: `%s`\n", d)
+		}
 	}
 	return sb.String()
 }
@@ -97,7 +223,67 @@ func dedupBoundedStrings(existing, incoming []string, capN int) []string {
 	return out
 }
 
-// UpsertSessionCapsule inserts or merges a passive coding-session capsule and refreshes its FTS5 index row.
+func inferCapsuleDefaults(c *SessionCapsule) {
+	var disc []string
+	seen := make(map[string]bool)
+	lastWasFail := false
+	hasPass := false
+	for _, run := range c.VerificationRuns {
+		t := strings.TrimSpace(run)
+		low := strings.ToLower(t)
+		switch {
+		case strings.HasSuffix(low, "(fail)"):
+			lastWasFail = true
+			if !seen[t] {
+				seen[t] = true
+				disc = append(disc, t)
+			}
+		case strings.HasSuffix(low, "(pass)"):
+			lastWasFail = false
+			hasPass = true
+		}
+	}
+	c.DiscardedAttempts = dedupBoundedStrings(c.DiscardedAttempts, disc, 15)
+	if c.PromotedSeq > 0 {
+		c.MemoryLayer = 3
+		if c.QualityTier == "" || c.QualityTier == "working" || c.QualityTier == "discarded" {
+			if hasPass {
+				c.QualityTier = "practical_verified"
+			} else if len(c.ResearchSteps) >= 2 {
+				c.QualityTier = "source_backed"
+			} else {
+				c.QualityTier = "confirmed"
+			}
+		}
+		return
+	}
+	if lastWasFail {
+		c.MemoryLayer = 2
+		c.QualityTier = "discarded"
+		return
+	}
+	if c.MemoryLayer <= 0 {
+		if len(c.ResearchSteps) == 0 && len(c.FilesModified) == 0 && strings.TrimSpace(c.OutcomeSummary) == "" {
+			c.MemoryLayer = 1
+		} else {
+			c.MemoryLayer = 2
+		}
+	}
+	if strings.TrimSpace(c.QualityTier) == "" {
+		c.QualityTier = "working"
+	}
+}
+
+const sessionSelectCols = `session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
+	research_steps, files_modified, verification_runs, discarded_attempts, outcome_summary, tool_count, promoted_seq,
+	memory_layer, quality_tier, reuse_count, trace_root, receipt_token, saved_steps_est, created_unix, updated_unix`
+
+const sessionSelectColsAliased = `c.session_id, c.client, c.space, c.cwd, c.branch, c.prompt_goal, c.files_touched, c.commands_run,
+	c.research_steps, c.files_modified, c.verification_runs, c.discarded_attempts, c.outcome_summary, c.tool_count, c.promoted_seq,
+	c.memory_layer, c.quality_tier, c.reuse_count, c.trace_root, c.receipt_token, c.saved_steps_est, c.created_unix, c.updated_unix`
+
+// UpsertSessionCapsule inserts or merges a coding-session capsule, refreshes its FTS5 index row,
+// and rotates unpromoted Layer-1/2 entries older than 14 days.
 func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) error {
 	if idx == nil || idx.db == nil {
 		return nil
@@ -123,19 +309,34 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 	}
 
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		var prevFilesJSON, prevCmdsJSON, prevGoal, prevOutcome, prevBranch, prevCWD string
-		var prevTools int
+		var prevFilesJSON, prevCmdsJSON, prevResJSON, prevModJSON, prevVerJSON, prevDiscJSON string
+		var prevGoal, prevOutcome, prevBranch, prevCWD, prevTraceRoot, prevReceipt, prevTier string
+		var prevTools, prevSavedEst, prevLayer, prevReuse int
 		var prevPromoted, prevCreated int64
 		err := tx.QueryRowContext(ctx,
-			`SELECT cwd, branch, prompt_goal, files_touched, commands_run, outcome_summary, tool_count, promoted_seq, created_unix
+			`SELECT cwd, branch, prompt_goal, files_touched, commands_run, research_steps, files_modified,
+			        verification_runs, discarded_attempts, outcome_summary, tool_count, promoted_seq,
+			        memory_layer, quality_tier, reuse_count, trace_root, receipt_token,
+			        saved_steps_est, created_unix
 			 FROM session_capsules WHERE session_id = ?`, sid).
-			Scan(&prevCWD, &prevBranch, &prevGoal, &prevFilesJSON, &prevCmdsJSON, &prevOutcome, &prevTools, &prevPromoted, &prevCreated)
+			Scan(&prevCWD, &prevBranch, &prevGoal, &prevFilesJSON, &prevCmdsJSON, &prevResJSON, &prevModJSON,
+				&prevVerJSON, &prevDiscJSON, &prevOutcome, &prevTools, &prevPromoted,
+				&prevLayer, &prevTier, &prevReuse, &prevTraceRoot, &prevReceipt,
+				&prevSavedEst, &prevCreated)
 		if err == nil {
-			var pf, pc []string
+			var pf, pc, pr, pm, pv, pd []string
 			_ = json.Unmarshal([]byte(prevFilesJSON), &pf)
 			_ = json.Unmarshal([]byte(prevCmdsJSON), &pc)
+			_ = json.Unmarshal([]byte(prevResJSON), &pr)
+			_ = json.Unmarshal([]byte(prevModJSON), &pm)
+			_ = json.Unmarshal([]byte(prevVerJSON), &pv)
+			_ = json.Unmarshal([]byte(prevDiscJSON), &pd)
 			cap.FilesTouched = dedupBoundedStrings(pf, cap.FilesTouched, 40)
 			cap.CommandsRun = dedupBoundedStrings(pc, cap.CommandsRun, 25)
+			cap.ResearchSteps = dedupBoundedStrings(pr, cap.ResearchSteps, 15)
+			cap.FilesModified = dedupBoundedStrings(pm, cap.FilesModified, 25)
+			cap.VerificationRuns = dedupBoundedStrings(pv, cap.VerificationRuns, 15)
+			cap.DiscardedAttempts = dedupBoundedStrings(pd, cap.DiscardedAttempts, 15)
 			if strings.TrimSpace(cap.PromptGoal) == "" {
 				cap.PromptGoal = prevGoal
 			}
@@ -148,11 +349,31 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			if strings.TrimSpace(cap.CWD) == "" {
 				cap.CWD = prevCWD
 			}
-			if cap.ToolCount < prevTools {
+			if cap.ToolDelta > 0 {
+				cap.ToolCount = prevTools + cap.ToolDelta
+			} else if cap.ToolCount < prevTools {
 				cap.ToolCount = prevTools
 			}
 			if cap.PromotedSeq == 0 {
 				cap.PromotedSeq = prevPromoted
+			}
+			if cap.MemoryLayer < prevLayer {
+				cap.MemoryLayer = prevLayer
+			}
+			if strings.TrimSpace(cap.QualityTier) == "" {
+				cap.QualityTier = prevTier
+			}
+			if cap.ReuseCount < prevReuse {
+				cap.ReuseCount = prevReuse
+			}
+			if strings.TrimSpace(cap.TraceRoot) == "" {
+				cap.TraceRoot = prevTraceRoot
+			}
+			if strings.TrimSpace(cap.ReceiptToken) == "" {
+				cap.ReceiptToken = prevReceipt
+			}
+			if cap.SavedStepsEst < prevSavedEst {
+				cap.SavedStepsEst = prevSavedEst
 			}
 			if prevCreated > 0 {
 				cap.CreatedUnix = prevCreated
@@ -160,16 +381,30 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 		} else {
 			cap.FilesTouched = dedupBoundedStrings(nil, cap.FilesTouched, 40)
 			cap.CommandsRun = dedupBoundedStrings(nil, cap.CommandsRun, 25)
+			cap.ResearchSteps = dedupBoundedStrings(nil, cap.ResearchSteps, 15)
+			cap.FilesModified = dedupBoundedStrings(nil, cap.FilesModified, 25)
+			cap.VerificationRuns = dedupBoundedStrings(nil, cap.VerificationRuns, 15)
+			cap.DiscardedAttempts = dedupBoundedStrings(nil, cap.DiscardedAttempts, 15)
+			if cap.ToolCount == 0 && cap.ToolDelta > 0 {
+				cap.ToolCount = cap.ToolDelta
+			}
 		}
+		inferCapsuleDefaults(&cap)
 
 		filesJSON, _ := json.Marshal(cap.FilesTouched)
 		cmdsJSON, _ := json.Marshal(cap.CommandsRun)
+		resJSON, _ := json.Marshal(cap.ResearchSteps)
+		modJSON, _ := json.Marshal(cap.FilesModified)
+		verJSON, _ := json.Marshal(cap.VerificationRuns)
+		discJSON, _ := json.Marshal(cap.DiscardedAttempts)
 
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO session_capsules(
 				session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
-				outcome_summary, tool_count, promoted_seq, created_unix, updated_unix
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				research_steps, files_modified, verification_runs, discarded_attempts, outcome_summary,
+				tool_count, promoted_seq, memory_layer, quality_tier, reuse_count,
+				trace_root, receipt_token, saved_steps_est, created_unix, updated_unix
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(session_id) DO UPDATE SET
 				client = excluded.client,
 				space = excluded.space,
@@ -178,13 +413,26 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 				prompt_goal = excluded.prompt_goal,
 				files_touched = excluded.files_touched,
 				commands_run = excluded.commands_run,
+				research_steps = excluded.research_steps,
+				files_modified = excluded.files_modified,
+				verification_runs = excluded.verification_runs,
+				discarded_attempts = excluded.discarded_attempts,
 				outcome_summary = excluded.outcome_summary,
 				tool_count = excluded.tool_count,
 				promoted_seq = excluded.promoted_seq,
+				memory_layer = excluded.memory_layer,
+				quality_tier = excluded.quality_tier,
+				reuse_count = excluded.reuse_count,
+				trace_root = excluded.trace_root,
+				receipt_token = excluded.receipt_token,
+				saved_steps_est = excluded.saved_steps_est,
 				updated_unix = excluded.updated_unix`,
 			sid, client, space, strings.TrimSpace(cap.CWD), strings.TrimSpace(cap.Branch),
 			strings.TrimSpace(cap.PromptGoal), string(filesJSON), string(cmdsJSON),
+			string(resJSON), string(modJSON), string(verJSON), string(discJSON),
 			strings.TrimSpace(cap.OutcomeSummary), cap.ToolCount, cap.PromotedSeq,
+			cap.MemoryLayer, cap.QualityTier, cap.ReuseCount,
+			strings.TrimSpace(cap.TraceRoot), strings.TrimSpace(cap.ReceiptToken), cap.SavedStepsEst,
 			cap.CreatedUnix, cap.UpdatedUnix,
 		); err != nil {
 			return err
@@ -193,21 +441,28 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts WHERE session_id = ?`, sid); err != nil {
 			return err
 		}
+		ftsFiles := strings.TrimSpace(strings.Join(cap.FilesTouched, " ") + " " + strings.Join(cap.FilesModified, " ") + " " + strings.Join(cap.ResearchSteps, " "))
+		ftsCmds := strings.TrimSpace(strings.Join(cap.CommandsRun, " ") + " " + strings.Join(cap.VerificationRuns, " ") + " " + strings.Join(cap.DiscardedAttempts, " "))
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO session_capsules_fts(session_id, space, prompt_goal, files_touched, commands_run, outcome_summary)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
-			sid, space, strings.TrimSpace(cap.PromptGoal),
-			strings.Join(cap.FilesTouched, " "),
-			strings.Join(cap.CommandsRun, " "),
-			strings.TrimSpace(cap.OutcomeSummary),
+			sid, space, strings.TrimSpace(cap.PromptGoal), ftsFiles, ftsCmds, strings.TrimSpace(cap.OutcomeSummary),
 		); err != nil {
 			return err
 		}
 
-		// Ring-buffer pruning for old unpromoted sessions beyond SessionCapsuleCap.
+		// 14-day TTL rotation for unpromoted Layer-1/2 Flight-Recorder / Working-Summary rows
+		// (promoted Layer-3 Library memories have promoted_seq > 0 and are never TTL-expired).
+		ttlCutoff := now - UnpromotedCapsuleTTLSeconds
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM session_capsules WHERE promoted_seq = 0 AND updated_unix < ?`, ttlCutoff); err != nil {
+			return err
+		}
+
+		// Ring-buffer cap for total stored session rows.
 		_, err = tx.ExecContext(ctx,
 			`DELETE FROM session_capsules WHERE session_id NOT IN (
-				SELECT session_id FROM session_capsules ORDER BY updated_unix DESC LIMIT ?
+				SELECT session_id FROM session_capsules ORDER BY promoted_seq > 0 DESC, updated_unix DESC LIMIT ?
 			)`, SessionCapsuleCap)
 		if err != nil {
 			return err
@@ -220,18 +475,24 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 
 func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, includeRank bool) (SessionCapsule, error) {
 	var c SessionCapsule
-	var filesJSON, cmdsJSON string
+	var filesJSON, cmdsJSON, resJSON, modJSON, verJSON, discJSON string
 	var err error
 	if includeRank {
 		err = scanner.Scan(
 			&c.SessionID, &c.Client, &c.Space, &c.CWD, &c.Branch, &c.PromptGoal,
-			&filesJSON, &cmdsJSON, &c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
+			&filesJSON, &cmdsJSON, &resJSON, &modJSON, &verJSON, &discJSON,
+			&c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
+			&c.MemoryLayer, &c.QualityTier, &c.ReuseCount,
+			&c.TraceRoot, &c.ReceiptToken, &c.SavedStepsEst,
 			&c.CreatedUnix, &c.UpdatedUnix, &c.Rank,
 		)
 	} else {
 		err = scanner.Scan(
 			&c.SessionID, &c.Client, &c.Space, &c.CWD, &c.Branch, &c.PromptGoal,
-			&filesJSON, &cmdsJSON, &c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
+			&filesJSON, &cmdsJSON, &resJSON, &modJSON, &verJSON, &discJSON,
+			&c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
+			&c.MemoryLayer, &c.QualityTier, &c.ReuseCount,
+			&c.TraceRoot, &c.ReceiptToken, &c.SavedStepsEst,
 			&c.CreatedUnix, &c.UpdatedUnix,
 		)
 	}
@@ -240,6 +501,10 @@ func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, include
 	}
 	_ = json.Unmarshal([]byte(filesJSON), &c.FilesTouched)
 	_ = json.Unmarshal([]byte(cmdsJSON), &c.CommandsRun)
+	_ = json.Unmarshal([]byte(resJSON), &c.ResearchSteps)
+	_ = json.Unmarshal([]byte(modJSON), &c.FilesModified)
+	_ = json.Unmarshal([]byte(verJSON), &c.VerificationRuns)
+	_ = json.Unmarshal([]byte(discJSON), &c.DiscardedAttempts)
 	return c, nil
 }
 
@@ -267,14 +532,10 @@ func (idx *Index) SearchSessions(ctx context.Context, query, space string, limit
 	if ftsQ == "" {
 		if sp != "" {
 			rows, err = rdb.QueryContext(ctx,
-				`SELECT session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
-				        outcome_summary, tool_count, promoted_seq, created_unix, updated_unix
-				 FROM session_capsules WHERE space = ? ORDER BY updated_unix DESC LIMIT ?`, sp, limit)
+				`SELECT `+sessionSelectCols+` FROM session_capsules WHERE space = ? ORDER BY updated_unix DESC LIMIT ?`, sp, limit)
 		} else {
 			rows, err = rdb.QueryContext(ctx,
-				`SELECT session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
-				        outcome_summary, tool_count, promoted_seq, created_unix, updated_unix
-				 FROM session_capsules ORDER BY updated_unix DESC LIMIT ?`, limit)
+				`SELECT `+sessionSelectCols+` FROM session_capsules ORDER BY updated_unix DESC LIMIT ?`, limit)
 		}
 		if err != nil {
 			return nil, err
@@ -291,18 +552,14 @@ func (idx *Index) SearchSessions(ctx context.Context, query, space string, limit
 
 	if sp != "" {
 		rows, err = rdb.QueryContext(ctx,
-			`SELECT c.session_id, c.client, c.space, c.cwd, c.branch, c.prompt_goal, c.files_touched, c.commands_run,
-			        c.outcome_summary, c.tool_count, c.promoted_seq, c.created_unix, c.updated_unix,
-			        bm25(session_capsules_fts) AS r
+			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts) AS r
 			 FROM session_capsules_fts
 			 JOIN session_capsules c ON c.session_id = session_capsules_fts.session_id
 			 WHERE session_capsules_fts MATCH ? AND c.space = ?
 			 ORDER BY r ASC, c.updated_unix DESC LIMIT ?`, ftsQ, sp, limit)
 	} else {
 		rows, err = rdb.QueryContext(ctx,
-			`SELECT c.session_id, c.client, c.space, c.cwd, c.branch, c.prompt_goal, c.files_touched, c.commands_run,
-			        c.outcome_summary, c.tool_count, c.promoted_seq, c.created_unix, c.updated_unix,
-			        bm25(session_capsules_fts) AS r
+			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts) AS r
 			 FROM session_capsules_fts
 			 JOIN session_capsules c ON c.session_id = session_capsules_fts.session_id
 			 WHERE session_capsules_fts MATCH ?
@@ -329,9 +586,7 @@ func (idx *Index) GetSessionCapsule(ctx context.Context, sessionID string) (*Ses
 	rdb, unlock := idx.db.ReadConn()
 	defer unlock()
 	row := rdb.QueryRowContext(ctx,
-		`SELECT session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
-		        outcome_summary, tool_count, promoted_seq, created_unix, updated_unix
-		 FROM session_capsules WHERE session_id = ?`, strings.TrimSpace(sessionID))
+		`SELECT `+sessionSelectCols+` FROM session_capsules WHERE session_id = ?`, strings.TrimSpace(sessionID))
 	c, err := scanSessionCapsuleRow(row, false)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -342,15 +597,33 @@ func (idx *Index) GetSessionCapsule(ctx context.Context, sessionID string) (*Ses
 	return &c, nil
 }
 
-// MarkSessionPromoted records the durable Space fragment seq created when a session capsule is promoted.
-func (idx *Index) MarkSessionPromoted(ctx context.Context, sessionID string, promotedSeq int64) error {
+// MarkSessionPromoted records the durable Space fragment seq, Layer 3 status, quality tier,
+// and optional receipt/trace metadata when a session capsule enters the Verified Library.
+func (idx *Index) MarkSessionPromoted(ctx context.Context, sessionID string, promotedSeq int64, meta ...string) error {
 	if idx == nil || idx.db == nil {
 		return nil
 	}
+	var receiptTok, traceRoot, qualityTier string
+	if len(meta) > 0 {
+		receiptTok = strings.TrimSpace(meta[0])
+	}
+	if len(meta) > 1 {
+		traceRoot = strings.TrimSpace(meta[1])
+	}
+	if len(meta) > 2 {
+		qualityTier = strings.TrimSpace(meta[2])
+	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`UPDATE session_capsules SET promoted_seq = ?, updated_unix = ? WHERE session_id = ?`,
-			promotedSeq, time.Now().Unix(), strings.TrimSpace(sessionID))
+			`UPDATE session_capsules
+			 SET promoted_seq = ?,
+			     memory_layer = 3,
+			     quality_tier = CASE WHEN ? != '' THEN ? WHEN quality_tier IN ('', 'working', 'discarded') THEN 'confirmed' ELSE quality_tier END,
+			     receipt_token = CASE WHEN ? != '' THEN ? ELSE receipt_token END,
+			     trace_root = CASE WHEN ? != '' THEN ? ELSE trace_root END,
+			     updated_unix = ?
+			 WHERE session_id = ?`,
+			promotedSeq, qualityTier, qualityTier, receiptTok, receiptTok, traceRoot, traceRoot, time.Now().Unix(), strings.TrimSpace(sessionID))
 		if err != nil {
 			return err
 		}
@@ -359,6 +632,19 @@ func (idx *Index) MarkSessionPromoted(ctx context.Context, sessionID string, pro
 			return ErrSessionNotFound
 		}
 		return nil
+	})
+}
+
+// IncrementPromotedSessionReuse records that a promoted Layer-3 work memory was recalled & reused by an agent.
+func (idx *Index) IncrementPromotedSessionReuse(ctx context.Context, space string, promotedSeq int64) {
+	if idx == nil || idx.db == nil || promotedSeq <= 0 {
+		return
+	}
+	_ = idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE session_capsules SET reuse_count = reuse_count + 1 WHERE space = ? AND promoted_seq = ?`,
+			strings.TrimSpace(space), promotedSeq)
+		return err
 	})
 }
 

@@ -266,8 +266,18 @@ func detectSpec(home string, t TargetSpec, binFound bool, opts DetectOptions) Cl
 			}
 			break
 		}
-		// OpenBot has no auto-patched MCP config yet: report skill_only honestly rather than fake Docked=true.
-		if fileExists(universalSkill) && fileExists(t.Path) {
+		// If OpenBot agent workspaces have zero-config per-agent MCP + hooks wired, report configured honestly.
+		for _, agentDir := range discoverOpenBotAgentDirs(home) {
+			if IsJSONEntryDocked(filepath.Join(agentDir, ".mcp.json"), "mcpServers", "nektar") {
+				cs.Docked = true
+				he := claudeHooksEnabled(agentDir)
+				cs.HooksEnabled = &he
+				cs.Tier = "L3"
+				cs.TierLabel = "Per-Agent MCP + Hooks + Skill"
+				break
+			}
+		}
+		if !cs.Docked && fileExists(universalSkill) && fileExists(t.Path) {
 			cs.Health = "skill_only"
 			return cs
 		}
@@ -537,7 +547,7 @@ func applyCursorExtras(home, exePath string, opts Options, res *ApplyResult) {
 	} else if hChanged {
 		res.Changed = true
 		res.Files = append(res.Files, chPath)
-		res.Notes = append(res.Notes, "hooks (beforeSubmitPrompt/afterAgentResponse/stop) -> "+chPath)
+		res.Notes = append(res.Notes, "hooks (sessionStart/beforeSubmitPrompt/preToolUse/postToolUse/preCompact/stop) -> "+chPath)
 	}
 	rulePath := filepath.Join(home, ".cursor", "rules", "nektar-memory.mdc")
 	if rChanged, preserved, rErr := installManagedCursorRule(rulePath, opts.Dry, opts.Uninstall); rErr == nil {

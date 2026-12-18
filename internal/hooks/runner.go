@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/speakeasy-api/agenthooks"
-	"github.com/speakeasy-api/agenthooks/transcript"
 
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
@@ -647,7 +646,7 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 		cleanPayload, outSecret, _ := RedactAndClassifyBytes(tCtx, rawPayload)
 		cleanSumBytes, sumSecret, _ := RedactAndClassifyBytes(tCtx, []byte(summary))
 
-		_, _ = b.AppendTrace(tCtx, memory.AppendTraceInput{
+		trRes, _ := b.AppendTrace(tCtx, memory.AppendTraceInput{
 			Space:        space,
 			SessionID:    sessionID,
 			Client:       "dock:" + clientID,
@@ -660,30 +659,16 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 			HasSecret:    inSecret || outSecret || sumSecret,
 		})
 		if !isSubagentHookEvent(&e.Event) {
-			var tin commonEditInput
-			_ = json.Unmarshal(e.Tool.Input, &tin)
-			draft := extract.SynthesizeSessionCapsule(extract.SessionTranscriptInput{
-				SessionID: sessionID,
-				Client:    clientID,
-				Space:     space,
-				CWD:       cwd,
-				Tools: []extract.SessionToolActivity{{
-					ToolName: e.Tool.Name,
-					FilePath: firstNonEmptyStr(tin.FilePath, tin.Path, tin.TargetFile),
-					Command:  tin.Command,
-					Summary:  string(cleanSumBytes),
-				}},
-			})
-			if len(draft.FilesTouched) > 0 || len(draft.CommandsRun) > 0 {
-				_ = b.CaptureSession(tCtx, memindex.SessionCapsule{
-					SessionID:    sessionID,
-					Client:       clientID,
-					Space:        space,
-					CWD:          cwd,
-					FilesTouched: draft.FilesTouched,
-					CommandsRun:  draft.CommandsRun,
-					ToolCount:    1,
-				})
+			var traceHash string
+			if trRes != nil {
+				traceHash = trRes.TransitionHash
+			}
+			failed := e.Failed || strings.TrimSpace(e.Error) != ""
+			if stepCap, ok := buildStepSessionCapsule(
+				sessionID, clientID, space, cwd, e.Tool.Name,
+				cleanIn, cleanPayload, string(cleanSumBytes), failed, traceHash,
+			); ok {
+				_ = b.CaptureSession(tCtx, stepCap)
 			}
 		}
 		return agenthooks.Observed(), nil
@@ -781,6 +766,7 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 				OutcomeSummary: draft.OutcomeSummary,
 			})
 		}
+		maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
 		return nil
 	}
 }
@@ -823,6 +809,7 @@ func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (ag
 				})
 			}
 		}
+		maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
 		return agenthooks.Finish(), nil
 	}
 }
@@ -847,75 +834,4 @@ func NewRunner(b Backend) *agenthooks.Runner {
 	r.OnCompactPre(makeCompactPreHandler(b))
 	r.OnStop(makeStopHandler(b))
 	return r
-}
-
-func collectUserPromptsFromTranscript(p agenthooks.Provider, transcriptPath string) string {
-	tp := strings.TrimSpace(transcriptPath)
-	if tp == "" {
-		return ""
-	}
-	entries, err := transcript.ReadFile(p, tp)
-	if err != nil || len(entries) == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	// Inspect the most recent 20 user entries so long transcripts stay O(1) fast.
-	start := 0
-	if len(entries) > 60 {
-		start = len(entries) - 60
-	}
-	userCount := 0
-	for i := len(entries) - 1; i >= start && userCount < 20; i-- {
-		ent := entries[i]
-		role := strings.ToLower(strings.TrimSpace(ent.Role))
-		typ := strings.ToLower(strings.TrimSpace(ent.Type))
-		if role == "user" || role == "human" || typ == "user" || typ == "human" {
-			if txt := strings.TrimSpace(ent.Text); txt != "" {
-				sb.WriteString(txt)
-				sb.WriteByte('\n')
-				userCount++
-			}
-		}
-	}
-	return sb.String()
-}
-
-func collectSessionMessagesFromTranscript(p agenthooks.Provider, transcriptPath string) []extract.SessionMessage {
-	tp := strings.TrimSpace(transcriptPath)
-	if tp == "" {
-		return nil
-	}
-	entries, err := transcript.ReadFile(p, tp)
-	if err != nil || len(entries) == 0 {
-		return nil
-	}
-	var out []extract.SessionMessage
-	const headKeep = 8
-	const tailKeep = 40
-	appendEntry := func(ent transcript.Entry) {
-		txt := strings.TrimSpace(ent.Text)
-		if txt == "" {
-			return
-		}
-		role := strings.ToLower(strings.TrimSpace(ent.Role))
-		if role == "" {
-			role = strings.ToLower(strings.TrimSpace(ent.Type))
-		}
-		if role == "user" || role == "human" || role == "assistant" || role == "agent" || role == "model" {
-			out = append(out, extract.SessionMessage{Role: role, Text: txt})
-		}
-	}
-	if len(entries) <= headKeep+tailKeep {
-		for _, ent := range entries {
-			appendEntry(ent)
-		}
-		return out
-	}
-	for i := 0; i < headKeep; i++ {
-		appendEntry(entries[i])
-	}
-	for i := len(entries) - tailKeep; i < len(entries); i++ {
-		appendEntry(entries[i])
-	}
-	return out
 }

@@ -200,6 +200,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/sessions/{id}", s.handleGetSession)
 	s.mux.HandleFunc("POST /v1/sessions/capture", s.handleCaptureSession)
 	s.mux.HandleFunc("POST /v1/sessions/{id}/promote", s.handlePromoteSession)
+	s.mux.HandleFunc("POST /v1/sessions/{id}/auto-promote", s.handleAutoPromoteSession)
 	s.mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleDeleteSession)
 
 	s.mux.HandleFunc("GET /v1/traces", s.handleListTraces)
@@ -209,6 +210,8 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("POST /v1/verify", s.handleVerify)
 	s.mux.HandleFunc("POST /v1/verify/archive", s.handleVerifyArchive)
+	s.mux.HandleFunc("POST /v1/share", s.handleShare)
+	s.mux.HandleFunc("POST /v1/share/preview", s.handleSharePreview)
 
 	s.mux.HandleFunc("GET /v1/judge/status", s.handleJudgeStatus)
 	s.mux.HandleFunc("GET /v1/judge/rules", s.handleJudgeRules)

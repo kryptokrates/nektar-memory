@@ -318,6 +318,15 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			}
 		case "promote_session":
 			out, err = app.PromoteSessionToNote(ctx, clientID, args.Source, args.Memory, args.Path)
+		case "share", "share_preview":
+			out, err = app.Share(ctx, service.ShareRequest{
+				Space:     args.Memory,
+				Branch:    args.Branch,
+				SessionID: args.Source,
+				Seq:       args.Seq,
+				Text:      args.Message,
+				DryRun:    args.Action == "share_preview",
+			})
 		case "graph":
 			out, err = app.SpaceGraph(ctx, args.Memory, args.Branch)
 		case "backlinks":

@@ -79,6 +79,7 @@ func dockOpenBot(home, exePath, liveURL string, opts Options) ApplyResult {
 	res := ApplyResult{Client: "openbot", Label: "OpenBot", Level: "L2", Files: files}
 
 	agentSynced := 0
+	agentMCPWired := 0
 	for i, dst := range skillTargets {
 		sChanged, preserved, sErr := installManagedSkill(dst, opts.Dry, opts.Uninstall)
 		if sErr != nil {
@@ -101,8 +102,31 @@ func dockOpenBot(home, exePath, liveURL string, opts Options) ApplyResult {
 			agentSynced++
 		}
 	}
+	// Wire zero-config per-agent `.mcp.json` and Claude-compatible lifecycle hooks inside every
+	// ~/OpenBot/Agents/<name> workspace (without mutating OpenBot's read-only event-sourced openbot.db).
+	for _, agentDir := range discoverOpenBotAgentDirs(home) {
+		mcpPath := filepath.Join(agentDir, ".mcp.json")
+		entry := map[string]any{"command": exePath, "args": mcpCommandArgsForClient(opts.EnableMarket, "openbot")}
+		if mCh, mErr := MergeOrRemoveJSONEntry(mcpPath, "mcpServers", "nektar", entry, opts.Dry, opts.Uninstall); mErr == nil {
+			if mCh {
+				res.Changed = true
+			}
+			res.Files = append(res.Files, mcpPath)
+			agentMCPWired++
+		}
+		hPath := filepath.Join(agentDir, ".claude", "settings.json")
+		if hCh, hErr := wireClaudeHooks(hPath, exePath, opts.Dry, opts.Uninstall || opts.DisableHooks); hErr == nil {
+			if hCh {
+				res.Changed = true
+			}
+			res.Files = append(res.Files, hPath)
+		}
+	}
 	if agentSynced > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("synced skill to %d OpenBot agent workspace target(s)", agentSynced))
+	}
+	if agentMCPWired > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("wired zero-config MCP + work-proof hooks in %d OpenBot agent workspace(s)", agentMCPWired))
 	}
 
 	if opts.Uninstall {

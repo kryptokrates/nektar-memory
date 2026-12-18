@@ -114,7 +114,15 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 
 func run(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		if len(args) > 1 && (args[1] == "--all" || args[1] == "-a" || args[1] == "all") {
+			printUsageAll()
+			return nil
+		}
 		printUsage()
+		return nil
+	}
+	if args[0] == "--help-all" {
+		printUsageAll()
 		return nil
 	}
 	cmd := args[0]
@@ -124,7 +132,19 @@ func run(args []string) error {
 	case "version":
 		fmt.Printf("nektar-memory %s\n", version)
 		return nil
-	case "serve", "up":
+	case "setup", "init":
+		return cmdSetup(rest)
+	case "demo":
+		return cmdDemo(rest)
+	case "share":
+		return cmdShare(rest)
+	case "recent", "today":
+		return cmdRecent(rest)
+	case "up":
+		return cmdUp(rest)
+	case "down":
+		return cmdDown(rest)
+	case "serve":
 		return cmdServe(rest)
 	case "mcp":
 		return cmdMCP(rest)
@@ -175,34 +195,6 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q (run 'nektar-memory help')", cmd)
 	}
-}
-
-func printUsage() {
-	fmt.Println(`nektar-memory — Encrypted, Secret-Safe, Git-Versioned Markdown Memory for AI Agents
-
-Usage:
-  nektar-memory <command> [flags]
-
-Core Commands:
-  serve | up    Start headless local HTTP API & MCP server (:18422)
-  mcp           Run stdio MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
-  remember      Save an encrypted, Git-versioned Markdown note into a Space
-  recall        Search notes (~10 ms SQLite FTS5, -graph 1-hop [[wikilinks]], -sessions, -at commit)
-  ask           Search notes + 1-hop [[wikilinks]] + auto-captured coding sessions in one command
-  sessions      Manage passive coding-session capsules: list | search | show | promote | forget
-  brain         Structured Markdown brains: init | check | consolidate | boot | paste | handoff | sign-handoff | install-push-guard
-  doors         Encrypted Secret Doors: harvest | add | unlock | otp | verify | status | enroll-device | revoke-device
-  sync | watch  Sync or continuously watch a Markdown folder with > [!LOCK] vault encryption
-  unseal        Unseal [!LOCKED] vault blocks back to disk (operator-only; optional Judge gate)
-  ground        Verify claims against cited notes and emit a signed nektarr1.* receipt
-  verify        Verify a .zip memory archive, .md file with receipts, or nektarr1.* token offline
-  repo          Manage Spaces: list | log | diff | branch | merge | anchor | export | markdown
-  remote-install Install git-remote-nektar so standard 'git push' works with encrypted nektar:// remotes
-  ingest|import Ingest folders or import Markdown, ChatGPT .zip, Claude .zip, or DeepSeek .zip
-  dock | hook   Connect Claude, Cursor, Codex, Gemini, Hermes & 16+ AI clients with <20 ms hooks
-  ilang | judge Offline MIT iLang v5.0 validator & optional Nektar Safety Rule Engine bridge
-  status|wallet Show local memory status (free 0-sat timestamping by default; 'wallet' for optional funding)
-  version       Print version`)
 }
 
 func openApp(ctx context.Context, g globalFlags) (*service.App, error) {
@@ -265,6 +257,9 @@ func cmdMCP(args []string) error {
 	_ = enableMarket
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if !g.memoryNet && os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" && !probeDaemonHealth(ctx, "http://"+g.listenAddr(), 50*time.Millisecond) {
+		_, _ = spawnMemoryDaemonBackground(g)
+	}
 
 	app, err := openApp(ctx, g)
 	if err != nil {
@@ -849,18 +844,17 @@ func cmdStatus(args []string, showWallet bool) error {
 	if asJSON || !isTTY {
 		return printJSON(payload)
 	}
-	fmt.Printf("nektar-memory v%s (%s)\n", version, app.DataDir)
-	fmt.Printf("  spaces       : %d encrypted Git Space(s)\n", len(repos))
-	fmt.Printf("  sessions     : %d auto-captured coding session(s)\n", sessCount)
+	fmt.Printf("nektar-memory v%s\n", version)
+	fmt.Printf("  spaces       : %d encrypted memory Space(s)\n", len(repos))
+	fmt.Printf("  work logs    : %d auto-captured agent session(s)\n", sessCount)
 	if jh.Connected {
-		fmt.Printf("  rule engine  : connected (%s)\n", jh.BaseURL)
-	} else {
-		fmt.Printf("  rule engine  : standalone local mode (pair with 'nektar serve' for hard safety gates)\n")
+		fmt.Printf("  safety rules : connected (%s)\n", jh.BaseURL)
 	}
-	if showWallet || verbose || bal > 0 {
+	if showWallet || verbose {
+		fmt.Printf("  data dir     : %s\n", app.DataDir)
 		fmt.Printf("  wallet       : %s (%d sats)\n", addr, bal)
 	} else {
-		fmt.Printf("  timestamping : free automatic mode (0-sat sponsored; run 'nektar-memory wallet' for optional self-funding)\n")
+		fmt.Printf("  sealing      : automatic background timestamping active (run 'nektar-memory share' for a Proof Card)\n")
 	}
 	return nil
 }

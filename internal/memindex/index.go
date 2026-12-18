@@ -81,19 +81,29 @@ CREATE INDEX IF NOT EXISTS idx_access_log_note ON access_log(shard, seq, ts);
 CREATE INDEX IF NOT EXISTS idx_access_log_ts ON access_log(ts DESC);
 
 CREATE TABLE IF NOT EXISTS session_capsules (
-	session_id      TEXT PRIMARY KEY,
-	client          TEXT NOT NULL,
-	space           TEXT NOT NULL,
-	cwd             TEXT NOT NULL DEFAULT '',
-	branch          TEXT NOT NULL DEFAULT '',
-	prompt_goal     TEXT NOT NULL DEFAULT '',
-	files_touched   TEXT NOT NULL DEFAULT '[]',
-	commands_run    TEXT NOT NULL DEFAULT '[]',
-	outcome_summary TEXT NOT NULL DEFAULT '',
-	tool_count      INTEGER NOT NULL DEFAULT 0,
-	promoted_seq    INTEGER NOT NULL DEFAULT 0,
-	created_unix    INTEGER NOT NULL,
-	updated_unix    INTEGER NOT NULL
+	session_id        TEXT PRIMARY KEY,
+	client            TEXT NOT NULL,
+	space             TEXT NOT NULL,
+	cwd               TEXT NOT NULL DEFAULT '',
+	branch            TEXT NOT NULL DEFAULT '',
+	prompt_goal       TEXT NOT NULL DEFAULT '',
+	files_touched     TEXT NOT NULL DEFAULT '[]',
+	commands_run      TEXT NOT NULL DEFAULT '[]',
+	research_steps    TEXT NOT NULL DEFAULT '[]',
+	files_modified    TEXT NOT NULL DEFAULT '[]',
+	verification_runs TEXT NOT NULL DEFAULT '[]',
+	outcome_summary   TEXT NOT NULL DEFAULT '',
+	tool_count        INTEGER NOT NULL DEFAULT 0,
+	promoted_seq      INTEGER NOT NULL DEFAULT 0,
+	trace_root         TEXT NOT NULL DEFAULT '',
+	receipt_token      TEXT NOT NULL DEFAULT '',
+	saved_steps_est    INTEGER NOT NULL DEFAULT 0,
+	memory_layer       INTEGER NOT NULL DEFAULT 2,
+	quality_tier       TEXT NOT NULL DEFAULT 'working',
+	discarded_attempts TEXT NOT NULL DEFAULT '[]',
+	reuse_count        INTEGER NOT NULL DEFAULT 0,
+	created_unix       INTEGER NOT NULL,
+	updated_unix       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_session_capsules_space_ts ON session_capsules(space, updated_unix DESC);
 
@@ -139,6 +149,24 @@ CREATE INDEX IF NOT EXISTS idx_memory_node_meta_stem ON memory_node_meta(shard, 
 `
 	if _, err := tx.ExecContext(context.Background(), ddl); err != nil {
 		return fmt.Errorf("memindex: migrate fts/access tables: %w", err)
+	}
+	for _, alter := range []string{
+		`ALTER TABLE session_capsules ADD COLUMN research_steps TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE session_capsules ADD COLUMN files_modified TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE session_capsules ADD COLUMN verification_runs TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE session_capsules ADD COLUMN trace_root TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_capsules ADD COLUMN receipt_token TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_capsules ADD COLUMN saved_steps_est INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN memory_layer INTEGER NOT NULL DEFAULT 2`,
+		`ALTER TABLE session_capsules ADD COLUMN quality_tier TEXT NOT NULL DEFAULT 'working'`,
+		`ALTER TABLE session_capsules ADD COLUMN discarded_attempts TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE session_capsules ADD COLUMN reuse_count INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := tx.ExecContext(context.Background(), alter); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("memindex: migrate session_capsules column: %w", err)
+			}
+		}
 	}
 	return nil
 }

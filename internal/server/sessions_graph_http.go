@@ -13,6 +13,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/kryptokrates/nektar-memory/internal/hooks"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
+	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 func (s *Server) handleHookAppendTrace(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +126,40 @@ func (s *Server) handlePromoteSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleAutoPromoteSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var body struct {
+		ClientID string `json:"clientId"`
+	}
+	if r.ContentLength != 0 {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+	}
+	cid := strings.TrimSpace(body.ClientID)
+	if cid == "" {
+		cid = "hook"
+	}
+	res, promoted, err := s.App.AutoPromoteWorkIfEligible(r.Context(), cid, id)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !promoted || res == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "promoted": false, "sessionId": id})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"promoted":      true,
+		"sessionId":     res.SessionID,
+		"space":         res.Space,
+		"path":          res.Path,
+		"seq":           res.Seq,
+		"reason":        res.Reason,
+		"savedStepsEst": res.SavedStepsEst,
+		"receiptToken":  res.ReceiptToken,
+	})
+}
+
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if err := s.App.Index.DeleteSessionCapsule(r.Context(), id); err != nil {
@@ -185,4 +220,37 @@ func (s *Server) handleBrainConsolidate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
+	var req service.ShareRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	res, err := s.App.Share(r.Context(), req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSharePreview(w http.ResponseWriter, r *http.Request) {
+	var req service.ShareRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	req.DryRun = true
+	res, err := s.App.Share(r.Context(), req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

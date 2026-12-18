@@ -11,6 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
@@ -165,38 +166,120 @@ func (a *App) CaptureSession(ctx context.Context, cap memindex.SessionCapsule) e
 	if draft.OutcomeSummary != "" {
 		cap.OutcomeSummary = draft.OutcomeSummary
 	}
-	cleanCmds := make([]string, 0, len(cap.CommandsRun))
-	for _, cmd := range cap.CommandsRun {
+	cleanCmds := scrubSessionStringSlice(cap.CommandsRun, cap.CWD)
+	cap.CommandsRun = cleanCmds
+	cap.FilesTouched = scrubSessionStringSlice(cap.FilesTouched, cap.CWD)
+	cap.ResearchSteps = scrubSessionStringSlice(cap.ResearchSteps, cap.CWD)
+	cap.FilesModified = scrubSessionStringSlice(cap.FilesModified, cap.CWD)
+	cap.VerificationRuns = scrubSessionStringSlice(cap.VerificationRuns, cap.CWD)
+	return a.Index.UpsertSessionCapsule(ctx, cap)
+}
+
+func scrubSessionStringSlice(items []string, cwd string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, raw := range items {
+		clean := extract.SanitizeHomePaths(raw, cwd)
 		cd := extract.SynthesizeSessionCapsule(extract.SessionTranscriptInput{
-			Tools: []extract.SessionToolActivity{{Command: cmd}},
+			Tools: []extract.SessionToolActivity{{Command: clean}},
 		})
 		if len(cd.CommandsRun) > 0 {
-			cleanCmds = append(cleanCmds, cd.CommandsRun[0])
+			out = append(out, cd.CommandsRun[0])
 		}
 	}
-	cap.CommandsRun = cleanCmds
-	return a.Index.UpsertSessionCapsule(ctx, cap)
+	return out
 }
 
 // PromoteSessionResult reports the durable Space note created from a promoted session capsule.
 type PromoteSessionResult struct {
-	OK        bool                    `json:"ok"`
-	SessionID string                  `json:"sessionId"`
-	Space     string                  `json:"space"`
-	Path      string                  `json:"path"`
-	Seq       int64                   `json:"seq"`
-	Commit    string                  `json:"commitHash,omitempty"`
-	Capsule   *memindex.SessionCapsule `json:"capsule,omitempty"`
+	OK            bool                     `json:"ok"`
+	AutoPromoted  bool                     `json:"autoPromoted,omitempty"`
+	Reason        string                   `json:"reason,omitempty"`
+	SavedStepsEst int                      `json:"savedStepsEst,omitempty"`
+	SessionID     string                   `json:"sessionId"`
+	Space         string                   `json:"space"`
+	Path          string                   `json:"path"`
+	Seq           int64                    `json:"seq"`
+	Commit        string                   `json:"commitHash,omitempty"`
+	ReceiptToken  string                   `json:"receiptToken,omitempty"`
+	Capsule       *memindex.SessionCapsule `json:"capsule,omitempty"`
 }
 
-// PromoteSessionToNote promotes a local passive coding-session capsule into a Git-versioned Space Markdown note.
+func (a *App) mintPromotedWorkReceipt(ctx context.Context, shard string, seq int64, mdBody string) string {
+	if a == nil || a.Engine == nil || seq <= 0 {
+		return ""
+	}
+	claimLine := firstHeadingOrStem("", mdBody)
+	if strings.TrimSpace(claimLine) == "" {
+		return ""
+	}
+	gr, err := a.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
+		Claims: []receipt.Claim{{
+			Text:   claimLine,
+			Cites:  []receipt.FragmentRef{{Shard: shard, Seq: seq}},
+			Quotes: []receipt.QuoteCite{{Quote: claimLine, Shard: shard, Seq: seq}},
+		}},
+		Principal:            memengine.OwnerPrincipal(),
+		AllowUnanchoredDraft: true,
+	})
+	if err != nil || gr == nil {
+		return ""
+	}
+	return strings.TrimSpace(gr.ReceiptToken)
+}
+
+// PromoteSessionToNote promotes a local coding-session capsule into a Git-versioned Space Markdown note.
 func (a *App) PromoteSessionToNote(ctx context.Context, clientID, sessionID, targetSpace, relPath string) (*PromoteSessionResult, error) {
+	return a.promoteSessionInternal(ctx, clientID, sessionID, targetSpace, relPath, false, "manual", 0)
+}
+
+// AutoPromoteWorkIfEligible evaluates deterministic completion signals on a session capsule and
+// promotes verified agent work automatically (passing through the 5-minute GraceQueue undo window).
+func (a *App) AutoPromoteWorkIfEligible(ctx context.Context, clientID, sessionID string) (*PromoteSessionResult, bool, error) {
+	if a == nil || a.Index == nil {
+		return nil, false, nil
+	}
+	cap, err := a.Index.GetSessionCapsule(ctx, sessionID)
+	if err != nil || cap == nil {
+		return nil, false, nil
+	}
+	dec := extract.ShouldAutoPromoteWork(
+		cap.ResearchSteps,
+		cap.FilesModified,
+		cap.VerificationRuns,
+		cap.OutcomeSummary,
+		cap.ToolCount,
+		cap.PromotedSeq > 0,
+	)
+	if !dec.Promote {
+		return nil, false, nil
+	}
+	res, pErr := a.promoteSessionInternal(ctx, clientID, sessionID, cap.Space, "", true, dec.Reason, dec.SavedStepsEst)
+	if pErr != nil {
+		return nil, false, pErr
+	}
+	return res, true, nil
+}
+
+func (a *App) promoteSessionInternal(
+	ctx context.Context,
+	clientID, sessionID, targetSpace, relPath string,
+	auto bool,
+	reason string,
+	savedStepsEst int,
+) (*PromoteSessionResult, error) {
 	if a == nil || a.Index == nil {
 		return nil, memindex.ErrSessionNotFound
 	}
 	cap, err := a.Index.GetSessionCapsule(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if savedStepsEst > cap.SavedStepsEst {
+		cap.SavedStepsEst = savedStepsEst
+		_ = a.Index.UpsertSessionCapsule(ctx, *cap)
 	}
 	sp := strings.TrimSpace(targetSpace)
 	if sp == "" {
@@ -218,31 +301,64 @@ func (a *App) PromoteSessionToNote(ctx context.Context, clientID, sessionID, tar
 			}
 			return '-'
 		}, shortID)
-		p = fmt.Sprintf("memory/sessions/%s-%s.md", dateStr, strings.Trim(shortID, "-"))
+		folder := "memory/sessions"
+		if auto {
+			folder = "memory/work"
+		}
+		p = fmt.Sprintf("%s/%s-%s.md", folder, dateStr, strings.Trim(shortID, "-"))
+	}
+	mdBody := cap.FormatMarkdown()
+	var captureID string
+	if auto && a.Grace != nil {
+		if ent, ok := a.Grace.RegisterDirective(cap.SessionID, extract.ExtractedDirective{
+			Text:     firstHeadingOrStem(p, mdBody),
+			Space:    sp,
+			Kind:     extract.KindAutoWorkCapsule,
+			Class:    "work_proof",
+			Level:    memengine.DefaultPrivateNoteLevel,
+			DedupKey: extract.CanonicalDedupKey(sp, "work:"+cap.SessionID),
+		}); ok {
+			captureID = ent.ID
+		}
+	}
+	noteClass := "session"
+	commitMsg := "Promote coding session " + cap.SessionID
+	if auto {
+		noteClass = "work_proof"
+		commitMsg = "Auto-capture verified agent work (" + reason + ") " + cap.SessionID
 	}
 	rem, err := a.Remember(ctx, clientID, memengine.RememberInput{
 		Shard:         sp,
 		Branch:        "main",
 		Path:          p,
-		Text:          cap.FormatMarkdown(),
-		Class:         "session",
+		Text:          mdBody,
+		Class:         noteClass,
 		Level:         memengine.DefaultPrivateNoteLevel,
-		CommitMessage: "Promote coding session " + cap.SessionID,
+		CommitMessage: commitMsg,
 		SessionID:     cap.SessionID,
 	})
 	if err != nil {
 		return nil, err
 	}
-	_ = a.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq)
+	if captureID != "" && a.Grace != nil {
+		a.Grace.BindNoteSeq(captureID, rem.Seq)
+	}
+	rcptTok := a.mintPromotedWorkReceipt(ctx, rem.Shard, rem.Seq, mdBody)
+	_ = a.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot)
 	cap.PromotedSeq = rem.Seq
+	cap.ReceiptToken = rcptTok
 	return &PromoteSessionResult{
-		OK:        true,
-		SessionID: cap.SessionID,
-		Space:     rem.Shard,
-		Path:      p,
-		Seq:       rem.Seq,
-		Commit:    rem.CommitHash,
-		Capsule:   cap,
+		OK:            true,
+		AutoPromoted:  auto,
+		Reason:        reason,
+		SavedStepsEst: cap.SavedStepsEst,
+		SessionID:     cap.SessionID,
+		Space:         rem.Shard,
+		Path:          p,
+		Seq:           rem.Seq,
+		Commit:        rem.CommitHash,
+		ReceiptToken:  rcptTok,
+		Capsule:       cap,
 	}, nil
 }
 
