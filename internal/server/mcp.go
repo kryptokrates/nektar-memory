@@ -42,19 +42,19 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 1. remember
 	type rememberArgs struct {
-		Memory        string `json:"memory,omitempty" jsonschema:"Target Space name (defaults to 'personal')."`
-		Text          string `json:"text" jsonschema:"Markdown or factual note text to save."`
-		Path          string `json:"path,omitempty" jsonschema:"Optional relative Markdown path inside the Space."`
-		Branch        string `json:"branch,omitempty" jsonschema:"Optional Git branch (defaults to 'main')."`
-		CommitMessage string `json:"commitMessage,omitempty" jsonschema:"Optional Git commit message."`
-		Public        bool   `json:"public,omitempty" jsonschema:"Set true to store unencrypted public note (default false = Private L25)."`
-		Locked        bool   `json:"locked,omitempty" jsonschema:"Set true to seal at Locked L80 clearance."`
-		Supersedes    int64  `json:"supersedes,omitempty" jsonschema:"Optional prior seq superseded by this note."`
-		AutoAnchor    bool   `json:"autoAnchor,omitempty" jsonschema:"Set true to anchor immediately on BSV."`
+		Memory        string `json:"memory,omitempty" jsonschema:"Space name (default: personal)"`
+		Text          string `json:"text" jsonschema:"Note text to save"`
+		Path          string `json:"path,omitempty" jsonschema:"Optional .md path"`
+		Branch        string `json:"branch,omitempty" jsonschema:"Git branch (default: main)"`
+		CommitMessage string `json:"commitMessage,omitempty"`
+		Public        bool   `json:"public,omitempty" jsonschema:"Public L0 (default: private L25)"`
+		Locked        bool   `json:"locked,omitempty" jsonschema:"Locked L80 secret"`
+		Supersedes    int64  `json:"supersedes,omitempty"`
+		AutoAnchor    bool   `json:"autoAnchor,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
-		Description: "Save a Git-versioned, encrypted Markdown note into a Space with optional BSV anchoring.",
+		Description: "Save a private encrypted note into a Memory Space (default: personal).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
 		lvl := memengine.DefaultPrivateNoteLevel
 		if args.Locked {
@@ -81,17 +81,17 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 2. recall
 	type recallArgs struct {
-		Query           string `json:"query,omitempty" jsonschema:"Keyword or phrase query (uses FTS5 + verifiable recall)."`
-		Memory          string `json:"memory,omitempty" jsonschema:"Optional Space name (omit to search all active Spaces)."`
-		Branch          string `json:"branch,omitempty" jsonschema:"Optional Git branch name."`
-		AtCommit        string `json:"atCommit,omitempty" jsonschema:"Optional commit hash or tag (e.g. 'anchor/0') for time-travel recall."`
-		Limit           int    `json:"limit,omitempty" jsonschema:"Max notes to return (default 12)."`
-		IncludeGraph    bool   `json:"includeGraph,omitempty" jsonschema:"Expand top matches by 1-hop Obsidian [[wikilink]] and backlink neighbors."`
-		IncludeSessions bool   `json:"includeSessions,omitempty" jsonschema:"Include matching auto-captured coding-session capsules alongside notes."`
+		Query           string `json:"query,omitempty" jsonschema:"Search query"`
+		Memory          string `json:"memory,omitempty" jsonschema:"Space name (omit for all)"`
+		Branch          string `json:"branch,omitempty"`
+		AtCommit        string `json:"atCommit,omitempty"`
+		Limit           int    `json:"limit,omitempty"`
+		IncludeGraph    bool   `json:"includeGraph,omitempty" jsonschema:"Include 1-hop [[wikilinks]]"`
+		IncludeSessions bool   `json:"includeSessions,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Recall saved Markdown notes across active Spaces via FTS5 keyword ranking, optional 1-hop [[wikilink]] graph expansion, optional coding-session capsules, branch, or time-travel commit.",
+		Description: "Search saved Markdown notes across Spaces (with optional [[wikilink]] graph).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		items, err := app.Recall(ctx, service.RecallOptions{
 			ClientID:             clientID,
@@ -119,7 +119,16 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
-		Description: "Verify factual claims against committed Space notes and emit a signed nektarr1.* receipt footer.",
+		Description: "Verify claims against cited notes and emit a signed nektarr1.* receipt.",
+		InputSchema: map[string]any{
+			"type":     "object",
+			"required": []string{"claims"},
+			"properties": map[string]any{
+				"claims":               map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Claims with text and citations"},
+				"allowUnanchoredDraft": map[string]any{"type": "boolean"},
+				"autoAnchor":           map[string]any{"type": "boolean"},
+			},
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
 		res, err := app.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
 			Claims:               args.Claims,
@@ -149,24 +158,24 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | attach_vault | vaults | ingest | promote_to_judge | sessions | promote_session | graph | backlinks | consolidate | status | judge_status"`
-		Memory      string            `json:"memory,omitempty" jsonschema:"Target Space name."`
-		Branch      string            `json:"branch,omitempty" jsonschema:"Branch name (target branch for merge, new branch for branch, or branch to inspect)."`
-		Path        string            `json:"path,omitempty" jsonschema:"Relative file path inside the Space (for read, promote_session, backlinks, or promote_to_judge)."`
-		AtCommit    string            `json:"atCommit,omitempty" jsonschema:"Optional commit hash/prefix or tag name (for read or tag)."`
-		Source      string            `json:"source,omitempty" jsonschema:"Source branch (for merge or branch base alias), folder/file path (for sync/ingest), search query (for sessions), or sessionId (for promote_session)."`
-		From        string            `json:"from,omitempty" jsonschema:"Base commit or branch (for diff or branch)."`
-		To          string            `json:"to,omitempty" jsonschema:"Target commit or branch (for diff)."`
-		Strategy    string            `json:"strategy,omitempty" jsonschema:"Optional 3-way merge conflict resolution strategy: 'ours' (keep target branch, e.g. main) or 'theirs' (keep incoming source branch)."`
-		Resolutions map[string]string `json:"resolutions,omitempty" jsonschema:"Optional explicit per-path resolved file contents for 3-way merge conflicts (map of relative path -> merged markdown text)."`
-		Tag         string            `json:"tag,omitempty" jsonschema:"Signed Git tag name (for action='tag')."`
-		Message     string            `json:"message,omitempty" jsonschema:"Optional commit, merge, or tag message."`
-		TargetShard string            `json:"targetShard,omitempty" jsonschema:"Optional target Robot Judge Rulebook name (for action='promote_to_judge')."`
-		Seq         int64             `json:"seq,omitempty" jsonschema:"Fragment seq (for forget or backlinks)."`
+		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|attach_vault|vaults|ingest|promote_to_judge|sessions|promote_session|graph|backlinks|consolidate|status|judge_status"`
+		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
+		Branch      string            `json:"branch,omitempty"`
+		Path        string            `json:"path,omitempty"`
+		AtCommit    string            `json:"atCommit,omitempty"`
+		Source      string            `json:"source,omitempty"`
+		From        string            `json:"from,omitempty"`
+		To          string            `json:"to,omitempty"`
+		Strategy    string            `json:"strategy,omitempty" jsonschema:"ours|theirs"`
+		Resolutions map[string]string `json:"resolutions,omitempty"`
+		Tag         string            `json:"tag,omitempty"`
+		Message     string            `json:"message,omitempty"`
+		TargetShard string            `json:"targetShard,omitempty"`
+		Seq         int64             `json:"seq,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Memory Spaces: list, log, branches, read exact file, diff, branch, merge (supports strategy='ours'|'theirs' or explicit resolutions[path] for 3-way conflicts), tag/tags, forget/shred, anchor, sync/ingest, promote_to_judge, sessions/promote_session, [[wikilink]] graph/backlinks, zero-LLM consolidate, status, or judge_status.",
+		Description: "Manage Git-versioned Memory Spaces (list, log, branches, read, diff, merge, sync, vaults, sessions, graph, consolidate, status).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
@@ -328,20 +337,20 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 6. ilang (100% offline MIT canon, validators, deterministic f_v5, and Mem-Forever brain boot/paste/handoff tools)
 	type ilangArgs struct {
-		Action         string             `json:"action" jsonschema:"Action: manifest | runtime | full | validate | lookup | soul | source_book | fv5 | boot_packet | paste_packet | handoff_review | confirm_exclude"`
-		Text           string             `json:"text,omitempty" jsonschema:"iLang text to validate or candidate handoff/CURRENT.md markdown."`
-		Query          string             `json:"query,omitempty" jsonschema:"Section query (for full), lexical term (for lookup), language en|zh|auto (for paste_packet), or excludeId (for confirm_exclude)."`
-		Strict         bool               `json:"strict,omitempty" jsonschema:"Enable strict validation mode (warnings fail)."`
-		Limit          int                `json:"limit,omitempty" jsonschema:"Maximum lookup hits (default 20)."`
-		Space          string             `json:"space,omitempty" jsonschema:"Target brain Space (for boot_packet, paste_packet, handoff_review, or confirm_exclude)."`
-		Branch         string             `json:"branch,omitempty" jsonschema:"Optional Git branch (default main)."`
-		AcceptForOwner bool               `json:"acceptForOwner,omitempty" jsonschema:"Allow committing a for_owner handoff review explicitly."`
-		AutoAnchor     bool               `json:"autoAnchor,omitempty" jsonschema:"Anchor accepted handoff milestone on BSV immediately."`
-		Vector         map[string]float64 `json:"vector,omitempty" jsonschema:"11-dimension iLang v5.0 vector (int,cap,csq,rel,cer,aut,rev,evd,sov,ine,ext) for deterministic f_v5 evaluation."`
+		Action         string             `json:"action" jsonschema:"manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"`
+		Text           string             `json:"text,omitempty"`
+		Query          string             `json:"query,omitempty"`
+		Strict         bool               `json:"strict,omitempty"`
+		Limit          int                `json:"limit,omitempty"`
+		Space          string             `json:"space,omitempty"`
+		Branch         string             `json:"branch,omitempty"`
+		AcceptForOwner bool               `json:"acceptForOwner,omitempty"`
+		AutoAnchor     bool               `json:"autoAnchor,omitempty"`
+		Vector         map[string]float64 `json:"vector,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
-		Description: "100% offline MIT iLang v5.0 runtime, canon lookup, strict validator, deterministic f_v5 evaluator, ~400-token brain boot packet, zero-tool web-chat paste packet, ::EXCLUDE promotion, and cross-model handoff review (zero external network calls).",
+		Description: "Offline iLang v5.0 validator, lookup, f_v5 evaluator, and boot/paste/handoff packets.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var (

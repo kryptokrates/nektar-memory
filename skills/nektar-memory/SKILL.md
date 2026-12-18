@@ -18,13 +18,15 @@ Keep your notes, preferences, and session hand-offs in plain Markdown files that
 4. **Offline receipts & verification:** Use `verify(token="nektarr1....")` (or `nektar_memory(action="verify", token="nektarr1....")`) to verify any receipt or backup archive offline. Only cite a `nektarr1.*` receipt literally returned by a tool — never invent or guess a receipt token.
 5. **Local-first & honest:** Treat local files on this machine as the source of truth. Receipts prove a note was recorded and unaltered — never that a claim is objectively true in the real world.
 
-## OpenBot & Standalone MCP Hosts
+## OpenBot & Standalone MCP Hosts (Fast 1-Step Tool Calls)
 
-When running inside OpenBot or another MCP-only host without native pre-tool hooks:
-1. **Prefer Nektar for durable notes & Obsidian vaults:** Store persistent project knowledge, preferences, and `> [!LOCK]` secrets via `remember` / `recall` / `memory` instead of unencrypted host memory.
-2. **Check rules before risky actions:** Before spending, deleting, or running high-impact actions, call `adjudicate` against the relevant rulebook and respect `DENIED` / `UNPROVABLE` fail-closed.
-3. **Verify before citing:** Call `verify` on any `nektarr1.*` receipt token before presenting it as verified.
-4. **Quick status & inventory:** When asked for *"nektar status"* or *"list rulebooks"*, call `ledger(action="status")` or `ledger(action="list")`.
+Call the `nektar` MCP tools directly — **do NOT grep or dump full MCP schemas**:
+- **Save a personal note/preference:** `remember(text="<note>", memory="personal")` — 1 call is enough; do NOT also call `groundedAnswer` unless the user asks a factual question or explicitly requests a receipt.
+- **Search saved notes:** `recall(query="<keywords>", memory="personal")` (or omit `memory` to search all Spaces; add `includeGraph: true` for Obsidian `[[wikilinks]]`).
+- **Check a formal allow/deny rule:** `adjudicate(ledger="<rulebook>", queryAtom="<atom>")` — respect `DENIED` / `UNPROVABLE` fail-closed.
+- **Verify a receipt before citing it:** `verify(token="nektarr1....")`.
+- **Quick status / rulebook list:** `ledger(action="status")` or `ledger(action="list")`.
+- **Prefer Nektar over unencrypted host memory** for durable preferences, project notes, Obsidian vaults, and `> [!LOCK]` secrets.
 
 ## Transparency
 
