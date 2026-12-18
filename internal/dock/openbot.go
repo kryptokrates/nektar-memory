@@ -58,6 +58,9 @@ func openBotSkillTargets(home string) []string {
 	targets := []string{
 		filepath.Join(home, ".agents", "skills", "nektar-memory", "SKILL.md"),
 	}
+	if devinDir := filepath.Join(home, ".config", "devin"); dirExists(devinDir) {
+		targets = append(targets, filepath.Join(devinDir, "skills", "nektar-memory", "SKILL.md"))
+	}
 	for _, agentDir := range discoverOpenBotAgentDirs(home) {
 		targets = append(targets,
 			filepath.Join(agentDir, ".agents", "skills", "nektar-memory", "SKILL.md"),
