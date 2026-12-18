@@ -118,9 +118,12 @@ func writeJSONIfChanged(cfgPath string, prevRaw []byte, root map[string]any, dry
 }
 
 func quoteHookCommand(exePath, subArgs string) string {
-	exe := strings.TrimSpace(exePath)
-	// Avoid wrapping space-free paths in quotes: Windows PowerShell (used by Codex CLI hooks)
-	// treats `"C:\path\nektar.exe" arg` as a string literal syntax error unless unquoted or prefixed with `&`.
+	// Normalize Windows backslashes to forward slashes so hook commands work cleanly in BOTH
+	// Git Bash / POSIX sh (used by Claude Code and OpenBot on Windows, where unquoted `\` is an
+	// escape character causing exit code 127) and PowerShell (used by Codex CLI).
+	exe := strings.ReplaceAll(strings.TrimSpace(exePath), `\`, `/`)
+	// Avoid wrapping space-free paths in quotes: Windows PowerShell treats `"C:/path/nektar.exe" arg`
+	// as a string literal syntax error unless unquoted or prefixed with `&`.
 	if exe != "" && !strings.ContainsAny(exe, " \t\"'&|<>()%!;$`") {
 		return exe + " " + subArgs
 	}

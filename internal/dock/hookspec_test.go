@@ -57,3 +57,11 @@ func TestDeclarativeHookManifestRendersAll10Providers(t *testing.T) {
 		}
 	}
 }
+
+func TestQuoteHookCommandNormalizesWindowsBackslashes(t *testing.T) {
+	got := quoteHookCommand(`C:\Users\nedzo\AppData\Local\nektar\nektar-memory.exe`, "hook run --provider=claude-code")
+	want := "C:/Users/nedzo/AppData/Local/nektar/nektar-memory.exe hook run --provider=claude-code"
+	if got != want {
+		t.Fatalf("quoteHookCommand Windows path = %q, want %q", got, want)
+	}
+}
