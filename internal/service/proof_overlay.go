@@ -62,6 +62,8 @@ type ReceiptProofOverlay struct {
 	OK                  bool   `json:"ok"`
 	Verdict             string `json:"verdict"`            // PROVEN | DENIED | UNPROVABLE | VERIFIED | INVALID
 	Finality            string `json:"finality,omitempty"` // block_settled | mempool_accepted | local_signed
+	Shard               string `json:"shard,omitempty"`
+	Answer              string `json:"answer,omitempty"`
 	Reason              string `json:"reason,omitempty"`
 	ReceiptHash         string `json:"receiptHash,omitempty"`
 	DerivationsVerified int    `json:"derivationsVerified,omitempty"`
@@ -362,11 +364,33 @@ func toReceiptOverlay(tok string, line, start, end int, vr *VerifyResult) Receip
 		ov.CitationsMined = rv.CitationsMined
 		ov.CitationsBroadcast = rv.CitationsBroadcast
 		ov.TraceText = rv.TraceText
+		if rv.Receipt != nil {
+			ov.Answer = strings.TrimSpace(rv.Receipt.Answer)
+			if len(rv.Receipt.FragmentRefs) > 0 {
+				ov.Shard = strings.TrimSpace(rv.Receipt.FragmentRefs[0].Shard)
+			}
+		}
+		if ov.Answer == "" && ov.TraceText != "" {
+			first, _, _ := strings.Cut(ov.TraceText, "\n")
+			ov.Answer = strings.TrimSpace(first)
+		}
+		if ov.Shard == "" {
+			ov.Shard = extractShardTag(ov.TraceText)
+		}
 		if ov.Reason == "" {
 			ov.Reason = rv.Reason
 		}
 	}
 	return ov
+}
+
+func extractShardTag(trace string) string {
+	for _, ln := range strings.Split(trace, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(ln), "shard:"); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
 }
 
 func classifyOverlayVerdict(vr *VerifyResult) string {
@@ -454,6 +478,13 @@ func remoteMapToReceiptVerification(tok string, remote map[string]any) *memengin
 				traceText = ans
 			} else if !strings.Contains(traceText, ans) {
 				traceText = ans + "\n" + traceText
+			}
+		}
+		if refs, ok := recObj["fragmentRefs"].([]any); ok && len(refs) > 0 {
+			if firstRef, ok := refs[0].(map[string]any); ok {
+				if sh, ok := firstRef["shard"].(string); ok && strings.TrimSpace(sh) != "" {
+					traceText = strings.TrimSpace(traceText) + "\nshard:" + strings.TrimSpace(sh)
+				}
 			}
 		}
 	}
