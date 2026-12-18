@@ -275,7 +275,15 @@ func (c *Client) Health(ctx context.Context) HealthStatus {
 	return st
 }
 
+// HeaderNoCompanionForward breaks verification loops when nektar (:18420) and nektar-memory (:18422)
+// forward unknown receipt tokens to one another over loopback HTTP.
+const HeaderNoCompanionForward = "X-Nektar-No-Companion-Forward"
+
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	return c.doJSONWithHeaders(ctx, method, path, body, nil, out)
+}
+
+func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, body any, extraHeaders map[string]string, out any) error {
 	if c == nil || c.baseURL == "" {
 		return errors.New("judgebridge: nektar Robot Judge URL is not configured")
 	}
@@ -294,9 +302,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 		err  error
 	)
 	if c.authClient != nil && c.bearerToken == "" {
+		hdrs := map[string]string{"Content-Type": "application/json"}
+		for k, v := range extraHeaders {
+			hdrs[k] = v
+		}
 		resp, err = c.authClient.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
 			Method:  method,
-			Headers: map[string]string{"Content-Type": "application/json"},
+			Headers: hdrs,
 			Body:    bodyBytes,
 		})
 	} else {
@@ -309,6 +321,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 			return rErr
 		}
 		req.Header.Set("Content-Type", "application/json")
+		for k, v := range extraHeaders {
+			req.Header.Set(k, v)
+		}
 		if c.bearerToken != "" {
 			req.Header.Set("Authorization", "Bearer "+c.bearerToken)
 		}
@@ -443,7 +458,8 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 // VerifyRemote asks a connected nektar Robot Judge to verify a nektarr1.* token or full Datalog receipt.
 func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any, error) {
 	var out map[string]any
-	if err := c.doJSON(ctx, http.MethodGet, "/v1/verify/"+url.PathEscape(strings.TrimSpace(token)), nil, &out); err != nil {
+	hdrs := map[string]string{HeaderNoCompanionForward: "1"}
+	if err := c.doJSONWithHeaders(ctx, http.MethodGet, "/v1/verify/"+url.PathEscape(strings.TrimSpace(token)), nil, hdrs, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

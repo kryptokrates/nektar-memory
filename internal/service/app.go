@@ -353,6 +353,22 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 				ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
 			}
 			if useFTSFastPath {
+				type branchMainFilter struct {
+					blobs        map[string]bool
+					pathSHA      map[string]bool
+					ancestrySeqs map[int64]bool
+					hasTree      bool
+				}
+				branchFilters := make(map[string]branchMainFilter, len(allowedSpaces))
+				getMainFilter := func(sh string) branchMainFilter {
+					if bf, ok := branchFilters[sh]; ok {
+						return bf
+					}
+					blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, "main")
+					bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, hasTree: hasTree}
+					branchFilters[sh] = bf
+					return bf
+				}
 				seen := make(map[string]bool, len(hits))
 				fastResults := make([]memengine.RecalledFragment, 0, limit)
 				for _, h := range hits {
@@ -374,11 +390,23 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 					if gErr != nil || rec.Seq == 0 || rec.Forgotten || rec.Class == "retraction" {
 						continue
 					}
+					// Strictly enforce main TreeObject isolation so unmerged side-branch edits never leak via FTS5.
+					bf := getMainFilter(rec.Shard)
+					if bf.hasTree {
+						inTree := (rec.BlobHash != "" && bf.blobs[rec.BlobHash]) ||
+							(rec.Path != "" && rec.ContentSHA256 != "" && bf.pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)])
+						if !inTree {
+							continue
+						}
+					}
 					if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
 						continue
 					}
 					if supSeq, sErr := a.DB.SupersededBy(rec.Shard, rec.Seq); sErr == nil && supSeq > 0 {
-						continue
+						// Ignore cross-branch supersedes edges whose superseding seq is not in main's ancestry.
+						if !bf.hasTree || len(bf.ancestrySeqs) == 0 || bf.ancestrySeqs[supSeq] {
+							continue
+						}
 					}
 					plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{
 						Principal: principal,
@@ -780,6 +808,16 @@ func (a *App) VerifyArchiveBytes(ctx context.Context, zipBytes []byte) (*VerifyR
 
 // VerifyToken verifies a nektarr1.* receipt token locally (and falls back to connected nektar Judge if needed).
 func (a *App) VerifyToken(ctx context.Context, token string) (*VerifyResult, error) {
+	return a.verifyToken(ctx, token, true)
+}
+
+// VerifyTokenLocalOnly verifies a nektarr1.* receipt strictly against this daemon's local SQLite store
+// (never hopping back to nektar Judge — prevents companion verification ping-pong loops).
+func (a *App) VerifyTokenLocalOnly(ctx context.Context, token string) (*VerifyResult, error) {
+	return a.verifyToken(ctx, token, false)
+}
+
+func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback bool) (*VerifyResult, error) {
 	tok := strings.TrimSpace(token)
 	ver, err := a.Engine.VerifyReceipt(ctx, tok)
 	if err == nil && ver != nil && ver.OK {
@@ -793,7 +831,7 @@ func (a *App) VerifyToken(ctx context.Context, token string) (*VerifyResult, err
 		}, nil
 	}
 	// If local store does not hold this receipt (e.g. a Robot Judge verdict receipt), delegate to connected nektar Judge!
-	if a.Judge != nil && a.Judge.Configured() {
+	if allowJudgeFallback && a.Judge != nil && a.Judge.Configured() {
 		if remote, rErr := a.Judge.VerifyRemote(ctx, tok); rErr == nil && remote != nil {
 			ok, _ := remote["ok"].(bool)
 			vd, _ := remote["verdict"].(string)

@@ -164,6 +164,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/spaces", s.handleListSpaces)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/notes", s.handleListSpaceNotes)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/commits", s.handleSpaceLog)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/branches", s.handleSpaceBranches)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/diff", s.handleSpaceDiff)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/read", s.handleSpaceRead)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/tags", s.handleSpaceTags)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/state", s.handleSetSpaceState)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/anchor", s.handleAnchorSpace)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/export", s.handleExportSpace)
@@ -310,6 +314,51 @@ func (s *Server) handleSpaceLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"space": space, "commits": commits})
+}
+
+func (s *Server) handleSpaceBranches(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	branches, err := s.App.ListSpaceBranches(space)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"space": space, "count": len(branches), "branches": branches})
+}
+
+func (s *Server) handleSpaceDiff(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	from := strings.TrimSpace(r.URL.Query().Get("from"))
+	to := strings.TrimSpace(r.URL.Query().Get("to"))
+	changes, err := s.App.DiffSpaceWithText(r.Context(), space, from, to, false)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"space": space, "from": from, "to": to, "count": len(changes), "changes": changes})
+}
+
+func (s *Server) handleSpaceRead(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	atCommit := strings.TrimSpace(r.URL.Query().Get("atCommit"))
+	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	view, err := s.App.ReadSpaceFile(r.Context(), space, branch, atCommit, relPath, false)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleSpaceTags(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	tags, err := s.App.Engine.ListTags(space)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"space": space, "count": len(tags), "tags": tags})
 }
 
 func (s *Server) handleSetSpaceState(w http.ResponseWriter, r *http.Request) {
@@ -550,7 +599,15 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	res, err := s.App.VerifyToken(r.Context(), in.Token)
+	var (
+		res *service.VerifyResult
+		err error
+	)
+	if strings.TrimSpace(r.Header.Get(judgebridge.HeaderNoCompanionForward)) == "1" {
+		res, err = s.App.VerifyTokenLocalOnly(r.Context(), in.Token)
+	} else {
+		res, err = s.App.VerifyToken(r.Context(), in.Token)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

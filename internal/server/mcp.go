@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -31,7 +32,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "nektar-memory provides encrypted, Git-versioned Markdown memory with BSV receipts and 100% offline MIT iLang v5.0 canon tools (zero central servers). Call `ilang` with action=`boot_packet` or `runtime` when working with iLang or Mem-Forever brain Spaces, and `recall` before answering factual questions."
+	instructions := "nektar-memory manages encrypted, Git-versioned Markdown Memory Spaces (notes, plans, drafts, branches, diffs, merges, tags, time-travel recall, and signed nektarr1.* receipts) plus 100% offline iLang v5.0 tools. Use `remember` to save a note (branch-aware, L0/L25/L80), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|ingest|promote_to_judge|status|judge_status`). For formal yes/no rule enforcement (PROVEN/DENIED verdicts), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Robot Judge."
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -142,19 +143,26 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(res), res, nil
 	})
 
-	// 5. memory (Git-versioned Spaces, sync, ingest, anchor, export)
+	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge)
 	type memoryArgs struct {
-		Action string `json:"action" jsonschema:"Action: list | log | diff | branch | merge | anchor | sync | ingest | forget | status | judge_status"`
-		Memory string `json:"memory,omitempty" jsonschema:"Target Space name."`
-		Branch string `json:"branch,omitempty" jsonschema:"Branch name."`
-		Source string `json:"source,omitempty" jsonschema:"Source branch (for merge) or folder/file path (for sync/ingest)."`
-		Seq    int64  `json:"seq,omitempty" jsonschema:"Fragment seq (for forget)."`
-		From   string `json:"from,omitempty" jsonschema:"Base commit or branch (for diff)."`
-		To     string `json:"to,omitempty" jsonschema:"Target commit or branch (for diff)."`
+		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | ingest | promote_to_judge | status | judge_status"`
+		Memory      string            `json:"memory,omitempty" jsonschema:"Target Space name."`
+		Branch      string            `json:"branch,omitempty" jsonschema:"Branch name (target branch for merge, new branch for branch, or branch to inspect)."`
+		Path        string            `json:"path,omitempty" jsonschema:"Relative file path inside the Space (for read or promote_to_judge)."`
+		AtCommit    string            `json:"atCommit,omitempty" jsonschema:"Optional commit hash/prefix or tag name (for read or tag)."`
+		Source      string            `json:"source,omitempty" jsonschema:"Source branch (for merge or branch base alias) or folder/file path (for sync/ingest)."`
+		From        string            `json:"from,omitempty" jsonschema:"Base commit or branch (for diff or branch)."`
+		To          string            `json:"to,omitempty" jsonschema:"Target commit or branch (for diff)."`
+		Strategy    string            `json:"strategy,omitempty" jsonschema:"Optional 3-way merge conflict resolution strategy: 'ours' or 'theirs'."`
+		Resolutions map[string]string `json:"resolutions,omitempty" jsonschema:"Optional explicit per-path resolved file contents for 3-way merge conflicts."`
+		Tag         string            `json:"tag,omitempty" jsonschema:"Signed Git tag name (for action='tag')."`
+		Message     string            `json:"message,omitempty" jsonschema:"Optional commit, merge, or tag message."`
+		TargetShard string            `json:"targetShard,omitempty" jsonschema:"Optional target Robot Judge Rulebook name (for action='promote_to_judge')."`
+		Seq         int64             `json:"seq,omitempty" jsonschema:"Fragment seq (for forget)."`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Spaces: list, log, diff, branch, merge, anchor, sync Markdown workspace, ingest folders, forget, status, or check Nektar Judge bridge status.",
+		Description: "Manage Git-versioned Memory Spaces: list, log, branches, read exact file, diff (with text hunks), branch, merge (with conflict details + ours/theirs/resolutions), tag/tags, forget/shred, anchor, sync/ingest, promote_to_judge, status, or judge_status.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
@@ -172,20 +180,72 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			if err == nil {
 				out = map[string]any{"count": len(commits), "commits": commits}
 			}
+		case "branches":
+			brs, bErr := app.ListSpaceBranches(args.Memory)
+			err = bErr
+			if err == nil {
+				out = map[string]any{"space": args.Memory, "count": len(brs), "branches": brs}
+			}
+		case "read":
+			out, err = app.ReadSpaceFile(ctx, args.Memory, args.Branch, args.AtCommit, args.Path, false)
 		case "status":
 			repos, _ := app.Engine.ListRepos(ctx)
 			out = map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
 		case "diff":
-			out, err = app.Engine.RepoDiff(ctx, args.Memory, args.From, args.To)
+			entries, dErr := app.DiffSpaceWithText(ctx, args.Memory, args.From, args.To, false)
+			err = dErr
+			if err == nil {
+				out = map[string]any{"space": args.Memory, "from": args.From, "to": args.To, "count": len(entries), "changes": entries}
+			}
 		case "branch":
-			_, err = app.Engine.CreateBranch(ctx, args.Memory, args.Branch, args.From)
-			out = map[string]any{"ok": err == nil, "space": args.Memory, "branch": args.Branch}
+			baseRef := strings.TrimSpace(args.From)
+			if baseRef == "" {
+				baseRef = strings.TrimSpace(args.Source)
+			}
+			ref, bErr := app.Engine.CreateBranch(ctx, args.Memory, args.Branch, baseRef)
+			err = bErr
+			if err == nil {
+				out = map[string]any{"ok": true, "space": args.Memory, "branch": ref.Branch, "headCommit": ref.HeadCommit, "from": baseRef}
+			}
 		case "merge":
-			out, err = app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
+			mRes, mErr := app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
 				Repo:         args.Memory,
 				SourceBranch: args.Source,
 				TargetBranch: args.Branch,
+				Message:      args.Message,
+				Strategy:     args.Strategy,
+				Resolutions:  args.Resolutions,
 			})
+			if mErr != nil && errors.Is(mErr, memengine.ErrMergeConflict) && mRes != nil {
+				// Return structured conflict details (including oursText & theirsText) so the agent can explain
+				// the exact clash or resolve cleanly with strategy='ours'|'theirs' or explicit resolutions.
+				out = map[string]any{
+					"ok":             false,
+					"conflict":       true,
+					"error":          mErr.Error(),
+					"space":          args.Memory,
+					"sourceBranch":   args.Source,
+					"targetBranch":   args.Branch,
+					"baseCommitHash": mRes.BaseCommitHash,
+					"conflicts":      mRes.Conflicts,
+					"hint":           "Re-run merge with strategy='ours' or strategy='theirs', or supply explicit resolutions[path].",
+				}
+				err = nil
+			} else {
+				out, err = mRes, mErr
+			}
+		case "tag":
+			ref := strings.TrimSpace(args.AtCommit)
+			if ref == "" {
+				ref = strings.TrimSpace(args.Branch)
+			}
+			out, err = app.Engine.CreateTag(ctx, args.Memory, args.Tag, ref, args.Message)
+		case "tags":
+			tags, tErr := app.Engine.ListTags(args.Memory)
+			err = tErr
+			if err == nil {
+				out = map[string]any{"space": args.Memory, "count": len(tags), "tags": tags}
+			}
 		case "anchor":
 			out, err = app.Engine.AnchorShard(ctx, args.Memory)
 		case "sync":
@@ -202,6 +262,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				_ = app.Index.DeleteFragment(ctx, args.Memory, args.Seq)
 			}
 			out = map[string]any{"ok": err == nil, "space": args.Memory, "seq": args.Seq}
+		case "promote_to_judge":
+			res, extracted, pErr := app.SyncMarkdownFactsToJudgeExt(ctx, args.Memory, args.Path, args.TargetShard, false)
+			err = pErr
+			if err == nil {
+				out = map[string]any{"ok": true, "space": args.Memory, "extracted": extracted, "result": res}
+			}
 		case "judge_status":
 			out = app.Judge.Health(ctx)
 		default:
