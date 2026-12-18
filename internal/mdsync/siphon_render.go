@@ -5,42 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
-	"sync"
 )
-
-var (
-	localVaultBaseURLMu sync.RWMutex
-	localVaultBaseURL   = "http://127.0.0.1:18422"
-)
-
-// SetLocalVaultBaseURL configures the loopback base URL embedded in human-friendly `[!LOCKED]` stubs
-// (e.g. `http://127.0.0.1:18422` on mainnet or `http://127.0.0.1:18432` on testnet).
-func SetLocalVaultBaseURL(raw string) {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
-		return
-	}
-	if !strings.Contains(trimmed, "://") {
-		trimmed = "http://" + trimmed
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" {
-		return
-	}
-	localVaultBaseURLMu.Lock()
-	localVaultBaseURL = trimmed
-	localVaultBaseURLMu.Unlock()
-}
-
-// LocalVaultBaseURL returns the configured loopback URL for the local Nektar Vault Viewer.
-func LocalVaultBaseURL() string {
-	localVaultBaseURLMu.RLock()
-	defer localVaultBaseURLMu.RUnlock()
-	return localVaultBaseURL
-}
 
 func extractHTMLCommentOnlyMeBlocks(src []byte, codeSpans []byteSpan, headings []rawHeadingSpan, relPath string, plan *ParsedPlan) {
 	pos := 0
@@ -213,9 +180,9 @@ type StubReplacement struct {
 	Replacement string
 }
 
-// FormatLockedStub renders the deterministic CommonMark `[!LOCKED]` stub written onto disk.
-// Includes a 1-click loopback link to read, edit, or unlock the encrypted item in the local
-// Nektar Vault Viewer while preserving the exact `<memory>#<seq>` and `eh:<prefix>` tokens.
+// FormatLockedStub renders the clean, deterministic 1-line CommonMark `[!LOCKED]` stub written onto disk.
+// Inside Obsidian (with the `nektar` plugin), this callout is rendered interactively in RAM (Reveal / Edit / Unlock)
+// without ever writing plaintext to disk or embedding local browser URLs in Markdown files.
 func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	ehShort := strings.ToLower(strings.TrimSpace(ehHex))
 	if len(ehShort) > 8 {
@@ -224,12 +191,9 @@ func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	if ehShort == "" {
 		ehShort = "00000000"
 	}
-	viewURL := fmt.Sprintf("%s/vault/item?space=%s&seq=%d", LocalVaultBaseURL(), url.QueryEscape(memoryName), seq)
 	return fmt.Sprintf(
-		"> [!LOCKED] Encrypted in Nektar (hidden from disk)\n"+
-			"> [Open, edit, or unlock in Nektar](%s) · or ask **Hermes** to read it.\n"+
-			"> Sealed ref: `%s#%d` · `eh:%s`\n",
-		viewURL, memoryName, seq, ehShort,
+		"> [!LOCKED] Encrypted in Nektar (`%s#%d` · `eh:%s`)\n",
+		memoryName, seq, ehShort,
 	)
 }
 

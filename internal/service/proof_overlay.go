@@ -1,0 +1,483 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/receipt"
+
+	"github.com/kryptokrates/nektar-memory/internal/mdsync"
+)
+
+var reInlineReceiptToken = regexp.MustCompile(`\b(nektarr1\.[A-Za-z0-9_-]{20,})\b`)
+
+// SectionProofOverlay describes the cryptographic commitment and BSV anchoring state
+// of one Markdown section inside an Obsidian note.
+type SectionProofOverlay struct {
+	Slug       string `json:"slug"`
+	Path       string `json:"path"`
+	Heading    string `json:"heading"`
+	Level      int    `json:"level"`
+	LineStart  int    `json:"lineStart"`
+	LineEnd    int    `json:"lineEnd"`
+	StartByte  int    `json:"startByte"`
+	EndByte    int    `json:"endByte"`
+	Status     string `json:"status"`   // verified | modified | uncommitted
+	Finality   string `json:"finality"` // block_settled | mempool_accepted | local_signed | uncommitted
+	Seq        int64  `json:"seq,omitempty"`
+	HDP        string `json:"hdp,omitempty"`
+	Leaf       string `json:"leaf,omitempty"`
+	CommitHash string `json:"commitHash,omitempty"`
+	AnchorTxID string `json:"anchorTxid,omitempty"`
+	BatchN     int64  `json:"batchN,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+}
+
+// LockedStubOverlay locates one `[!LOCKED]` stub in the note with its encrypted status (never plaintext).
+type LockedStubOverlay struct {
+	Space      string `json:"space"`
+	Seq        int64  `json:"seq"`
+	EHPrefix   string `json:"ehPrefix,omitempty"`
+	LineStart  int    `json:"lineStart"`
+	LineEnd    int    `json:"lineEnd"`
+	StartByte  int    `json:"startByte"`
+	EndByte    int    `json:"endByte"`
+	Exists     bool   `json:"exists"`
+	Finality   string `json:"finality"`
+	AnchorTxID string `json:"anchorTxid,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+}
+
+// ReceiptProofOverlay carries the verified result for one inline `nektarr1.*` receipt token in a note.
+type ReceiptProofOverlay struct {
+	Token               string `json:"token"`
+	Line                int    `json:"line"`
+	StartByte           int    `json:"startByte"`
+	EndByte             int    `json:"endByte"`
+	OK                  bool   `json:"ok"`
+	Verdict             string `json:"verdict"`            // PROVEN | DENIED | UNPROVABLE | VERIFIED | INVALID
+	Finality            string `json:"finality,omitempty"` // block_settled | mempool_accepted | local_signed
+	Reason              string `json:"reason,omitempty"`
+	ReceiptHash         string `json:"receiptHash,omitempty"`
+	DerivationsVerified int    `json:"derivationsVerified,omitempty"`
+	CitationsChecked    int    `json:"citationsChecked,omitempty"`
+	CitationsMined      int    `json:"citationsMined,omitempty"`
+	CitationsBroadcast  int    `json:"citationsBroadcast,omitempty"`
+	TraceText           string `json:"traceText,omitempty"`
+}
+
+// NoteProofSummary aggregates file-level proof metrics for the Obsidian status bar and inspector.
+type NoteProofSummary struct {
+	VerifiedSections int      `json:"verifiedSections"`
+	ModifiedSections int      `json:"modifiedSections"`
+	UncommittedCount int      `json:"uncommittedCount"`
+	LockedCount      int      `json:"lockedCount"`
+	VerifiedReceipts int      `json:"verifiedReceipts"`
+	InvalidReceipts  int      `json:"invalidReceipts"`
+	HeadCommit       string   `json:"headCommit,omitempty"`
+	LatestAnchorTxID string   `json:"latestAnchorTxid,omitempty"`
+	Branches         []string `json:"branches,omitempty"`
+}
+
+// NoteProofOverlay is the complete per-note proof payload consumed by the native Obsidian plugin.
+type NoteProofOverlay struct {
+	Space       string                `json:"space"`
+	Path        string                `json:"path"`
+	Sections    []SectionProofOverlay `json:"sections"`
+	LockedStubs []LockedStubOverlay   `json:"lockedStubs"`
+	Receipts    []ReceiptProofOverlay `json:"receipts"`
+	Summary     NoteProofSummary      `json:"summary"`
+	TruthNote   string                `json:"truthNote"`
+}
+
+type committedSectionInfo struct {
+	seq        int64
+	textSHA    string
+	hdp        string
+	leaf       string
+	commitHash string
+	anchorTxID string
+	batchN     int64
+	createdAt  int64
+	finality   string
+}
+
+// ComputeNoteProofOverlay inspects live Obsidian Markdown against committed Nektar Merkle fragments,
+// BSV anchor status, encrypted `[!LOCKED]` stubs, and inline `nektarr1.*` receipt tokens.
+func (a *App) ComputeNoteProofOverlay(ctx context.Context, space, relPath, content string) (*NoteProofOverlay, error) {
+	if a == nil || a.Engine == nil || a.DB == nil {
+		return nil, errors.New("proof-overlay: service unavailable")
+	}
+	sp := strings.TrimSpace(space)
+	if sp == "" {
+		sp = memengine.PersonalSpace
+	}
+	cleanPath := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "./")
+	cleanPath = strings.TrimPrefix(cleanPath, "/")
+	if cleanPath == "" {
+		cleanPath = "note.md"
+	}
+
+	normContent := strings.ReplaceAll(content, "\r\n", "\n")
+	plan := mdsync.ParseMarkdownPlan(cleanPath, []byte(normContent))
+	committed := a.loadCommittedSectionsMap(ctx, sp, cleanPath)
+
+	sections := buildSectionOverlays(normContent, plan.Sections, committed)
+	stubs := a.buildLockedStubOverlays(normContent, plan.LockedStubs)
+	receipts := a.buildReceiptOverlays(ctx, normContent)
+	summary := a.buildProofSummary(ctx, sp, sections, stubs, receipts)
+
+	return &NoteProofOverlay{
+		Space:       sp,
+		Path:        cleanPath,
+		Sections:    sections,
+		LockedStubs: stubs,
+		Receipts:    receipts,
+		Summary:     summary,
+		TruthNote:   receipt.TruthNote,
+	}, nil
+}
+
+func (a *App) loadCommittedSectionsMap(ctx context.Context, space, relPath string) map[string]committedSectionInfo {
+	out := make(map[string]committedSectionInfo)
+	items, err := a.Engine.Recall(ctx, memengine.RecallInput{
+		Shard:                space,
+		Branch:               "main",
+		Limit:                400,
+		AllowUnanchoredDraft: true,
+		Principal:            memengine.OwnerPrincipal(),
+	})
+	if err != nil {
+		return out
+	}
+	prefix := strings.ToLower(relPath) + "#"
+	exact := strings.ToLower(relPath)
+	for _, it := range items {
+		if it.Level >= memengine.LockedNoteLevel {
+			continue
+		}
+		pLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(it.Path, "\\", "/"), "/"))
+		if pLow != exact && !strings.HasPrefix(pLow, prefix) {
+			continue
+		}
+		info := a.buildCommittedSectionInfo(space, it)
+		if prev, exists := out[pLow]; !exists || info.seq > prev.seq {
+			out[pLow] = info
+		}
+	}
+	return out
+}
+
+func (a *App) buildCommittedSectionInfo(space string, it memengine.RecalledFragment) committedSectionInfo {
+	info := committedSectionInfo{
+		seq:       it.Seq,
+		textSHA:   normalizedSectionSHA(it.Text),
+		createdAt: it.CreatedAt,
+		finality:  "local_signed",
+	}
+	rec, err := a.DB.GetFragment(space, it.Seq)
+	if err != nil {
+		return info
+	}
+	info.hdp = rec.HDP
+	info.leaf = rec.Leaf
+	info.commitHash = rec.CommitHash
+	info.anchorTxID = rec.AnchorTxID
+	info.batchN = rec.BatchN
+	if rec.CreatedAt > 0 {
+		info.createdAt = rec.CreatedAt
+	}
+	info.finality = fragmentFinality(rec.AnchorTxID, rec.BatchN)
+	return info
+}
+
+func fragmentFinality(anchorTxID string, batchN int64) string {
+	tx := strings.TrimSpace(anchorTxID)
+	if tx != "" && batchN > 0 {
+		return "block_settled"
+	}
+	if tx != "" {
+		return "mempool_accepted"
+	}
+	return "local_signed"
+}
+
+func normalizedSectionSHA(text string) string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	cleaned := make([]string, 0, len(lines))
+	inLocked := false
+	for _, ln := range lines {
+		t := strings.TrimRight(ln, " \t")
+		tr := strings.TrimSpace(t)
+		if strings.HasPrefix(strings.ToUpper(tr), "> [!LOCKED]") {
+			inLocked = true
+			continue
+		}
+		if inLocked {
+			if strings.HasPrefix(tr, ">") {
+				continue
+			}
+			inLocked = false
+		}
+		if strings.Contains(t, "Sealed in Nektar (`Only Me`") {
+			continue
+		}
+		cleaned = append(cleaned, t)
+	}
+	norm := strings.TrimSpace(strings.Join(cleaned, "\n"))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
+}
+
+func buildSectionOverlays(src string, parsed []mdsync.ParsedSection, committed map[string]committedSectionInfo) []SectionProofOverlay {
+	out := make([]SectionProofOverlay, 0, len(parsed))
+	wholeDoc, hasWhole := findWholeDocInfo(parsed, committed)
+	for _, sec := range parsed {
+		lineStart := byteOffsetToLine(src, sec.StartByte)
+		lineEnd := byteOffsetToLine(src, max(sec.StartByte, sec.EndByte-1))
+		ov := SectionProofOverlay{
+			Slug:      sec.Slug,
+			Path:      sec.Path,
+			Heading:   sec.Heading,
+			Level:     sec.Level,
+			LineStart: lineStart,
+			LineEnd:   lineEnd,
+			StartByte: sec.StartByte,
+			EndByte:   sec.EndByte,
+			Status:    "uncommitted",
+			Finality:  "uncommitted",
+		}
+		if info, ok := matchSectionCommit(sec, committed, wholeDoc, hasWhole); ok {
+			ov.Seq = info.seq
+			ov.HDP = info.hdp
+			ov.Leaf = info.leaf
+			ov.CommitHash = info.commitHash
+			ov.AnchorTxID = info.anchorTxID
+			ov.BatchN = info.batchN
+			ov.CreatedAt = info.createdAt
+			ov.Finality = info.finality
+			if sec.SHA256Hex == info.textSHA || normalizedSectionSHA(sec.PublicText) == info.textSHA {
+				ov.Status = "verified"
+			} else {
+				ov.Status = "modified"
+			}
+		}
+		out = append(out, ov)
+	}
+	return out
+}
+
+func findWholeDocInfo(parsed []mdsync.ParsedSection, committed map[string]committedSectionInfo) (committedSectionInfo, bool) {
+	if len(parsed) == 0 {
+		return committedSectionInfo{}, false
+	}
+	base, _, _ := strings.Cut(strings.ToLower(parsed[0].Path), "#")
+	info, ok := committed[base]
+	return info, ok
+}
+
+func matchSectionCommit(sec mdsync.ParsedSection, committed map[string]committedSectionInfo, whole committedSectionInfo, hasWhole bool) (committedSectionInfo, bool) {
+	if info, ok := committed[strings.ToLower(sec.Path)]; ok {
+		return info, true
+	}
+	if hasWhole {
+		return whole, true
+	}
+	return committedSectionInfo{}, false
+}
+
+func (a *App) buildLockedStubOverlays(src string, stubs []mdsync.LockedStub) []LockedStubOverlay {
+	out := make([]LockedStubOverlay, 0, len(stubs))
+	for _, st := range stubs {
+		ov := LockedStubOverlay{
+			Space:     st.Memory,
+			Seq:       st.Seq,
+			EHPrefix:  st.EHPrefix,
+			LineStart: byteOffsetToLine(src, st.StartByte),
+			LineEnd:   byteOffsetToLine(src, max(st.StartByte, st.EndByte-1)),
+			StartByte: st.StartByte,
+			EndByte:   st.EndByte,
+			Finality:  "uncommitted",
+		}
+		if rec, err := a.DB.GetFragment(st.Memory, st.Seq); err == nil && !rec.Forgotten {
+			ov.Exists = true
+			ov.AnchorTxID = rec.AnchorTxID
+			ov.CreatedAt = rec.CreatedAt
+			ov.Finality = fragmentFinality(rec.AnchorTxID, rec.BatchN)
+		}
+		out = append(out, ov)
+	}
+	return out
+}
+
+func (a *App) buildReceiptOverlays(ctx context.Context, src string) []ReceiptProofOverlay {
+	matches := reInlineReceiptToken.FindAllStringSubmatchIndex(src, 64)
+	if len(matches) == 0 {
+		return []ReceiptProofOverlay{}
+	}
+	cache := make(map[string]*VerifyResult)
+	out := make([]ReceiptProofOverlay, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 4 {
+			continue
+		}
+		start, end := m[2], m[3]
+		tok := src[start:end]
+		vr, seen := cache[tok]
+		if !seen {
+			vr, _ = a.VerifyToken(ctx, tok)
+			cache[tok] = vr
+		}
+		out = append(out, toReceiptOverlay(tok, byteOffsetToLine(src, start), start, end, vr))
+	}
+	return out
+}
+
+func toReceiptOverlay(tok string, line, start, end int, vr *VerifyResult) ReceiptProofOverlay {
+	ov := ReceiptProofOverlay{
+		Token:     tok,
+		Line:      line,
+		StartByte: start,
+		EndByte:   end,
+		OK:        false,
+		Verdict:   "INVALID",
+		Reason:    "verification failed",
+	}
+	if vr == nil {
+		return ov
+	}
+	ov.OK = vr.OK
+	ov.Reason = vr.Reason
+	ov.Verdict = classifyOverlayVerdict(vr)
+	if rv := vr.ReceiptVerify; rv != nil {
+		ov.Finality = rv.Finality
+		ov.ReceiptHash = rv.ReceiptHash
+		ov.DerivationsVerified = rv.DerivationsVerified
+		ov.CitationsChecked = rv.CitationsChecked
+		ov.CitationsMined = rv.CitationsMined
+		ov.CitationsBroadcast = rv.CitationsBroadcast
+		ov.TraceText = rv.TraceText
+		if ov.Reason == "" {
+			ov.Reason = rv.Reason
+		}
+	}
+	return ov
+}
+
+func classifyOverlayVerdict(vr *VerifyResult) string {
+	if !vr.OK {
+		return "INVALID"
+	}
+	if vr.ReceiptVerify != nil {
+		lowTrace := strings.ToLower(vr.ReceiptVerify.TraceText + " " + vr.Reason)
+		if strings.Contains(lowTrace, "denied") || strings.Contains(lowTrace, "forbid") {
+			return "DENIED"
+		}
+		if strings.Contains(lowTrace, "unprovable") {
+			return "UNPROVABLE"
+		}
+		if vr.ReceiptVerify.DerivationsVerified > 0 {
+			return "PROVEN"
+		}
+	}
+	return "VERIFIED"
+}
+
+func (a *App) buildProofSummary(
+	ctx context.Context,
+	space string,
+	sections []SectionProofOverlay,
+	stubs []LockedStubOverlay,
+	receipts []ReceiptProofOverlay,
+) NoteProofSummary {
+	var sum NoteProofSummary
+	sum.LockedCount = len(stubs)
+	for _, s := range sections {
+		switch s.Status {
+		case "verified":
+			sum.VerifiedSections++
+		case "modified":
+			sum.ModifiedSections++
+		default:
+			sum.UncommittedCount++
+		}
+		if s.AnchorTxID != "" && sum.LatestAnchorTxID == "" {
+			sum.LatestAnchorTxID = s.AnchorTxID
+		}
+	}
+	for _, r := range receipts {
+		if r.OK {
+			sum.VerifiedReceipts++
+		} else {
+			sum.InvalidReceipts++
+		}
+	}
+	if commits, err := a.Engine.RepoLog(ctx, space, "main", 1); err == nil && len(commits) > 0 {
+		sum.HeadCommit = commits[0].CommitHash
+	}
+	if branches, err := a.ListSpaceBranches(space); err == nil {
+		names := make([]string, 0, len(branches))
+		for _, b := range branches {
+			if strings.TrimSpace(b.Branch) != "" {
+				names = append(names, b.Branch)
+			}
+		}
+		sum.Branches = names
+	}
+	return sum
+}
+
+func remoteMapToReceiptVerification(tok string, remote map[string]any) *memengine.ReceiptVerification {
+	if remote == nil {
+		return nil
+	}
+	asInt := func(k string) int {
+		if f, ok := remote[k].(float64); ok {
+			return int(f)
+		}
+		return 0
+	}
+	asStr := func(k string) string {
+		s, _ := remote[k].(string)
+		return s
+	}
+	okVal, _ := remote["ok"].(bool)
+	traceText := asStr("traceText")
+	if recObj, ok := remote["receipt"].(map[string]any); ok {
+		if ans, ok := recObj["answer"].(string); ok && strings.TrimSpace(ans) != "" {
+			if traceText == "" {
+				traceText = ans
+			} else if !strings.Contains(traceText, ans) {
+				traceText = ans + "\n" + traceText
+			}
+		}
+	}
+	return &memengine.ReceiptVerification{
+		OK:                  okVal,
+		Verdict:             asStr("verdict"),
+		Finality:            asStr("finality"),
+		Reason:              asStr("reason"),
+		ReceiptHash:         asStr("receiptHash"),
+		ReceiptToken:        tok,
+		DerivationsVerified: asInt("derivationsVerified"),
+		CitationsChecked:    asInt("citationsChecked"),
+		CitationsMined:      asInt("citationsMined"),
+		CitationsBroadcast:  asInt("citationsBroadcast"),
+		TraceText:           traceText,
+	}
+}
+
+func byteOffsetToLine(s string, offset int) int {
+	if offset <= 0 {
+		return 1
+	}
+	if offset > len(s) {
+		offset = len(s)
+	}
+	return strings.Count(s[:offset], "\n") + 1
+}

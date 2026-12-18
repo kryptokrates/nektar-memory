@@ -461,9 +461,15 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 
 // VerifyRemote asks a connected nektar Robot Judge to verify a nektarr1.* token or full Datalog receipt.
 func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any, error) {
+	tok := strings.TrimSpace(token)
 	var out map[string]any
 	hdrs := map[string]string{HeaderNoCompanionForward: "1"}
-	if err := c.doJSONWithHeaders(ctx, http.MethodGet, "/v1/verify/"+url.PathEscape(strings.TrimSpace(token)), nil, hdrs, &out); err != nil {
+	// Prefer authenticated owner-clearance POST /v1/tools/verify so classified Tier-25/Tier-80
+	// receipts verify cleanly; fall back to public GET /v1/verify/{token} for older Judge daemons.
+	if err := c.doJSONWithHeaders(ctx, http.MethodPost, "/v1/tools/verify", map[string]any{"token": tok}, hdrs, &out); err == nil && out != nil {
+		return out, nil
+	}
+	if err := c.doJSONWithHeaders(ctx, http.MethodGet, "/v1/verify/"+url.PathEscape(tok), nil, hdrs, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

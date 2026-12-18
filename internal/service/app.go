@@ -843,12 +843,14 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 			ok, _ := remote["ok"].(bool)
 			vd, _ := remote["verdict"].(string)
 			rs, _ := remote["reason"].(string)
+			rv := remoteMapToReceiptVerification(tok, remote)
 			return &VerifyResult{
-				OK:        ok,
-				Kind:      "receipt",
-				Verdict:   vd,
-				Reason:    rs,
-				TruthNote: receipt.TruthNote,
+				OK:            ok,
+				Kind:          "receipt",
+				Verdict:       vd,
+				Reason:        rs,
+				ReceiptVerify: rv,
+				TruthNote:     receipt.TruthNote,
 			}, nil
 		}
 	}

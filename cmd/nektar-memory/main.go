@@ -231,9 +231,8 @@ func cmdServe(args []string) error {
 	}
 	defer func() { _ = app.Close() }()
 
-	addr := g.listenAddr()
-	mdsync.SetLocalVaultBaseURL("http://" + addr)
 	srv := server.New(app, version)
+	addr := g.listenAddr()
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv,

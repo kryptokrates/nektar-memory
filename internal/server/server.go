@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,12 +30,10 @@ import (
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
 // for nektar-memory.
 type Server struct {
-	App           *service.App
-	Version       string
-	AuthToken     string
-	mux           *http.ServeMux
-	vaultMu       sync.Mutex
-	vaultSessions map[string]vaultViewerSession
+	App       *service.App
+	Version   string
+	AuthToken string
+	mux       *http.ServeMux
 }
 
 // New constructs the hardened headless HTTP/MCP server backed by app.
@@ -84,10 +81,36 @@ func resolveOrCreateAuthToken(app *service.App) string {
 	return tok
 }
 
+func isAllowedLocalClientOrigin(origin, reqHost string) bool {
+	orig := strings.TrimSpace(origin)
+	if orig == "" {
+		return true
+	}
+	if strings.EqualFold(orig, "app://obsidian.md") || strings.EqualFold(orig, "capacitor://localhost") {
+		return true
+	}
+	u, err := url.Parse(orig)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, reqHost)
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Nektar-Memory-Version", s.Version)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" && isAllowedLocalClientOrigin(origin, r.Host) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Nektar-Token, X-Nektar-CSRF")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	if !s.checkAuthAndCSRF(w, r) {
 		return
 	}
@@ -96,27 +119,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
-	// Public read-only health/readiness probes and the loopback-only local Vault Viewer shell.
-	// Note: GET /vault and /vault/item NEVER return secret plaintext; they enforce strict loopback
-	// Host + non-cross-site Sec-Fetch-Site and mint an HttpOnly SameSite=Strict session + CSRF nonce.
+	// Public read-only health/readiness probes.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" || p == "/vault" || p == "/vault/item" {
+		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" {
 			return true
 		}
 	}
 	// 1. Browser cross-origin / CSRF defense on state-mutating requests.
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	obsidianOrigin := strings.EqualFold(origin, "app://obsidian.md") || strings.EqualFold(origin, "capacitor://localhost")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		if sfs == "cross-site" || sfs == "same-site" {
+		if (sfs == "cross-site" || sfs == "same-site") && !obsidianOrigin {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site request blocked"})
 			return false
 		}
-		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-			u, err := url.Parse(origin)
-			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
-				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin request blocked"})
-				return false
-			}
+		if origin != "" && !isAllowedLocalClientOrigin(origin, r.Host) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin request blocked"})
+			return false
 		}
 		if sfs != "" && r.Header.Get("Authorization") == "" && r.Header.Get("X-Nektar-Token") == "" && p != "/mcp" {
 			if strings.TrimSpace(r.Header.Get("X-Nektar-CSRF")) != "1" {
@@ -124,10 +144,6 @@ func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 				return false
 			}
 		}
-	}
-	// 1b. Local browser Vault Viewer API accepts a verified loopback HttpOnly+CSRF viewer session.
-	if strings.HasPrefix(p, "/vault/api/") && s.validVaultBrowserSession(r) {
-		return true
 	}
 	// 2. Bearer / X-Nektar-Token check when authentication is active.
 	if s.AuthToken == "" {
@@ -195,6 +211,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/verify/archive", s.handleVerifyArchive)
 
 	s.mux.HandleFunc("GET /v1/judge/status", s.handleJudgeStatus)
+	s.mux.HandleFunc("GET /v1/judge/rules", s.handleJudgeRules)
 	s.mux.HandleFunc("POST /v1/judge/policy-gate", s.handleJudgePolicyGate)
 	s.mux.HandleFunc("POST /v1/judge/sync-facts", s.handleJudgeSyncFacts)
 	s.mux.HandleFunc("POST /v1/judge/adjudicate", s.handleJudgeAdjudicate)
@@ -204,13 +221,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/vaults/detach", s.handleDetachVault)
 	s.mux.HandleFunc("POST /v1/vaults/refresh-rules", s.handleRefreshVaultRules)
 
-	// 1-click loopback-only Local Vault Viewer for reading, editing, and unlocking `[!LOCKED]` secrets
-	s.mux.HandleFunc("GET /vault", s.handleVaultViewerPage)
-	s.mux.HandleFunc("GET /vault/item", s.handleVaultViewerPage)
-	s.mux.HandleFunc("POST /vault/api/list", s.handleVaultAPIList)
-	s.mux.HandleFunc("POST /vault/api/read", s.handleVaultAPIRead)
-	s.mux.HandleFunc("POST /vault/api/save", s.handleVaultAPISave)
-	s.mux.HandleFunc("POST /vault/api/unlock", s.handleVaultAPIUnlock)
+	// Authenticated JSON APIs consumed natively inside Obsidian (zero standalone browser UI)
+	s.mux.HandleFunc("POST /v1/vault/items/list", s.handleVaultItemsList)
+	s.mux.HandleFunc("POST /v1/vault/items/read", s.handleVaultItemsRead)
+	s.mux.HandleFunc("POST /v1/vault/items/save", s.handleVaultItemsSave)
+	s.mux.HandleFunc("POST /v1/vault/items/unlock", s.handleVaultItemsUnlock)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/proof-overlay", s.handleSpaceProofOverlay)
 
 	// 100% offline MIT iLang canon, validators, deterministic f_v5, and Mem-Forever brain endpoints
 	s.mux.HandleFunc("GET /v1/ilang/manifest", s.handleILangManifest)
