@@ -256,6 +256,16 @@ func detectSpec(home string, t TargetSpec, binFound bool, opts DetectOptions) Cl
 		openbotDir := resolveOpenBotDir(home)
 		universalSkill := filepath.Join(home, ".agents", "skills", "nektar-memory", "SKILL.md")
 		cs.Detected = dirExists(openbotDir) || binFound || fileExists(t.Path)
+		if hasDB, dbDocked, cfgExe, dbIssues := inspectOpenBotMCPState(home); hasDB && (dbDocked || len(dbIssues) > 0) {
+			cs.Docked = dbDocked
+			cs.ConfiguredExe = cfgExe
+			cs.Issues = append(cs.Issues, dbIssues...)
+			if !dbDocked {
+				cs.Health = "needs_repair"
+				return cs
+			}
+			break
+		}
 		// OpenBot has no auto-patched MCP config yet: report skill_only honestly rather than fake Docked=true.
 		if fileExists(universalSkill) && fileExists(t.Path) {
 			cs.Health = "skill_only"
