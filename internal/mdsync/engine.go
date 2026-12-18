@@ -146,7 +146,7 @@ func DiscoverPlanFiles(rootDir string) ([]string, error) {
 	var files []string
 	skipDirs := map[string]bool{
 		".git": true, "node_modules": true, "vendor": true, ".nektar": true,
-		".obsidian": true, ".trash": true,
+		"_nektar": true, ".obsidian": true, ".trash": true,
 		"dist": true, "build": true, "ui_dist": true, ".backup-tmp": true,
 	}
 	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {

@@ -149,7 +149,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | ingest | promote_to_judge | sessions | promote_session | graph | backlinks | consolidate | status | judge_status"`
+		Action      string            `json:"action" jsonschema:"Action: list | log | branches | read | diff | branch | merge | tag | tags | forget | anchor | sync | attach_vault | vaults | ingest | promote_to_judge | sessions | promote_session | graph | backlinks | consolidate | status | judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Target Space name."`
 		Branch      string            `json:"branch,omitempty" jsonschema:"Branch name (target branch for merge, new branch for branch, or branch to inspect)."`
 		Path        string            `json:"path,omitempty" jsonschema:"Relative file path inside the Space (for read, promote_session, backlinks, or promote_to_judge)."`
@@ -257,6 +257,9 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				}
 				err = nil
 			} else {
+				if mErr == nil && targetBranch == "main" {
+					app.ProjectSpaceToAttachedVault(ctx, args.Memory)
+				}
 				out, err = mRes, mErr
 			}
 		case "tag":
@@ -279,6 +282,11 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				dir = "."
 			}
 			out, err = app.SyncWorkspace(ctx, dir, args.Memory, args.Branch)
+		case "attach_vault":
+			out, err = app.AttachVault(ctx, args.Source, args.Memory)
+		case "vaults":
+			vs := app.ListAttachedVaults()
+			out = map[string]any{"count": len(vs), "vaults": vs}
 		case "ingest":
 			out, err = app.Ingest(ctx, ingest.Request{Source: args.Source, Repo: args.Memory, Branch: args.Branch})
 		case "forget":

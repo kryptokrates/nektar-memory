@@ -190,6 +190,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/judge/sync-facts", s.handleJudgeSyncFacts)
 	s.mux.HandleFunc("POST /v1/judge/adjudicate", s.handleJudgeAdjudicate)
 
+	s.mux.HandleFunc("GET /v1/vaults", s.handleListVaults)
+	s.mux.HandleFunc("POST /v1/vaults/attach", s.handleAttachVault)
+	s.mux.HandleFunc("POST /v1/vaults/detach", s.handleDetachVault)
+	s.mux.HandleFunc("POST /v1/vaults/refresh-rules", s.handleRefreshVaultRules)
+
 	// 100% offline MIT iLang canon, validators, deterministic f_v5, and Mem-Forever brain endpoints
 	s.mux.HandleFunc("GET /v1/ilang/manifest", s.handleILangManifest)
 	s.mux.HandleFunc("GET /v1/ilang/runtime", s.handleILangRuntime)

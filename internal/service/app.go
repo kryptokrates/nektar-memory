@@ -234,6 +234,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Judge = judge
 	app.Backup = bakMgr
 	app.Discovery = disc
+	if !cfg.InMemory {
+		app.resumeAttachedVaults(ctx)
+	}
 	return app, nil
 }
 
@@ -540,6 +543,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 			Tool:   "remember",
 		})
 	}
+	a.projectNoteToAttachedVault(ctx, res.Shard, in.Branch, res.Path, in.Text, in.Level)
 	return res, nil
 }
 
@@ -736,6 +740,7 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 			}
 		}
 	}
+	_, _ = a.RefreshVaultRuleMirrors(ctx)
 	return summary, &extracted, nil
 }
 

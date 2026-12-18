@@ -143,6 +143,9 @@ func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, 
 	}
 
 	relPath := e.relPathFor(absPath)
+	if isIgnoredRelPath(relPath) {
+		return &SyncReport{Repo: e.repo, Branch: e.branch}, nil
+	}
 	state := e.loadFileState(relPath)
 	plan := ParseMarkdownPlan(relPath, normBytes)
 
@@ -495,10 +498,21 @@ func (e *Engine) StartWatcher(ctx context.Context, onError func(error)) (func() 
 	return stopFn, nil
 }
 
+func isIgnoredRelPath(relPath string) bool {
+	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./")
+	first, _, _ := strings.Cut(clean, "/")
+	switch strings.ToLower(first) {
+	case "_nektar", ".nektar", ".obsidian", ".trash", ".git", "node_modules":
+		return true
+	default:
+		return false
+	}
+}
+
 func addWatchDirs(rootDir string, w *fsnotify.Watcher) error {
 	skipDirs := map[string]bool{
 		".git": true, "node_modules": true, "vendor": true, ".nektar": true,
-		".obsidian": true, ".trash": true,
+		"_nektar": true, ".obsidian": true, ".trash": true,
 		"dist": true, "build": true, "ui_dist": true, ".backup-tmp": true,
 	}
 	return filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
