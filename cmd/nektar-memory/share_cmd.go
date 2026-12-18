@@ -17,7 +17,7 @@ func cmdShare(args []string) error {
 	var g globalFlags
 	var space, branch, sessionID, title, text, outFile, portalURL string
 	var seq int64
-	var previewOnly, harvestSecrets, wholeSpace, anchor, asJSON bool
+	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, asJSON bool
 
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
@@ -33,6 +33,7 @@ func cmdShare(args []string) error {
 	fs.BoolVar(&previewOnly, "dry-run", false, "Alias for -preview")
 	fs.BoolVar(&harvestSecrets, "harvest", true, "Vault any detected secrets into encrypted local Secret Doors")
 	fs.BoolVar(&wholeSpace, "whole-space", false, "Export full Space archive (redacting private/locked notes as hash stubs)")
+	fs.BoolVar(&allowDraft, "allow-draft", false, "Allow sharing an unverified or failed Flight-Recorder draft explicitly")
 	fs.BoolVar(&anchor, "anchor", false, "Trigger immediate timestamping before generating Proof Card")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
@@ -69,6 +70,7 @@ func cmdShare(args []string) error {
 		DryRun:          previewOnly,
 		HarvestSecrets:  harvestSecrets,
 		WholeSpace:      wholeSpace,
+		AllowDraft:      allowDraft,
 		AutoAnchor:      anchor,
 		VerifyPortalURL: portalURL,
 	})

@@ -80,9 +80,11 @@ func cmdRecent(args []string) error {
 	fmt.Println(strings.Repeat("-", 72))
 	for _, c := range filtered {
 		ts := time.Unix(c.UpdatedUnix, 0).Local().Format("2006-01-02 15:04")
-		badge := "draft"
-		if c.PromotedSeq > 0 {
-			badge = fmt.Sprintf("verified #%d", c.PromotedSeq)
+		badge := "layer-2 working"
+		if c.IsDiscarded() {
+			badge = "layer-2 discarded dead-end"
+		} else if c.PromotedSeq > 0 {
+			badge = fmt.Sprintf("layer-3 %s #%d", c.QualityTier, c.PromotedSeq)
 		}
 		goal := strings.TrimSpace(c.PromptGoal)
 		if goal == "" {

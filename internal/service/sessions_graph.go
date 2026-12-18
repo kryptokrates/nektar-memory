@@ -44,6 +44,9 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 		if r.Seq > 0 {
 			seen[fmt.Sprintf("%s#%d", r.Shard, r.Seq)] = true
 			seedsByShard[r.Shard] = append(seedsByShard[r.Shard], r.Seq)
+			if r.Class == "work_proof" && !opts.OwnerView {
+				a.Index.IncrementPromotedSessionReuse(ctx, r.Shard, r.Seq)
+			}
 		}
 	}
 
@@ -117,14 +120,24 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 		}
 	}
 
-	// 2. Passive Coding-Session Capsule expansion.
+	// 2. Working-Summary Capsule expansion (strictly excludes discarded dead-ends unless IncludeDiscarded is set,
+	// and deduplicates sessions already promoted to Layer-3 Space notes).
 	if opts.IncludeSessions {
-		caps, err := a.Index.SearchSessions(ctx, opts.Query, strings.TrimSpace(opts.Space), 5)
+		caps, err := a.Index.SearchSessions(ctx, opts.Query, strings.TrimSpace(opts.Space), 8)
 		if err == nil {
 			states, _ := a.Index.ListSpaceStates(ctx)
 			for _, c := range caps {
 				st := states[c.Space]
 				if !opts.OwnerView && (st == memindex.SpacePaused || st == memindex.SpaceArchived) {
+					continue
+				}
+				if c.PromotedSeq > 0 && seen[fmt.Sprintf("%s#%d", c.Space, c.PromotedSeq)] {
+					continue
+				}
+				if c.IsDiscarded() && !opts.IncludeDiscarded {
+					continue
+				}
+				if c.MemoryLayer <= 1 && c.PromotedSeq == 0 && !opts.IncludeDiscarded {
 					continue
 				}
 				out = append(out, memengine.RecalledFragment{
@@ -172,6 +185,7 @@ func (a *App) CaptureSession(ctx context.Context, cap memindex.SessionCapsule) e
 	cap.ResearchSteps = scrubSessionStringSlice(cap.ResearchSteps, cap.CWD)
 	cap.FilesModified = scrubSessionStringSlice(cap.FilesModified, cap.CWD)
 	cap.VerificationRuns = scrubSessionStringSlice(cap.VerificationRuns, cap.CWD)
+	cap.DiscardedAttempts = scrubSessionStringSlice(cap.DiscardedAttempts, cap.CWD)
 	return a.Index.UpsertSessionCapsule(ctx, cap)
 }
 
@@ -196,6 +210,7 @@ func scrubSessionStringSlice(items []string, cwd string) []string {
 type PromoteSessionResult struct {
 	OK            bool                     `json:"ok"`
 	AutoPromoted  bool                     `json:"autoPromoted,omitempty"`
+	QualityTier   string                   `json:"qualityTier,omitempty"`
 	Reason        string                   `json:"reason,omitempty"`
 	SavedStepsEst int                      `json:"savedStepsEst,omitempty"`
 	SessionID     string                   `json:"sessionId"`
@@ -232,11 +247,11 @@ func (a *App) mintPromotedWorkReceipt(ctx context.Context, shard string, seq int
 
 // PromoteSessionToNote promotes a local coding-session capsule into a Git-versioned Space Markdown note.
 func (a *App) PromoteSessionToNote(ctx context.Context, clientID, sessionID, targetSpace, relPath string) (*PromoteSessionResult, error) {
-	return a.promoteSessionInternal(ctx, clientID, sessionID, targetSpace, relPath, false, "manual", 0)
+	return a.promoteSessionInternal(ctx, clientID, sessionID, targetSpace, relPath, false, "manual", extract.QualityConfirmedOrReused, 0)
 }
 
-// AutoPromoteWorkIfEligible evaluates deterministic completion signals on a session capsule and
-// promotes verified agent work automatically (passing through the 5-minute GraceQueue undo window).
+// AutoPromoteWorkIfEligible evaluates deterministic 3-Layer Flight-Recorder -> Library quality signals
+// and promotes verified agent work automatically (marking unresolved failures as Layer-2 `discarded`).
 func (a *App) AutoPromoteWorkIfEligible(ctx context.Context, clientID, sessionID string) (*PromoteSessionResult, bool, error) {
 	if a == nil || a.Index == nil {
 		return nil, false, nil
@@ -253,10 +268,14 @@ func (a *App) AutoPromoteWorkIfEligible(ctx context.Context, clientID, sessionID
 		cap.ToolCount,
 		cap.PromotedSeq > 0,
 	)
+	cap.MemoryLayer = dec.MemoryLayer
+	cap.QualityTier = dec.QualityTier
+	cap.DiscardedAttempts = dec.DiscardedAttempts
 	if !dec.Promote {
+		_ = a.Index.UpsertSessionCapsule(ctx, *cap)
 		return nil, false, nil
 	}
-	res, pErr := a.promoteSessionInternal(ctx, clientID, sessionID, cap.Space, "", true, dec.Reason, dec.SavedStepsEst)
+	res, pErr := a.promoteSessionInternal(ctx, clientID, sessionID, cap.Space, "", true, dec.Reason, dec.QualityTier, dec.SavedStepsEst)
 	if pErr != nil {
 		return nil, false, pErr
 	}
@@ -268,6 +287,7 @@ func (a *App) promoteSessionInternal(
 	clientID, sessionID, targetSpace, relPath string,
 	auto bool,
 	reason string,
+	qualityTier string,
 	savedStepsEst int,
 ) (*PromoteSessionResult, error) {
 	if a == nil || a.Index == nil {
@@ -277,10 +297,14 @@ func (a *App) promoteSessionInternal(
 	if err != nil {
 		return nil, err
 	}
+	cap.MemoryLayer = extract.LayerVerifiedLibrary
+	if qualityTier != "" {
+		cap.QualityTier = qualityTier
+	}
 	if savedStepsEst > cap.SavedStepsEst {
 		cap.SavedStepsEst = savedStepsEst
-		_ = a.Index.UpsertSessionCapsule(ctx, *cap)
 	}
+	_ = a.Index.UpsertSessionCapsule(ctx, *cap)
 	sp := strings.TrimSpace(targetSpace)
 	if sp == "" {
 		sp = strings.TrimSpace(cap.Space)
@@ -344,12 +368,13 @@ func (a *App) promoteSessionInternal(
 		a.Grace.BindNoteSeq(captureID, rem.Seq)
 	}
 	rcptTok := a.mintPromotedWorkReceipt(ctx, rem.Shard, rem.Seq, mdBody)
-	_ = a.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot)
+	_ = a.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot, cap.QualityTier)
 	cap.PromotedSeq = rem.Seq
 	cap.ReceiptToken = rcptTok
 	return &PromoteSessionResult{
 		OK:            true,
 		AutoPromoted:  auto,
+		QualityTier:   cap.QualityTier,
 		Reason:        reason,
 		SavedStepsEst: cap.SavedStepsEst,
 		SessionID:     cap.SessionID,

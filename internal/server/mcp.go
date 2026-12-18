@@ -158,7 +158,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|attach_vault|vaults|ingest|promote_to_judge|sessions|promote_session|graph|backlinks|consolidate|status|judge_status"`
+		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|attach_vault|vaults|ingest|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|status|judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
 		Branch      string            `json:"branch,omitempty"`
 		Path        string            `json:"path,omitempty"`
@@ -326,6 +326,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				Seq:       args.Seq,
 				Text:      args.Message,
 				DryRun:    args.Action == "share_preview",
+			})
+		case "adopt":
+			out, err = app.AdoptProofCard(ctx, service.AdoptRequest{
+				Source: args.Source,
+				Space:  args.Memory,
+				Branch: args.Branch,
 			})
 		case "graph":
 			out, err = app.SpaceGraph(ctx, args.Memory, args.Branch)

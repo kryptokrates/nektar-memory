@@ -72,8 +72,36 @@ type rawToolArgs struct {
 var (
 	reUnixUserPath = regexp.MustCompile(`(?i)/(?:Users|home)/[^/\s"'` + "`" + `]+/`)
 	reWinUserPath  = regexp.MustCompile(`(?i)[A-Z]:\\Users\\[^\\\s"'` + "`" + `]+\\`)
-	reFailOutput   = regexp.MustCompile(`(?m)(^---\s*FAIL:|^FAIL\s+\S|exit status [1-9]|exit code [1-9]|FAILED\b|AssertionError\b|panic:)`)
+	reFailOutput   = regexp.MustCompile(`(?m)(^---\s*FAIL:|^FAIL(?:\s+\S|\s*$)|exit status [1-9]|exit code [1-9]|"exit_?code"\s*:\s*[1-9]|FAILED\b|AssertionError\b|panic:)`)
 )
+
+func decodeToolOutputForFailCheck(raw []byte) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var unquoted string
+		if json.Unmarshal([]byte(trimmed), &unquoted) == nil {
+			return unquoted
+		}
+	}
+	if strings.HasPrefix(trimmed, `{`) {
+		var obj map[string]any
+		if json.Unmarshal([]byte(trimmed), &obj) == nil {
+			var parts []string
+			for _, k := range []string{"output", "stdout", "stderr", "error", "content", "text"} {
+				if s, ok := obj[k].(string); ok && s != "" {
+					parts = append(parts, s)
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "\n") + "\n" + trimmed
+			}
+		}
+	}
+	return trimmed
+}
 
 // SanitizeHomePaths replaces user-specific home directory prefixes (`/Users/alice/...`, `C:\Users\alice\...`)
 // with workspace-relative paths or `~/` so shared memories and Proof Cards never leak local usernames.
@@ -176,7 +204,7 @@ func ClassifyToolStep(cwd, toolName string, inputJSON, outputBytes []byte, isErr
 
 	// 1. Shell / terminal verification or research commands.
 	if cmd != "" {
-		failed := isError || reFailOutput.Match(outputBytes)
+		failed := isError || reFailOutput.MatchString(decodeToolOutputForFailCheck(outputBytes))
 		if isVerificationCommand(cmd) {
 			if failed {
 				return ClassifiedWorkStep{Kind: StepVerifyFail, Label: cmd + " (fail)", Command: cmd}

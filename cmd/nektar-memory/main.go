@@ -138,6 +138,8 @@ func run(args []string) error {
 		return cmdDemo(rest)
 	case "share":
 		return cmdShare(rest)
+	case "adopt":
+		return cmdAdopt(rest)
 	case "recent", "today":
 		return cmdRecent(rest)
 	case "up":

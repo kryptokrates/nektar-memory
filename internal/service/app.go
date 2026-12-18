@@ -296,6 +296,7 @@ type RecallOptions struct {
 	IncludeLocked        bool   `json:"includeLocked,omitempty"`
 	IncludeGraph         bool   `json:"includeGraph,omitempty"`
 	IncludeSessions      bool   `json:"includeSessions,omitempty"`
+	IncludeDiscarded     bool   `json:"includeDiscarded,omitempty"`
 	OwnerView            bool   `json:"ownerView,omitempty"`
 }
 

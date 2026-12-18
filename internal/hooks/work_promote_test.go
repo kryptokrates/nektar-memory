@@ -120,4 +120,54 @@ func TestAutoPromoteCompletedWorkAndAgentBRecall(t *testing.T) {
 	if !strings.Contains(outB, "Verified Agent Work") || !strings.Contains(outB, "clock-skew") {
 		t.Fatalf("expected Agent B to immediately recall Agent A's verified work memory, got: %s", outB)
 	}
+	capReloaded, err := idx.GetSessionCapsule(context.Background(), "agent-a-sess")
+	if err != nil {
+		t.Fatalf("reload capsule: %v", err)
+	}
+	if capReloaded.MemoryLayer != extract.LayerVerifiedLibrary || capReloaded.QualityTier != extract.QualityPracticalVerified {
+		t.Fatalf("expected Layer 3 practical_verified, got layer=%d tier=%q", capReloaded.MemoryLayer, capReloaded.QualityTier)
+	}
+	if capReloaded.ReuseCount < 1 {
+		t.Fatalf("expected ReuseCount >= 1 after Agent B recall, got %d", capReloaded.ReuseCount)
+	}
+
+	// 3. Unresolved dead-end session (Agent C fails tests and stops): must stay Layer 2 `discarded` and NEVER pollute Agent D's recall!
+	runHookPayload(t, runner, "claude-code", map[string]any{
+		"hook_event_name": "PostToolUse",
+		"session_id":      "agent-c-deadend",
+		"cwd":             repoDir,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": "go test ./internal/auth/..."},
+		"tool_response":   "--- FAIL: TestBrokenGuess\nFAIL",
+		"error":           "exit status 1",
+	})
+	_ = backend.CaptureSession(context.Background(), memindex.SessionCapsule{
+		SessionID:      "agent-c-deadend",
+		Client:         "claude",
+		Space:          backend.ResolveSpaceForCWD(repoDir),
+		CWD:            repoDir,
+		PromptGoal:     "Broken clock-skew disable signature verification guess",
+		OutcomeSummary: "Tried disabling signature check completely — tests still failed.",
+	})
+	runHookPayload(t, runner, "claude-code", map[string]any{
+		"hook_event_name": "Stop",
+		"session_id":      "agent-c-deadend",
+		"cwd":             repoDir,
+	})
+	deadCap, err := idx.GetSessionCapsule(context.Background(), "agent-c-deadend")
+	if err != nil {
+		t.Fatalf("GetSessionCapsule dead-end: %v", err)
+	}
+	if deadCap.PromotedSeq != 0 || !deadCap.IsDiscarded() {
+		t.Fatalf("expected failed attempt to stay unpromoted Layer 2 discarded, got promoted=%d tier=%q", deadCap.PromotedSeq, deadCap.QualityTier)
+	}
+	_, outD := runHookPayload(t, runner, "claude-code", map[string]any{
+		"hook_event_name": "UserPromptSubmit",
+		"session_id":      "agent-d-sess",
+		"cwd":             repoDir,
+		"prompt":          "clock-skew signature verification",
+	})
+	if strings.Contains(outD, "disabling signature check completely") {
+		t.Fatalf("self-poisoning bug: discarded dead-end leaked into Agent D prompt context: %s", outD)
+	}
 }

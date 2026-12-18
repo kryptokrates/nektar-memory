@@ -453,9 +453,10 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 
 		// 14-day TTL rotation for unpromoted Layer-1/2 Flight-Recorder / Working-Summary rows
 		// (promoted Layer-3 Library memories have promoted_seq > 0 and are never TTL-expired).
-		ttlCutoff := now - UnpromotedCapsuleTTLSeconds
+		ttlCutoff := cap.UpdatedUnix - UnpromotedCapsuleTTLSeconds
 		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM session_capsules WHERE promoted_seq = 0 AND updated_unix < ?`, ttlCutoff); err != nil {
+			`DELETE FROM session_capsules WHERE session_id != ? AND promoted_seq = 0 AND updated_unix < ?`,
+			sid, ttlCutoff); err != nil {
 			return err
 		}
 

@@ -45,10 +45,13 @@ hermes plugins install kryptokrates/nektar-hermes --enable
 
 ## What Happens Automatically Behind the Scenes
 
-- **Automatic work proof (no *"please save"*):** `<20 ms` lifecycle hooks log research reads, file edits, and test pass/fail results into a lean local work capsule. When a task completes with verified edits/tests or substantial research, Nektar promotes it automatically (with a 5-minute undo grace window before background timestamping).
-- **Two agents, one problem:** When a second agent (e.g. Cursor or Codex) starts on the same problem, Nektar injects the verified solution at prompt start in ~10 ms — skipping redundant search and debugging loops.
-- **Safe sharing preview (*Shared vs. Private*):** `nektar-memory share` automatically detects API keys/tokens (moving them into encrypted Secret Doors `{{DOOR_NAME}}`), strips local home directory paths, keeps `> [!LOCK]` paragraphs encrypted on your device, and shows two clear columns before anything is shared.
-- **1-click Proof Card (no account to verify):** Every `nektar-memory share` outputs a zero-upload `https://nektar.run/verify#archive=...` link (and optional offline `.proof.html`) answering *What was done? Which sources? What outcome? When sealed?* — verified 100% locally in the reader's browser.
+- **Flight Recorder + Library (3 quality layers, zero self-poisoning):**
+  1. **Layer 1 — Work Log (*Flight Recorder*):** Captures raw tool steps privately in `<20 ms`, never injected blindly into prompts.
+  2. **Layer 2 — Working Summary (14-day TTL):** Tracks open progress and explicitly marks failed attempts as **`⚠ discarded` dead-ends** so agents never confuse a broken guess with a working fix.
+  3. **Layer 3 — Verified Library Memory:** Only work that passes a quality gate (**tests passed**, **2+ independent sources**, or **user-confirmed/reused**) is promoted automatically (with a 5-minute undo grace window before background timestamping).
+- **Two agents, one problem:** When a second agent (e.g. Cursor or Codex) starts on the same problem, Nektar injects the verified Library solution (including warnings about discarded dead-ends) at prompt start in ~10 ms.
+- **Safe sharing preview (*Shared vs. Private*):** `nektar-memory share` blocks accidental sharing of unresolved failed drafts, automatically sweeps API keys/tokens into encrypted Secret Doors (`{{DOOR_NAME}}`), strips local home directory paths, and keeps `> [!LOCK]` paragraphs encrypted on your device.
+- **Viral 1-click Proof Card & `adopt`:** Every `nektar-memory share` outputs a zero-upload `https://nektar.run/verify#archive=...` Proof Card (*Task · Result · Evidence · Executed · Status*) anyone can check in their browser without an account — or adopt straight into their own agent memory via `nektar-memory adopt "<link>"` (verified offline & quarantined under `memory/adopted/`).
 - **Obsidian & local Markdown native:** Works directly on plain Markdown folders with `> [!LOCK]` paragraph encryption, 1-hop `[[wikilink]]` graphs, zero-LLM `brain consolidate`, and encrypted `nektar://` Git sync.
 
 ---
@@ -60,11 +63,11 @@ Run `nektar-memory help --all` for background daemon (`up`/`down`), Git-DAG (`re
 | Command | Plain-English Purpose |
 |---|---|
 | `nektar-memory setup` | Auto-connect Claude Code, Cursor, Codex, OpenBot & other detected agents + start silent background service. |
-| `nektar-memory demo` | Run the self-contained 60-second two-agent showcase (zero wallet, zero cloud) + 1-click Proof Card. |
-| `nektar-memory recent` | Show recently auto-captured agent work proofs & estimated steps saved (`today` alias). |
-| `nektar-memory ask` | Search saved notes, `[[wikilinks]]`, and automatic work logs in ~10 ms. |
+| `nektar-memory demo` | Run the self-contained 60-second two-agent showcase (Flight Recorder -> Library -> Share -> Adopt). |
+| `nektar-memory ask` | Search verified Library memories & `[[wikilinks]]` in ~10 ms (`-include-discarded` to inspect Flight Recorder dead-ends). |
 | `nektar-memory remember` | Save a private Markdown note manually into a Space. |
 | `nektar-memory share` | Preview *Shared vs. Private* (auto-scrubs secrets) and emit a 1-click browser Proof Card URL or `.proof.html`. |
+| `nektar-memory adopt` | Verify a shared Proof Card link/file offline & adopt the solution safely into `memory/adopted/` for your agents. |
 | `nektar-memory verify` | Verify any Proof Card (`.zip`), `.md` file with embedded receipts, or `nektarr1.*` token offline. |
 | `nektar-memory status` | Check active Spaces and auto-captured agent work logs (add `wallet` only for optional self-funding details). |
 

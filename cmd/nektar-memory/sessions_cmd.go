@@ -62,7 +62,7 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 		}
 		// Silently start the local background memory daemon so subsequent tool steps run in <20 ms
 		// and automatic 20s timestamping stays active without requiring a separate terminal window.
-		if os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" {
+		if os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" && strings.TrimSpace(g.dataDir) == "" && !strings.Contains(strings.ToLower(os.Args[0]), ".test") {
 			_, _ = spawnMemoryDaemonBackground(g)
 		}
 	}
@@ -158,10 +158,12 @@ func cmdAsk(args []string) error {
 	var g globalFlags
 	var space string
 	var limit int
+	var includeDiscarded bool
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", "", "Optional Space filter")
 	fs.IntVar(&limit, "limit", 10, "Max results")
+	fs.BoolVar(&includeDiscarded, "include-discarded", false, "Also inspect Flight-Recorder discarded dead-ends (excluded from Library answers by default)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -184,6 +186,7 @@ func cmdAsk(args []string) error {
 		AllowUnanchoredDraft: true,
 		IncludeGraph:         true,
 		IncludeSessions:      true,
+		IncludeDiscarded:     includeDiscarded,
 		OwnerView:            true,
 	})
 	if err != nil {

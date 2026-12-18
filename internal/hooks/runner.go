@@ -136,6 +136,9 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 				continue
 			}
 			seen[key] = true
+			if b.Index != nil && it.Class == "work_proof" && it.Seq > 0 {
+				b.Index.IncrementPromotedSessionReuse(ctx, it.Shard, it.Seq)
+			}
 			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Text: it.Text})
 		}
 	}

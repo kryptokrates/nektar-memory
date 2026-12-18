@@ -73,3 +73,64 @@ func TestSessionCapsulesUpsertMergeSearchPromoteAndDelete(t *testing.T) {
 		t.Fatalf("expected 0 sessions after delete")
 	}
 }
+
+func TestUnpromotedCapsule14DayTTLPreservesPromotedLibrary(t *testing.T) {
+	ctx := context.Background()
+	idx := newTestIndex(t)
+
+	const baseUnix int64 = 1700000000
+
+	// Layer-2 unpromoted discarded dead-end at T=0.
+	if err := idx.UpsertSessionCapsule(ctx, SessionCapsule{
+		SessionID:         "sess-old-dead-end",
+		Client:            "claude-code",
+		Space:             "project/nektar",
+		PromptGoal:        "Try obsolete regex parser",
+		DiscardedAttempts: []string{"go test ./internal/parser/... (fail)"},
+		MemoryLayer:       2,
+		QualityTier:       "discarded",
+		CreatedUnix:       baseUnix,
+		UpdatedUnix:       baseUnix,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Layer-3 promoted Library solution at T=0 (must survive 14-day TTL indefinitely).
+	if err := idx.UpsertSessionCapsule(ctx, SessionCapsule{
+		SessionID:      "sess-promoted-library",
+		Client:         "claude-code",
+		Space:          "project/nektar",
+		PromptGoal:     "Fix parser boundary handling",
+		OutcomeSummary: "Verified with unit suite.",
+		PromotedSeq:    7,
+		MemoryLayer:    3,
+		QualityTier:    "practical_verified",
+		CreatedUnix:    baseUnix,
+		UpdatedUnix:    baseUnix,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// New session arrives 15 days later -> triggers 14-day TTL cleanup of unpromoted rows only.
+	if err := idx.UpsertSessionCapsule(ctx, SessionCapsule{
+		SessionID:   "sess-fresh-work",
+		Client:      "cursor",
+		Space:       "project/nektar",
+		PromptGoal:  "Add benchmark coverage",
+		CreatedUnix: baseUnix + UnpromotedCapsuleTTLSeconds + 86400,
+		UpdatedUnix: baseUnix + UnpromotedCapsuleTTLSeconds + 86400,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := idx.GetSessionCapsule(ctx, "sess-old-dead-end"); err == nil {
+		t.Fatalf("expected unpromoted session older than 14 days to expire")
+	}
+	libCap, err := idx.GetSessionCapsule(ctx, "sess-promoted-library")
+	if err != nil {
+		t.Fatalf("expected promoted Layer-3 Library session to survive 14-day TTL: %v", err)
+	}
+	if libCap.PromotedSeq != 7 || libCap.QualityTier != "practical_verified" {
+		t.Fatalf("unexpected promoted capsule state: %+v", libCap)
+	}
+}

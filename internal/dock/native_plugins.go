@@ -49,6 +49,7 @@ type hermesWireSpec struct {
 	liveURL      string
 	tok          string
 	enableMarket bool
+	disableHooks bool
 	dry          bool
 	uninstall    bool
 }
@@ -80,9 +81,11 @@ func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 				yamlMapDelete(root, "mcp_servers")
 			}
 		}
+		wireHermesPluginEnabledAST(root, false)
 	} else {
 		ms := yamlEnsureSubMap(root, "mcp_servers")
 		yamlMapSet(ms, "nektar-memory", buildHermesNektarNode(spec))
+		wireHermesPluginEnabledAST(root, !spec.disableHooks)
 	}
 
 	out, err := encodeYAMLDoc(doc)
@@ -152,6 +155,7 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 		liveURL:      liveURL,
 		tok:          opts.Token,
 		enableMarket: opts.EnableMarket,
+		disableHooks: opts.DisableHooks,
 		dry:          opts.Dry,
 		uninstall:    opts.Uninstall,
 	}
@@ -172,6 +176,26 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 	if sChanged, sErr := installEmbeddedSkill(skillDst, opts.Dry, opts.Uninstall); sErr == nil && sChanged {
 		res.Changed = true
 		res.Notes = append(res.Notes, "skill -> "+skillDst)
+	}
+	if pChanged, pFiles, pErr := installHermesMemoryPlugin(hermesDir, liveURL, opts.Dry, opts.Uninstall || opts.DisableHooks); pErr != nil {
+		res.Notes = append(res.Notes, "plugin error: "+pErr.Error())
+	} else {
+		if !opts.Uninstall && !opts.DisableHooks {
+			res.Level = "L3"
+		}
+		if pChanged {
+			res.Changed = true
+			res.Files = append(res.Files, pFiles...)
+			if opts.Uninstall || opts.DisableHooks {
+				res.Notes = append(res.Notes, "removed native pre_llm_call plugin -> "+filepath.Join(hermesDir, "plugins", "nektar-memory"))
+			} else {
+				res.Notes = append(res.Notes, "native pre_llm_call memory plugin -> "+filepath.Join(hermesDir, "plugins", "nektar-memory"))
+				if !opts.Dry && tryRestartHermesGateway(hermesDir) {
+					res.RequiresRestart = false
+					res.Notes = append(res.Notes, "restarted Hermes Gateway automatically")
+				}
+			}
+		}
 	}
 	return res
 }

@@ -233,7 +233,11 @@ func cmdSetup(args []string) error {
 			} else if r.Changed {
 				state = "wired"
 			}
-			fmt.Printf("    • %-16s (%s)\n", r.Label, state)
+			extra := ""
+			if r.Changed && r.RequiresRestart {
+				extra = " — restart app/gateway once to load new plugin"
+			}
+			fmt.Printf("    • %-16s (%s%s)\n", r.Label, state, extra)
 		}
 	}
 	fmt.Println()
@@ -251,10 +255,10 @@ Usage:
 Everyday Commands:
   setup       Auto-connect Claude Code, Cursor, Codex & OpenBot + start silent background service
   demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + Proof Card)
-  ask         Search saved memories, notes & automatic work logs (~10 ms)
-  recent      Show recent automatic agent work logs, saved steps & 1-line share commands
+  ask         Search verified Library memories & notes (~10 ms; -include-discarded for Flight Recorder)
   remember    Save a private note manually into a Space
   share       Preview "What is shared vs. private" (auto-scrubs secrets) & create a 1-click Proof Card
+  adopt       Verify a shared Proof Card link offline & adopt the solution for your own agents
   verify      Verify any Proof Card (.zip), .md file, or receipt offline
   status      Show connected agents, saved memories & automatic work logs
 
@@ -265,6 +269,7 @@ func printUsageAll() {
 	printUsage()
 	fmt.Println(`
 Advanced & Plumbing Commands:
+  recent         Show recent automatic agent work logs, quality tiers & 1-line share commands
   up | down      Start or stop the background local service (127.0.0.1:18422)
   serve          Run the local HTTP & MCP server in the foreground
   recall         Targeted Space/branch/time-travel search (-at commit, -graph, -sessions)

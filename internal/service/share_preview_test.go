@@ -122,7 +122,25 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 	}
 
 	cardHTML := string(RenderStandaloneProofCardHTML(shared))
-	if !strings.Contains(cardHTML, shared.ProofCardURL) || strings.Contains(cardHTML, fakeStripe) {
+	if !strings.Contains(cardHTML, shared.ProofCardURL) || !strings.Contains(cardHTML, "Als Erinnerung übernehmen") || strings.Contains(cardHTML, fakeStripe) {
 		t.Fatalf("unexpected standalone Proof Card HTML")
+	}
+
+	// 5. Anti-Poisoning Share Guard: an unresolved `discarded` dead-end session MUST be blocked by default!
+	if err := app.Index.UpsertSessionCapsule(ctx, memindex.SessionCapsule{
+		SessionID:        "sess-broken-deadend",
+		Client:           "claude",
+		Space:            "project/payments",
+		PromptGoal:       "Broken webhook attempt",
+		VerificationRuns: []string{"go test ./webhook/... (fail)"},
+		OutcomeSummary:   "Still failing.",
+	}); err != nil {
+		t.Fatalf("UpsertSessionCapsule deadend: %v", err)
+	}
+	if _, err := app.Share(ctx, ShareRequest{
+		Space:     "project/payments",
+		SessionID: "sess-broken-deadend",
+	}); err == nil {
+		t.Fatalf("expected Share to block unresolved discarded dead-end without AllowDraft")
 	}
 }

@@ -25,6 +25,8 @@ import (
 type demoSummary struct {
 	OK                   bool     `json:"ok"`
 	AgentASteps          int      `json:"agentASteps"`
+	QualityTier          string   `json:"qualityTier"`
+	DiscardedDeadEnds    []string `json:"discardedDeadEnds,omitempty"`
 	AgentBRecallMs       int64    `json:"agentBRecallMs"`
 	SavedStepsEst        int      `json:"savedStepsEst"`
 	AutoPromotedSeq      int64    `json:"autoPromotedSeq"`
@@ -33,6 +35,8 @@ type demoSummary struct {
 	LockedBlocksKept     int      `json:"lockedBlocksKept"`
 	PrivateNotesKept     int      `json:"privateNotesKept"`
 	OfflineArchiveOK     bool     `json:"offlineArchiveOk"`
+	ColleagueAdoptOK     bool     `json:"colleagueAdoptOk"`
+	AdoptedPath          string   `json:"adoptedPath,omitempty"`
 	ProofCardURL         string   `json:"proofCardUrl"`
 	ProofCardHTMLPath    string   `json:"proofCardHtmlPath,omitempty"`
 	AgentBRecalledMemory string   `json:"agentBRecalledMemory"`
@@ -184,6 +188,24 @@ func cmdDemo(args []string) error {
 	})
 	offlineOK := err == nil && verRep != nil && verRep.OK
 
+	// Scene 4: Colleague adopts the shared Proof Card URL into a separate Nektar node (`nektar-memory adopt`)!
+	colleagueApp, cErr := service.Open(ctx, service.Config{
+		DataDir: filepath.Join(tmpData, "colleague-data"),
+		Network: "memory",
+	})
+	colleagueAdoptOK := false
+	adoptedPath := ""
+	if cErr == nil {
+		defer func() { _ = colleagueApp.Close() }()
+		if adoptRes, aErr := colleagueApp.AdoptProofCard(ctx, service.AdoptRequest{
+			Source: shared.ProofCardURL,
+			Space:  "team-billing",
+		}); aErr == nil && adoptRes != nil && adoptRes.OK {
+			colleagueAdoptOK = true
+			adoptedPath = adoptRes.AdoptedPath
+		}
+	}
+
 	savedHTML := ""
 	if strings.TrimSpace(outHTML) != "" {
 		cleanOut := filepath.Clean(strings.TrimSpace(outHTML))
@@ -201,8 +223,10 @@ func cmdDemo(args []string) error {
 	}
 
 	sum := demoSummary{
-		OK:                   capA.PromotedSeq > 0 && offlineOK && strings.Contains(outB, "Verified Agent Work"),
+		OK:                   capA.PromotedSeq > 0 && offlineOK && colleagueAdoptOK && strings.Contains(outB, "Verified Agent Work"),
 		AgentASteps:          capA.ToolCount,
+		QualityTier:          capA.QualityTier,
+		DiscardedDeadEnds:    capA.DiscardedAttempts,
 		AgentBRecallMs:       recallMs,
 		SavedStepsEst:        capA.SavedStepsEst,
 		AutoPromotedSeq:      capA.PromotedSeq,
@@ -211,6 +235,8 @@ func cmdDemo(args []string) error {
 		LockedBlocksKept:     shared.LockedBlocksKept,
 		PrivateNotesKept:     shared.PrivateNotesKept,
 		OfflineArchiveOK:     offlineOK,
+		ColleagueAdoptOK:     colleagueAdoptOK,
+		AdoptedPath:          adoptedPath,
 		ProofCardURL:         shared.ProofCardURL,
 		ProofCardHTMLPath:    savedHTML,
 		AgentBRecalledMemory: strings.TrimSpace(outB),
@@ -226,9 +252,9 @@ func cmdDemo(args []string) error {
 	fmt.Println("Nektar 60-Second Demo — Two Agents, One Problem (Zero Wallet, Zero Cloud)")
 	fmt.Println("========================================================================")
 	fmt.Println()
-	fmt.Printf("1. Agent A (Claude Code) investigates & fixes webhook duplicate charges:\n")
-	fmt.Printf("   • %d tool steps captured automatically (research -> test fail -> fix -> test pass)\n", capA.ToolCount)
-	fmt.Printf("   • Auto-sealed as verified memory #%d on Stop (no manual 'please remember'!)\n", capA.PromotedSeq)
+	fmt.Printf("1. Flight Recorder -> Library (Agent A investigates & fixes webhook duplicate charges):\n")
+	fmt.Printf("   • %d tool steps captured automatically (%d dead-end marked 'discarded', never confused with the fix)\n", capA.ToolCount, len(capA.DiscardedAttempts))
+	fmt.Printf("   • Quality gate passed (%s) -> auto-promoted to Library #%d on Stop (zero manual 'please save'!)\n", capA.QualityTier, capA.PromotedSeq)
 	fmt.Printf("   • Receipt: %s\n\n", capA.ReceiptToken)
 
 	fmt.Printf("2. Agent B (Cursor / Codex) hits the same issue in a brand-new session:\n")
@@ -244,8 +270,9 @@ func cmdDemo(args []string) error {
 	}
 	fmt.Println()
 
-	fmt.Printf("4. 1-Click Proof Card (verified 100%% offline: %v, no account needed):\n", offlineOK)
+	fmt.Printf("4. 1-Click Proof Card & Viral Adoption (offline verified: %v, colleague adopted: %v -> %s):\n", offlineOK, colleagueAdoptOK, adoptedPath)
 	fmt.Printf("   %s\n", shared.ProofCardURL)
+	fmt.Printf("   Adopt anywhere: nektar-memory adopt %q\n", shared.ProofCardURL)
 	if savedHTML != "" {
 		fmt.Printf("   Saved offline card: %s\n", savedHTML)
 	}

@@ -41,9 +41,13 @@ type ShareRequest struct {
 	DryRun          bool   `json:"dryRun,omitempty"`
 	HarvestSecrets  bool   `json:"harvestSecrets,omitempty"`
 	WholeSpace      bool   `json:"wholeSpace,omitempty"`
+	AllowDraft      bool   `json:"allowDraft,omitempty"`
 	AutoAnchor      bool   `json:"autoAnchor,omitempty"`
 	VerifyPortalURL string `json:"verifyPortalUrl,omitempty"`
 }
+
+// ErrShareDiscardedDeadEnd blocks accidental sharing of an unresolved failing attempt as if it were a verified solution.
+var ErrShareDiscardedDeadEnd = errors.New("share: session ended with an unresolved failure (discarded dead-end); pass -allow-draft to share as an open draft")
 
 // ShareResult contains the two-column trust preview ("Shared" vs "KeptPrivate") plus the
 // 1-click offline Proof Card URL and signed `.zip` archive when DryRun is false.
@@ -58,10 +62,13 @@ type ShareResult struct {
 	Title            string             `json:"title"`
 	Goal             string             `json:"goal,omitempty"`
 	Outcome          string             `json:"outcome,omitempty"`
-	ResearchSteps    []string           `json:"researchSteps,omitempty"`
-	FilesModified    []string           `json:"filesModified,omitempty"`
-	VerificationRuns []string           `json:"verificationRuns,omitempty"`
-	SavedStepsEst    int                `json:"savedStepsEst,omitempty"`
+	ResearchSteps     []string           `json:"researchSteps,omitempty"`
+	FilesModified     []string           `json:"filesModified,omitempty"`
+	VerificationRuns  []string           `json:"verificationRuns,omitempty"`
+	DiscardedAttempts []string           `json:"discardedAttempts,omitempty"`
+	QualityTier       string             `json:"qualityTier,omitempty"`
+	ExecutedFlow      string             `json:"executedFlow,omitempty"`
+	SavedStepsEst     int                `json:"savedStepsEst,omitempty"`
 	SignerPub        string             `json:"signerPub,omitempty"`
 	ReceiptToken     string             `json:"receiptToken,omitempty"`
 	TimestampUnix    int64              `json:"timestampUnix"`
@@ -166,13 +173,19 @@ func (a *App) resolveShareCandidate(ctx context.Context, req ShareRequest) (
 		}
 	}
 	if space == "" {
-		// Pick most recent session's Space if available, else personal.
+		// Pick most recent non-discarded session's Space if available, else personal.
 		if a.Index != nil {
-			if recent, _ := a.Index.SearchSessions(ctx, "", "", 1); len(recent) > 0 {
-				space = recent[0].Space
+			if recent, _ := a.Index.SearchSessions(ctx, "", "", 6); len(recent) > 0 {
+				chosen := recent[0]
+				for _, cand := range recent {
+					if !cand.IsDiscarded() {
+						chosen = cand
+						break
+					}
+				}
+				space = chosen.Space
 				if req.Seq == 0 && strings.TrimSpace(req.Text) == "" {
-					c := recent[0]
-					cap = &c
+					cap = &chosen
 				}
 			}
 		}
@@ -237,11 +250,17 @@ func (a *App) resolveShareCandidate(ctx context.Context, req ShareRequest) (
 			rawBody = cap.FormatMarkdown()
 		}
 	} else if rawBody == "" && a.Index != nil {
-		if recent, _ := a.Index.SearchSessions(ctx, "", space, 1); len(recent) > 0 {
-			c := recent[0]
-			cap = &c
-			srcSeq = c.PromotedSeq
-			rawBody = c.FormatMarkdown()
+		if recent, _ := a.Index.SearchSessions(ctx, "", space, 6); len(recent) > 0 {
+			chosen := recent[0]
+			for _, cand := range recent {
+				if !cand.IsDiscarded() {
+					chosen = cand
+					break
+				}
+			}
+			cap = &chosen
+			srcSeq = chosen.PromotedSeq
+			rawBody = chosen.FormatMarkdown()
 		}
 	}
 
@@ -273,6 +292,9 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 	space, title, rawBody, cap, srcSeq, privNotes, lockedNotes, err := a.resolveShareCandidate(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	if cap != nil && cap.IsDiscarded() && !req.AllowDraft {
+		return nil, ErrShareDiscardedDeadEnd
 	}
 
 	noLocksMD, inlineLocks := stripLockedCalloutsForShare(rawBody)
@@ -310,6 +332,9 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		out.ResearchSteps = cap.ResearchSteps
 		out.FilesModified = cap.FilesModified
 		out.VerificationRuns = cap.VerificationRuns
+		out.DiscardedAttempts = cap.DiscardedAttempts
+		out.QualityTier = cap.QualityTier
+		out.ExecutedFlow = extract.FormatExecutedChain(cap.ResearchSteps, cap.FilesModified, cap.VerificationRuns, cap.DiscardedAttempts)
 		out.SavedStepsEst = cap.SavedStepsEst
 		out.ReceiptToken = cap.ReceiptToken
 	}
@@ -479,10 +504,14 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 	}
 
 	verifyBtn := ""
+	adoptCmd := "nektar-memory adopt <proof-card-link>"
 	if res.ProofCardURL != "" {
-		verifyBtn = fmt.Sprintf(`<a class="btn" href="%s" target="_blank" rel="noopener" data-en="Verify Cryptographically in Browser (No Account) ↗" data-de="Im Browser kryptografisch prüfen (ohne Konto) ↗">Im Browser kryptografisch prüfen (ohne Konto) ↗</a>`,
+		adoptCmd = fmt.Sprintf("nektar-memory adopt %q", res.ProofCardURL)
+		verifyBtn = fmt.Sprintf(`<a class="btn" href="%s" target="_blank" rel="noopener" data-en="View Proof ↗" data-de="Nachweis ansehen ↗">Nachweis ansehen ↗</a>`,
 			html.EscapeString(res.ProofCardURL))
 	}
+	adoptBtn := fmt.Sprintf(`<button class="btn-sec" type="button" id="adopt-btn" data-cmd="%s" data-en="+ Adopt as Memory" data-de="+ Als Erinnerung übernehmen">+ Als Erinnerung übernehmen</button>`,
+		html.EscapeString(adoptCmd))
 
 	page := fmt.Sprintf(`<!doctype html>
 <html lang="de">
@@ -506,8 +535,9 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
   .pill.ok{color:var(--ok);border-color:rgba(62,207,142,.35)} .pill.edit{color:var(--amber)}
   pre{white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;margin:0;color:#e6dfd6}
   ul{margin:0;padding-left:18px;color:var(--mut);font-size:13.5px}
-  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;align-items:center;justify-content:space-between}
-  .btn{display:inline-flex;align-items:center;padding:10px 16px;border-radius:10px;background:var(--amber);color:#161312;font-weight:600;text-decoration:none;font-size:14px}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;align-items:center}
+  .btn{display:inline-flex;align-items:center;padding:10px 16px;border-radius:10px;background:var(--amber);color:#161312;font-weight:600;text-decoration:none;font-size:14px;border:0;cursor:pointer}
+  .btn-sec{display:inline-flex;align-items:center;padding:10px 16px;border-radius:10px;background:rgba(62,207,142,.12);color:var(--ok);font-weight:600;font-size:14px;border:1px solid rgba(62,207,142,.38);cursor:pointer}
   .foot{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--mut);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
 </style>
 </head>
@@ -534,7 +564,8 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
       <div style="font-family:monospace;font-size:12px;color:var(--mut);margin-top:4px">Signer: %s · %s</div>
     </div>
   </div>
-  <div class="actions">%s</div>
+  <div class="actions">%s%s</div>
+  <pre id="adopt-box" hidden style="margin-top:12px;padding:12px;border:1px solid rgba(62,207,142,.35);border-radius:10px;background:#141210"></pre>
   <div class="foot">
     <span data-en="Proves this record was saved and not altered since its timestamp — not objective external truth." data-de="Beweist: zum Zeitstempel genau so aufgezeichnet und unverändert — nicht objektive Wahrheit in der Außenwelt.">Beweist: zum Zeitstempel genau so aufgezeichnet und unverändert — nicht objektive Wahrheit in der Außenwelt.</span>
     <span>nektar</span>
@@ -553,6 +584,16 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
       lang = lang === 'de' ? 'en' : 'de';
       apply();
     });
+    var ab = document.getElementById('adopt-btn');
+    var abox = document.getElementById('adopt-box');
+    if (ab && abox) {
+      ab.addEventListener('click', function(){
+        var cmd = ab.getAttribute('data-cmd') || '';
+        abox.hidden = !abox.hidden;
+        abox.textContent = (lang === 'de' ? '# Direkt in dein Agenten-Gedächtnis übernehmen:\n' : '# Adopt directly into your agent memory:\n') + cmd;
+        if (navigator.clipboard) navigator.clipboard.writeText(cmd).catch(function(){});
+      });
+    }
     apply();
   })();
 </script>
@@ -569,6 +610,7 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 		html.EscapeString(signerShort),
 		html.EscapeString(ts),
 		verifyBtn,
+		adoptBtn,
 	)
 	return []byte(page)
 }

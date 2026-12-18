@@ -116,9 +116,14 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 		cap.ToolCount,
 		cap.PromotedSeq > 0,
 	)
+	cap.MemoryLayer = dec.MemoryLayer
+	cap.QualityTier = dec.QualityTier
+	cap.DiscardedAttempts = dec.DiscardedAttempts
 	if !dec.Promote {
+		_ = b.Index.UpsertSessionCapsule(ctx, *cap)
 		return &AutoPromoteSummary{SessionID: sessionID}, nil
 	}
+	cap.MemoryLayer = extract.LayerVerifiedLibrary
 	cap.SavedStepsEst = max(cap.SavedStepsEst, dec.SavedStepsEst)
 	_ = b.Index.UpsertSessionCapsule(ctx, *cap)
 
@@ -181,7 +186,7 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 	}); gErr == nil && gr != nil {
 		rcptTok = strings.TrimSpace(gr.ReceiptToken)
 	}
-	_ = b.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot)
+	_ = b.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot, dec.QualityTier)
 	return &AutoPromoteSummary{
 		Promoted:      true,
 		SessionID:     cap.SessionID,
