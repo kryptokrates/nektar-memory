@@ -63,7 +63,12 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 	}
 	app, err := openApp(ctx, g)
 	if err != nil {
-		return err
+		// Fail-open (matching DeclarativeHookManifest FailOpen): if the local daemon is stopped
+		// and in-process open fails (e.g. desktop wallet unreachable or DB lock), emit an empty
+		// JSON no-op and exit 0 so host agents (OpenBot, Claude Code, Codex, Cursor) never drop
+		// or swallow an assistant turn.
+		_, _ = fmt.Fprintln(os.Stdout, "{}")
+		return nil
 	}
 	defer func() { _ = app.Close() }()
 	backend := hooks.NewInProcessBackendWithIndex(app.Engine, app.Index, app.Grace)
