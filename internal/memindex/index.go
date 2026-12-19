@@ -146,6 +146,47 @@ CREATE TABLE IF NOT EXISTS memory_node_meta (
 	PRIMARY KEY (shard, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_memory_node_meta_stem ON memory_node_meta(shard, norm_stem);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_docs_fts_v2 USING fts5(
+	shard UNINDEXED,
+	seq UNINDEXED,
+	path,
+	body,
+	tokenize='porter unicode61 remove_diacritics 2'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS session_capsules_fts_v2 USING fts5(
+	session_id UNINDEXED,
+	space UNINDEXED,
+	prompt_goal,
+	files_touched,
+	commands_run,
+	outcome_summary,
+	tokenize='porter unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS memory_code_anchors (
+	shard       TEXT NOT NULL,
+	seq         INTEGER NOT NULL,
+	anchor_kind TEXT NOT NULL,
+	anchor_key  TEXT NOT NULL,
+	weight      REAL NOT NULL DEFAULT 1.0,
+	PRIMARY KEY (shard, seq, anchor_kind, anchor_key)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_code_anchors_lookup ON memory_code_anchors(anchor_key, shard);
+
+CREATE TABLE IF NOT EXISTS memory_shingles (
+	shard TEXT NOT NULL,
+	seq   INTEGER NOT NULL,
+	path  TEXT NOT NULL DEFAULT '',
+	vec   BLOB NOT NULL,
+	PRIMARY KEY (shard, seq)
+);
+
+CREATE TABLE IF NOT EXISTS memindex_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 	if _, err := tx.ExecContext(context.Background(), ddl); err != nil {
 		return fmt.Errorf("memindex: migrate fts/access tables: %w", err)
@@ -177,7 +218,7 @@ type Index struct {
 	db *store.DB
 }
 
-// New attaches an Index to an already-migrated *store.DB (ensuring migrations are applied).
+// New attaches an Index to an already-migrated *store.DB (ensuring migrations and v2 hybrid backfill are applied).
 func New(db *store.DB) (*Index, error) {
 	if db == nil {
 		return nil, fmt.Errorf("memindex: db is required")
@@ -185,11 +226,99 @@ func New(db *store.DB) (*Index, error) {
 	if err := db.ApplyMigrations(Migration); err != nil {
 		return nil, err
 	}
-	return &Index{db: db}, nil
+	idx := &Index{db: db}
+	_ = idx.ensureHybridBackfill(context.Background())
+	return idx, nil
 }
 
-// IndexFragment indexes an unencrypted or Private (Level < LockedNoteLevel) note into FTS5.
-// Locked notes (Level >= 80) are NEVER written into unencrypted FTS5 tables.
+type backfillFTSDoc struct {
+	shard string
+	seq   int64
+	path  string
+	body  string
+}
+
+type backfillSessRow struct {
+	sid, space, goal, files, cmds, outcome string
+}
+
+func loadBackfillFTSDocsTx(ctx context.Context, tx *sql.Tx) ([]backfillFTSDoc, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT shard, seq, path, body FROM memory_docs_fts`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var docs []backfillFTSDoc
+	for rows.Next() {
+		var d backfillFTSDoc
+		if rows.Scan(&d.shard, &d.seq, &d.path, &d.body) == nil && d.seq > 0 && d.shard != "" {
+			docs = append(docs, d)
+		}
+	}
+	return docs, rows.Err()
+}
+
+func loadBackfillSessionsTx(ctx context.Context, tx *sql.Tx) ([]backfillSessRow, error) {
+	sRows, err := tx.QueryContext(ctx, `SELECT session_id, space, prompt_goal, files_touched, commands_run, outcome_summary FROM session_capsules_fts`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sRows.Close() }()
+	var caps []backfillSessRow
+	for sRows.Next() {
+		var sr backfillSessRow
+		if sRows.Scan(&sr.sid, &sr.space, &sr.goal, &sr.files, &sr.cmds, &sr.outcome) == nil && sr.sid != "" {
+			caps = append(caps, sr)
+		}
+	}
+	return caps, sRows.Err()
+}
+
+func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
+	if idx == nil || idx.db == nil {
+		return nil
+	}
+	rdb, unlock := idx.db.ReadConn()
+	var done string
+	_ = rdb.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&done)
+	unlock()
+	if done == "1" {
+		return nil
+	}
+
+	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		var already string
+		if tx.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&already) == nil && already == "1" {
+			return nil
+		}
+		if docs, err := loadBackfillFTSDocsTx(ctx, tx); err == nil {
+			for _, d := range docs {
+				safe := strings.TrimSpace(stripInlineLockedCallouts(d.body))
+				if safe == "" {
+					continue
+				}
+				_, _ = tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, d.shard, d.seq)
+				_, _ = tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, d.shard, d.seq, d.path, safe)
+				_ = indexCodeAnchorsTx(ctx, tx, d.shard, d.seq, d.path, safe)
+				_ = indexShinglesTx(ctx, tx, d.shard, d.seq, d.path, safe)
+			}
+		}
+		if caps, sErr := loadBackfillSessionsTx(ctx, tx); sErr == nil {
+			for _, sr := range caps {
+				_, _ = tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sr.sid)
+				_, _ = tx.ExecContext(ctx,
+					`INSERT INTO session_capsules_fts_v2(session_id, space, prompt_goal, files_touched, commands_run, outcome_summary) VALUES (?, ?, ?, ?, ?, ?)`,
+					sr.sid, sr.space, sr.goal, sr.files, sr.cmds, sr.outcome)
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO memindex_meta(key, value) VALUES ('hybrid_v2_backfilled', '1')`)
+		return err
+	})
+}
+
+// IndexFragment indexes an unencrypted or Private (Level < LockedNoteLevel) note into FTS5,
+// Porter FTS5 v2, code anchors, and shingle vectors.
+// Locked notes (Level >= 80) and inline `[!LOCK]` callouts are NEVER written into unencrypted tables.
 func (idx *Index) IndexFragment(ctx context.Context, shard string, seq int64, level int, relPath, body string) error {
 	if idx == nil || idx.db == nil || seq <= 0 || strings.TrimSpace(shard) == "" {
 		return nil
@@ -197,28 +326,49 @@ func (idx *Index) IndexFragment(ctx context.Context, shard string, seq int64, le
 	if memengine.IsSystemShard(shard) || level >= memengine.LockedNoteLevel {
 		return idx.DeleteFragment(ctx, shard, seq)
 	}
-	trimmed := strings.TrimSpace(body)
-	if trimmed == "" {
-		return nil
+	safe := strings.TrimSpace(stripInlineLockedCallouts(body))
+	if safe == "" {
+		return idx.DeleteFragment(ctx, shard, seq)
 	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, trimmed); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, safe); err != nil {
 			return err
 		}
-		return indexFragmentGraphTx(ctx, tx, shard, seq, relPath, trimmed)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, safe); err != nil {
+			return err
+		}
+		if err := indexCodeAnchorsTx(ctx, tx, shard, seq, relPath, safe); err != nil {
+			return err
+		}
+		if err := indexShinglesTx(ctx, tx, shard, seq, relPath, safe); err != nil {
+			return err
+		}
+		return indexFragmentGraphTx(ctx, tx, shard, seq, relPath, safe)
 	})
 }
 
-// DeleteFragment removes a forgotten or locked note from the FTS5 and Markdown graph indexes.
+// DeleteFragment removes a forgotten or locked note from all FTS5, code-anchor, shingle, and graph indexes.
 func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) error {
 	if idx == nil || idx.db == nil {
 		return nil
 	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_code_anchors WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_shingles WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
 		return deleteFragmentGraphTx(ctx, tx, shard, seq)

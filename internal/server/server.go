@@ -212,6 +212,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/verify/archive", s.handleVerifyArchive)
 	s.mux.HandleFunc("POST /v1/share", s.handleShare)
 	s.mux.HandleFunc("POST /v1/share/preview", s.handleSharePreview)
+	s.mux.HandleFunc("POST /v1/pr/proof", s.handlePRProof)
+	s.mux.HandleFunc("POST /v1/pr/verify", s.handlePRVerify)
 	s.mux.HandleFunc("POST /v1/adopt", s.handleAdoptProofCard)
 	s.mux.HandleFunc("GET /v1/grace", s.handleListGraceUndo)
 	s.mux.HandleFunc("POST /v1/grace/undo", s.handleGraceUndo)

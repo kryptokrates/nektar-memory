@@ -450,6 +450,16 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 		); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sid); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO session_capsules_fts_v2(session_id, space, prompt_goal, files_touched, commands_run, outcome_summary)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			sid, space, strings.TrimSpace(cap.PromptGoal), ftsFiles, ftsCmds, strings.TrimSpace(cap.OutcomeSummary),
+		); err != nil {
+			return err
+		}
 
 		// 14-day TTL rotation for unpromoted Layer-1/2 Flight-Recorder / Working-Summary rows
 		// (promoted Layer-3 Library memories have promoted_seq > 0 and are never TTL-expired).
@@ -470,6 +480,11 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 		}
 		_, err = tx.ExecContext(ctx,
 			`DELETE FROM session_capsules_fts WHERE session_id NOT IN (SELECT session_id FROM session_capsules)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx,
+			`DELETE FROM session_capsules_fts_v2 WHERE session_id NOT IN (SELECT session_id FROM session_capsules)`)
 		return err
 	})
 }
@@ -553,17 +568,17 @@ func (idx *Index) SearchSessions(ctx context.Context, query, space string, limit
 
 	if sp != "" {
 		rows, err = rdb.QueryContext(ctx,
-			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts) AS r
-			 FROM session_capsules_fts
-			 JOIN session_capsules c ON c.session_id = session_capsules_fts.session_id
-			 WHERE session_capsules_fts MATCH ? AND c.space = ?
+			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts_v2) AS r
+			 FROM session_capsules_fts_v2
+			 JOIN session_capsules c ON c.session_id = session_capsules_fts_v2.session_id
+			 WHERE session_capsules_fts_v2 MATCH ? AND c.space = ?
 			 ORDER BY r ASC, c.updated_unix DESC LIMIT ?`, ftsQ, sp, limit)
 	} else {
 		rows, err = rdb.QueryContext(ctx,
-			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts) AS r
-			 FROM session_capsules_fts
-			 JOIN session_capsules c ON c.session_id = session_capsules_fts.session_id
-			 WHERE session_capsules_fts MATCH ?
+			`SELECT `+sessionSelectColsAliased+`, bm25(session_capsules_fts_v2) AS r
+			 FROM session_capsules_fts_v2
+			 JOIN session_capsules c ON c.session_id = session_capsules_fts_v2.session_id
+			 WHERE session_capsules_fts_v2 MATCH ?
 			 ORDER BY r ASC, c.updated_unix DESC LIMIT ?`, ftsQ, limit)
 	}
 	if err != nil {
@@ -657,6 +672,9 @@ func (idx *Index) DeleteSessionCapsule(ctx context.Context, sessionID string) er
 	sid := strings.TrimSpace(sessionID)
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts WHERE session_id = ?`, sid); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sid); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM session_capsules WHERE session_id = ?`, sid)

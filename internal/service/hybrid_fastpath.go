@@ -1,0 +1,138 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
+)
+
+type branchMainFilter struct {
+	blobs        map[string]bool
+	pathSHA      map[string]bool
+	ancestrySeqs map[int64]bool
+	hasTree      bool
+}
+
+func (a *App) tryOpenFastPathHit(
+	ctx context.Context,
+	h memindex.SearchHit,
+	opts RecallOptions,
+	principal guard.Principal,
+	bf branchMainFilter,
+) (memengine.RecalledFragment, bool) {
+	if !opts.OwnerView && a.Index.IsNotePaused(ctx, h.Shard, h.Seq) {
+		return memengine.RecalledFragment{}, false
+	}
+	rec, err := a.DB.GetFragment(h.Shard, h.Seq)
+	if err != nil || rec.Seq == 0 || rec.Forgotten || rec.Class == "retraction" {
+		return memengine.RecalledFragment{}, false
+	}
+	if bf.hasTree {
+		inTree := (rec.BlobHash != "" && bf.blobs[rec.BlobHash]) ||
+			(rec.Path != "" && rec.ContentSHA256 != "" && bf.pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)])
+		if !inTree {
+			return memengine.RecalledFragment{}, false
+		}
+	}
+	if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
+		return memengine.RecalledFragment{}, false
+	}
+	if supSeq, sErr := a.DB.SupersededBy(rec.Shard, rec.Seq); sErr == nil && supSeq > 0 {
+		if !bf.hasTree || len(bf.ancestrySeqs) == 0 || bf.ancestrySeqs[supSeq] {
+			return memengine.RecalledFragment{}, false
+		}
+	}
+	plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: principal})
+	if !opened {
+		return memengine.RecalledFragment{}, false
+	}
+	return memengine.RecalledFragment{
+		Shard:        rec.Shard,
+		Seq:          rec.Seq,
+		Path:         rec.Path,
+		CommitHash:   rec.CommitHash,
+		Text:         string(plain),
+		HDP:          rec.HDP,
+		Leaf:         rec.Leaf,
+		Level:        rec.Level,
+		Class:        rec.Class,
+		Public:       rec.Public,
+		LatticeEpoch: rec.LatticeEpoch,
+		AnchorTxID:   rec.AnchorTxID,
+		MatchMode:    "fts5",
+		CreatedAt:    rec.CreatedAt,
+	}, true
+}
+
+func (a *App) recallHybridFastPath(
+	ctx context.Context,
+	opts RecallOptions,
+	principal guard.Principal,
+	allowedSpaces map[string]bool,
+	ftsRank map[string]float64,
+	limit int,
+) ([]memengine.RecalledFragment, bool) {
+	hits, err := a.Index.SearchHybridRRF(ctx, memindex.HybridQuery{
+		Query:       opts.Query,
+		Shard:       strings.TrimSpace(opts.Space),
+		ActiveFiles: opts.ActiveFiles,
+		CWD:         opts.CWD,
+		Limit:       limit * 4,
+	})
+	if err != nil || len(hits) == 0 {
+		return nil, false
+	}
+	for _, h := range hits {
+		ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
+	}
+	branchNorm := strings.TrimSpace(opts.Branch)
+	useFTSFastPath := (branchNorm == "" || branchNorm == "main") && !opts.IncludeLocked
+	if !useFTSFastPath {
+		return nil, false
+	}
+
+	branchFilters := make(map[string]branchMainFilter, len(allowedSpaces))
+	getMainFilter := func(sh string) branchMainFilter {
+		if bf, ok := branchFilters[sh]; ok {
+			return bf
+		}
+		blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, "main")
+		bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, hasTree: hasTree}
+		branchFilters[sh] = bf
+		return bf
+	}
+
+	seen := make(map[string]bool, len(hits))
+	fastResults := make([]memengine.RecalledFragment, 0, limit)
+	for _, h := range hits {
+		if len(fastResults) >= limit {
+			break
+		}
+		if !allowedSpaces[h.Shard] {
+			continue
+		}
+		key := fmt.Sprintf("%s#%d", h.Shard, h.Seq)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if frag, ok := a.tryOpenFastPathHit(ctx, h, opts, principal, getMainFilter(h.Shard)); ok {
+			fastResults = append(fastResults, frag)
+		}
+	}
+	if len(fastResults) == 0 {
+		return nil, false
+	}
+	if client := strings.TrimSpace(opts.ClientID); client != "" {
+		sh := strings.TrimSpace(opts.Space)
+		if sh == "" {
+			sh = "*"
+		}
+		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: sh, Tool: "recall"})
+	}
+	return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults), true
+}

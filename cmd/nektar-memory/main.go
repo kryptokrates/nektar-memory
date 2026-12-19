@@ -147,6 +147,8 @@ func run(args []string) error {
 		return cmdShare(rest)
 	case "proof":
 		return cmdProof(rest)
+	case "pr":
+		return cmdPR(rest)
 	case "adopt":
 		return cmdAdopt(rest)
 	case "recent", "today":
@@ -213,13 +215,11 @@ func run(args []string) error {
 func openApp(ctx context.Context, g globalFlags) (*service.App, error) {
 	return service.Open(ctx, g.appConfig())
 }
-
 func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }
-
 func cmdServe(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)

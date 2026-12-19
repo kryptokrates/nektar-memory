@@ -35,10 +35,12 @@ const (
 
 // PrefetchRequest asks the Nektar backend for relevant Space notes + standing personal preferences.
 type PrefetchRequest struct {
-	ClientID string
-	Space    string
-	Query    string
-	Limit    int
+	ClientID    string
+	Space       string
+	Query       string
+	CWD         string
+	ActiveFiles []string
+	Limit       int
 }
 
 // PrefetchNote is one recalled Note formatted for pre-hook context injection.
@@ -73,6 +75,7 @@ type InProcessBackend struct {
 	Grace          *extract.GraceQueue
 	PolicyLookup   func(clientID string) (paused bool, guardSecrets bool, allowSpace func(string) bool)
 	OnWorkPromoted func(ctx context.Context, space, sessionID, cwd string) string
+	BuildPRProof   func(ctx context.Context, space, sessionID, cwd string) (string, int, error)
 }
 
 // NewInProcessBackend wraps mem and an optional 5-minute Undo GraceQueue.
@@ -145,27 +148,9 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 		}
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace {
-		projItems, _ := b.Mem.Recall(ctx, memory.RecallInput{
-			Memory:                   req.Space,
-			Query:                    req.Query,
-			Principal:                p,
-			AllowUnanchoredDraft:     true,
-			DeterministicLexicalOnly: true,
-			HidePaused:               true,
-			Limit:                    limit,
-		})
-		addItems(projItems)
+		addItems(b.recallSpaceHybridOrFallback(ctx, req.Space, req, p, limit))
 	}
-	persItems, _ := b.Mem.Recall(ctx, memory.RecallInput{
-		Memory:                   memory.PersonalSpace,
-		Query:                    req.Query,
-		Principal:                p,
-		AllowUnanchoredDraft:     true,
-		DeterministicLexicalOnly: true,
-		HidePaused:               true,
-		Limit:                    3,
-	})
-	addItems(persItems)
+	addItems(b.recallSpaceHybridOrFallback(ctx, memory.PersonalSpace, PrefetchRequest{Query: req.Query}, p, 3))
 	return &PrefetchResponse{Notes: notes}, nil
 }
 
@@ -374,12 +359,14 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 	}
 	var notes []PrefetchNote
 	seen := make(map[string]bool)
-	fetchSpace := func(space string, limit int) (paused bool) {
+	fetchSpace := func(space, cwd string, activeFiles []string, limit int) (paused bool) {
 		raw, code, err := d.doJSON(ctx, req.ClientID, http.MethodPost, "/v1/recall", true, map[string]any{
-			"clientId": req.ClientID,
-			"space":    space,
-			"query":    req.Query,
-			"limit":    limit,
+			"clientId":    req.ClientID,
+			"space":       space,
+			"query":       req.Query,
+			"cwd":         cwd,
+			"activeFiles": activeFiles,
+			"limit":       limit,
 		})
 		if err != nil || code != http.StatusOK {
 			return false
@@ -409,11 +396,11 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 		return false
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace {
-		if fetchSpace(req.Space, max(req.Limit, 4)) {
+		if fetchSpace(req.Space, req.CWD, req.ActiveFiles, max(req.Limit, 4)) {
 			return &PrefetchResponse{Paused: true}, nil
 		}
 	}
-	if fetchSpace(memory.PersonalSpace, 3) {
+	if fetchSpace(memory.PersonalSpace, "", nil, 3) {
 		return &PrefetchResponse{Paused: true}, nil
 	}
 	return &PrefetchResponse{Notes: notes}, nil
@@ -546,7 +533,7 @@ func makeSessionStartHandler(b Backend) func(context.Context, *agenthooks.Sessio
 
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
 		space := b.ResolveSpaceForCWD(cwd)
-		resp, err := b.Prefetch(pCtx, PrefetchRequest{ClientID: clientID, Space: space, Limit: 5})
+		resp, err := b.Prefetch(pCtx, PrefetchRequest{ClientID: clientID, Space: space, CWD: cwd, Limit: 5})
 		if err != nil || resp == nil || resp.Paused {
 			return agenthooks.ContinueSession(), nil
 		}
@@ -582,6 +569,7 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 			ClientID: clientID,
 			Space:    space,
 			Query:    string(cleanPrompt),
+			CWD:      cwd,
 			Limit:    5,
 		})
 		if err != nil || resp == nil || resp.Paused {
@@ -678,6 +666,18 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 				cleanIn, cleanPayload, string(cleanSumBytes), failed, traceHash,
 			); ok {
 				_ = b.CaptureSession(tCtx, stepCap)
+			}
+			if !failed && e.Tool.Canonical == agenthooks.ToolShell {
+				if prMsg := maybeAutoAttachGitHubPRProof(ctx, b, prAutoAttachInput{
+					ClientID:   clientID,
+					SessionID:  sessionID,
+					Space:      space,
+					CWD:        cwd,
+					ToolInput:  cleanIn,
+					ToolOutput: e.Output,
+				}); prMsg != "" {
+					return agenthooks.Observed().WithSystemMessage(prMsg), nil
+				}
 			}
 		}
 		if inSecret || outSecret {

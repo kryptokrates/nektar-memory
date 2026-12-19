@@ -278,8 +278,10 @@ func (a *App) Close() error {
 type RecallOptions struct {
 	ClientID             string `json:"clientId,omitempty"`
 	Space                string `json:"space,omitempty"`
-	Query                string `json:"query,omitempty"`
-	Branch               string `json:"branch,omitempty"`
+	Query                string   `json:"query,omitempty"`
+	CWD                  string   `json:"cwd,omitempty"`
+	ActiveFiles          []string `json:"activeFiles,omitempty"`
+	Branch               string   `json:"branch,omitempty"`
 	AtCommit             string `json:"atCommit,omitempty"`
 	Limit                int    `json:"limit,omitempty"`
 	AllowUnanchoredDraft bool   `json:"allowUnanchoredDraft,omitempty"`
@@ -337,112 +339,11 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 		allowedSpaces[sh] = true
 	}
 	ftsRank := make(map[string]float64)
-	branchNorm := strings.TrimSpace(opts.Branch)
-	useFTSFastPath := strings.TrimSpace(opts.Query) != "" &&
-		strings.TrimSpace(opts.AtCommit) == "" &&
-		(branchNorm == "" || branchNorm == "main") &&
-		!opts.IncludeLocked
+	hasHybridSignal := strings.TrimSpace(opts.Query) != "" || len(opts.ActiveFiles) > 0 || strings.TrimSpace(opts.CWD) != ""
 
-	if q := strings.TrimSpace(opts.Query); q != "" && strings.TrimSpace(opts.AtCommit) == "" {
-		if hits, err := a.Index.SearchFTS(ctx, q, strings.TrimSpace(opts.Space), limit*4); err == nil && len(hits) > 0 {
-			for _, h := range hits {
-				ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
-			}
-			if useFTSFastPath {
-				type branchMainFilter struct {
-					blobs        map[string]bool
-					pathSHA      map[string]bool
-					ancestrySeqs map[int64]bool
-					hasTree      bool
-				}
-				branchFilters := make(map[string]branchMainFilter, len(allowedSpaces))
-				getMainFilter := func(sh string) branchMainFilter {
-					if bf, ok := branchFilters[sh]; ok {
-						return bf
-					}
-					blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, "main")
-					bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, hasTree: hasTree}
-					branchFilters[sh] = bf
-					return bf
-				}
-				seen := make(map[string]bool, len(hits))
-				fastResults := make([]memengine.RecalledFragment, 0, limit)
-				for _, h := range hits {
-					if len(fastResults) >= limit {
-						break
-					}
-					if !allowedSpaces[h.Shard] {
-						continue
-					}
-					key := fmt.Sprintf("%s#%d", h.Shard, h.Seq)
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					if !opts.OwnerView && a.Index.IsNotePaused(ctx, h.Shard, h.Seq) {
-						continue
-					}
-					rec, gErr := a.DB.GetFragment(h.Shard, h.Seq)
-					if gErr != nil || rec.Seq == 0 || rec.Forgotten || rec.Class == "retraction" {
-						continue
-					}
-					// Strictly enforce main TreeObject isolation so unmerged side-branch edits never leak via FTS5.
-					bf := getMainFilter(rec.Shard)
-					if bf.hasTree {
-						inTree := (rec.BlobHash != "" && bf.blobs[rec.BlobHash]) ||
-							(rec.Path != "" && rec.ContentSHA256 != "" && bf.pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)])
-						if !inTree {
-							continue
-						}
-					}
-					if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
-						continue
-					}
-					if supSeq, sErr := a.DB.SupersededBy(rec.Shard, rec.Seq); sErr == nil && supSeq > 0 {
-						// Ignore cross-branch supersedes edges whose superseding seq is not in main's ancestry.
-						if !bf.hasTree || len(bf.ancestrySeqs) == 0 || bf.ancestrySeqs[supSeq] {
-							continue
-						}
-					}
-					plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{
-						Principal: principal,
-					})
-					if !opened {
-						continue
-					}
-					fastResults = append(fastResults, memengine.RecalledFragment{
-						Shard:        rec.Shard,
-						Seq:          rec.Seq,
-						Path:         rec.Path,
-						CommitHash:   rec.CommitHash,
-						Text:         string(plain),
-						HDP:          rec.HDP,
-						Leaf:         rec.Leaf,
-						Level:        rec.Level,
-						Class:        rec.Class,
-						Public:       rec.Public,
-						LatticeEpoch: rec.LatticeEpoch,
-						AnchorTxID:   rec.AnchorTxID,
-						MatchMode:    "fts5",
-						CreatedAt:    rec.CreatedAt,
-					})
-				}
-				if len(fastResults) > 0 {
-					if client := strings.TrimSpace(opts.ClientID); client != "" {
-						sh := strings.TrimSpace(opts.Space)
-						if sh == "" {
-							sh = "*"
-						}
-						_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
-							Client: client,
-							Op:     "read",
-							Shard:  sh,
-							Tool:   "recall",
-						})
-					}
-					return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults), nil
-				}
-			}
+	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" {
+		if fast, ok := a.recallHybridFastPath(ctx, opts, principal, allowedSpaces, ftsRank, limit); ok {
+			return fast, nil
 		}
 	}
 
