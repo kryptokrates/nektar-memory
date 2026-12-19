@@ -13,6 +13,41 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
+// cmdProof is the 1-click Proof Card shortcut: opens the already-generated `latest.proof.html`
+// (or mints & opens the latest verified work session's Proof Card) while printing the Shared vs. Private preview.
+func cmdProof(args []string) error {
+	for _, a := range args {
+		if a == "-h" || a == "--help" || a == "help" {
+			fmt.Println(`Usage: nektar proof [-copy] [-no-open] [-out proof.html]
+
+Open the latest self-verifying offline .proof.html Proof Card in one click (auto-scrubs secrets and prints Shared vs. Private preview).`)
+			return nil
+		}
+	}
+	hasNoOpen := false
+	hasOpen := false
+	hasJSON := false
+	var filtered []string
+	for _, a := range args {
+		switch a {
+		case "-no-open", "--no-open":
+			hasNoOpen = true
+		case "-open", "--open":
+			hasOpen = true
+			filtered = append(filtered, a)
+		case "-json", "--json":
+			hasJSON = true
+			filtered = append(filtered, a)
+		default:
+			filtered = append(filtered, a)
+		}
+	}
+	if !hasNoOpen && !hasOpen && !hasJSON && os.Getenv("CI") == "" && os.Getenv("NO_BROWSER") == "" {
+		filtered = append([]string{"-open"}, filtered...)
+	}
+	return cmdShare(filtered)
+}
+
 func cmdShare(args []string) error {
 	var g globalFlags
 	var space, branch, sessionID, title, text, outFile, portalURL string
@@ -81,7 +116,7 @@ func cmdShare(args []string) error {
 		return err
 	}
 
-	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
+	isTTY := os.Getenv("NEKTAR_FORCE_TTY") == "1" || isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	var writtenFile string
 	if !previewOnly && !noFile {
 		target := strings.TrimSpace(outFile)
@@ -156,8 +191,8 @@ func printHumanSharePreview(res *service.ShareResult, writtenFile string, opened
 			openHint = " (opened in browser)"
 		}
 		fmt.Printf("  Proof Card : %s%s\n", writtenFile, openHint)
-		fmt.Printf("  Verify CLI : nektar-memory verify %q\n", writtenFile)
-		fmt.Printf("  Adopt CLI  : nektar-memory adopt %q\n", writtenFile)
+		fmt.Printf("  Verify CLI : nektar verify %q\n", writtenFile)
+		fmt.Printf("  Adopt CLI  : nektar adopt %q\n", writtenFile)
 	}
 	if copied {
 		fmt.Println("  Clipboard  : copied 5-line Markdown summary (ready for GitHub PR / Slack)")

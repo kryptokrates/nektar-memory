@@ -325,8 +325,12 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 	}
 	if cap != nil {
 		out.SessionID = cap.SessionID
-		out.Goal = extract.SanitizeHomePaths(cap.PromptGoal, req.CWD)
-		out.Outcome = extract.SanitizeHomePaths(cap.OutcomeSummary, req.CWD)
+		goalNoLocks, _ := stripLockedCalloutsForShare(cap.PromptGoal)
+		cleanGoal, _, _, _ := scrubAndHarvestShareMarkdown(ctx, a, space, goalNoLocks, req.CWD, false)
+		outcomeNoLocks, _ := stripLockedCalloutsForShare(cap.OutcomeSummary)
+		cleanOutcome, _, _, _ := scrubAndHarvestShareMarkdown(ctx, a, space, outcomeNoLocks, req.CWD, false)
+		out.Goal = strings.TrimSpace(cleanGoal)
+		out.Outcome = strings.TrimSpace(cleanOutcome)
 		out.ResearchSteps = cap.ResearchSteps
 		out.FilesModified = cap.FilesModified
 		out.VerificationRuns = cap.VerificationRuns

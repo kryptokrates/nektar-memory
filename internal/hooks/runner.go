@@ -68,10 +68,11 @@ type Backend interface {
 
 // InProcessBackend executes hook operations directly against an in-memory/local *memory.Service.
 type InProcessBackend struct {
-	Mem          *memory.Service
-	Index        *memindex.Index
-	Grace        *extract.GraceQueue
-	PolicyLookup func(clientID string) (paused bool, guardSecrets bool, allowSpace func(string) bool)
+	Mem            *memory.Service
+	Index          *memindex.Index
+	Grace          *extract.GraceQueue
+	PolicyLookup   func(clientID string) (paused bool, guardSecrets bool, allowSpace func(string) bool)
+	OnWorkPromoted func(ctx context.Context, space, sessionID, cwd string) string
 }
 
 // NewInProcessBackend wraps mem and an optional 5-minute Undo GraceQueue.

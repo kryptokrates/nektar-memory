@@ -1,8 +1,9 @@
 # nektar-memory
 
 **Every important agent task automatically becomes a verifiable, reusable memory.**
+*(Jede wichtige Agentenarbeit wird automatisch zur überprüfbaren, wiederverwendbaren Erinnerung.)*
 
-`nektar-memory` works quietly behind **Claude Code, Cursor, Codex, OpenBot, Hermes, and Gemini**. Whenever an agent researches files, makes edits, and passes tests, Nektar captures a compact work log automatically (no manual *"please save"*), keeps secrets & `> [!LOCK]` paragraphs private on your device, and lets you share a **1-click Proof Card** anyone can verify offline without an account or wallet. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+`nektar-memory` works quietly behind **Claude Code, Cursor, Codex, OpenBot, Hermes, and Gemini** (co-installed automatically by [`nektar`](https://github.com/kryptokrates/nektar) or usable standalone). Whenever an agent researches files, makes edits, and passes tests, Nektar captures a compact work log automatically (no manual *"please save"*), keeps secrets & `> [!LOCK]` paragraphs private on your device, and prepares a **1-click Proof Card** (`nektar proof` / `.proof.html`) anyone can verify offline without an account or wallet. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 > **Need hard AI safety rules, tool blockers, or spend caps?**
 > Pair with **[`nektar`](https://github.com/kryptokrates/nektar)** — full docs at **[https://nektar.run/docs](https://nektar.run/docs)**.

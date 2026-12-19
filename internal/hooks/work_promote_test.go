@@ -95,7 +95,7 @@ func TestAutoPromoteCompletedWorkAndAgentBRecall(t *testing.T) {
 		"session_id":      "agent-a-sess",
 		"cwd":             repoDir,
 	})
-	if !strings.Contains(outStop, "Nektar saved verified fix") || !strings.Contains(outStop, "nektar-memory undo") {
+	if !strings.Contains(outStop, "Nektar saved verified fix") || !strings.Contains(outStop, "nektar undo") {
 		t.Fatalf("expected 1-line SystemMessage on Stop auto-promote, got: %s", outStop)
 	}
 

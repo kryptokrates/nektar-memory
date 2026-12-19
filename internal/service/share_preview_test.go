@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -157,5 +159,62 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 		SessionID: "sess-broken-deadend",
 	}); err == nil {
 		t.Fatalf("expected Share to block unresolved discarded dead-end without AllowDraft")
+	}
+}
+
+func TestAutoPromoteWritesZeroDirtyGitLatestProofCardWithFourQuestions(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	app, err := Open(ctx, Config{
+		DataDir: filepath.Join(tmp, "data"),
+		Network: "memory",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Close() }()
+
+	if err := app.CaptureSession(ctx, memindex.SessionCapsule{
+		SessionID:        "sess-auto-card",
+		Client:           "claude",
+		Space:            "project/repo",
+		CWD:              repoDir,
+		PromptGoal:       "Fix race condition in worker pool",
+		ResearchSteps:    []string{"Read internal/pool/worker.go"},
+		FilesModified:    []string{"internal/pool/worker.go"},
+		VerificationRuns: []string{"go test ./internal/pool/... (pass)"},
+		OutcomeSummary:   "Protected channel close with sync.Once; tests pass.",
+		ToolCount:        3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, promoted, err := app.AutoPromoteWorkIfEligible(ctx, "claude", "sess-auto-card")
+	if err != nil || !promoted || res == nil {
+		t.Fatalf("expected AutoPromoteWorkIfEligible to promote, got promoted=%v res=%+v err=%v", promoted, res, err)
+	}
+	wantGitCard := filepath.Join(repoDir, ".git", "nektar", "latest.proof.html")
+	if res.ProofCardPath != wantGitCard {
+		t.Fatalf("expected ProofCardPath %q inside .git/nektar, got %q", wantGitCard, res.ProofCardPath)
+	}
+	rawCard, err := os.ReadFile(wantGitCard)
+	if err != nil {
+		t.Fatalf("read auto-generated latest.proof.html: %v", err)
+	}
+	htmlStr := string(rawCard)
+	for _, want := range []string{
+		"1. Was wurde getan?",
+		"2. Welche Quellen &amp; Dateien?",
+		"3. Welches Ergebnis?",
+		"4. Wann verankert?",
+		"internal/pool/worker.go",
+	} {
+		if !strings.Contains(htmlStr, want) {
+			t.Fatalf("latest.proof.html missing 4-question proof element %q", want)
+		}
 	}
 }

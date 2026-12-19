@@ -31,6 +31,7 @@ type AutoPromoteSummary struct {
 	Reason        string `json:"reason,omitempty"`
 	SavedStepsEst int    `json:"savedStepsEst,omitempty"`
 	ReceiptToken  string `json:"receiptToken,omitempty"`
+	ProofCardPath string `json:"proofCardPath,omitempty"`
 }
 
 // WorkAutoPromoter is implemented by hook backends that automatically promote verified agent work
@@ -189,6 +190,10 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 		rcptTok = strings.TrimSpace(gr.ReceiptToken)
 	}
 	_ = b.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot, dec.QualityTier)
+	var proofPath string
+	if b.OnWorkPromoted != nil {
+		proofPath = b.OnWorkPromoted(ctx, rem.Shard, cap.SessionID, cap.CWD)
+	}
 	return &AutoPromoteSummary{
 		Promoted:      true,
 		SessionID:     cap.SessionID,
@@ -199,6 +204,7 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 		Reason:        dec.Reason,
 		SavedStepsEst: cap.SavedStepsEst,
 		ReceiptToken:  rcptTok,
+		ProofCardPath: proofPath,
 	}, nil
 }
 
@@ -283,7 +289,10 @@ func formatAutoPromoteSystemMessage(sum *AutoPromoteSummary) string {
 	if title == "" {
 		title = sum.SessionID
 	}
-	return fmt.Sprintf("✓ Nektar saved verified fix: %q · undo (5m): nektar-memory undo · share: nektar-memory share", title)
+	if strings.TrimSpace(sum.ProofCardPath) != "" {
+		return fmt.Sprintf("✓ Nektar saved verified fix: %q · 1-click Proof Card: nektar proof (%s) · undo (5m): nektar undo", title, sum.ProofCardPath)
+	}
+	return fmt.Sprintf("✓ Nektar saved verified fix: %q · 1-click Proof Card: nektar proof · undo (5m): nektar undo", title)
 }
 
 func formatSecretScrubSystemMessage(toolName string) string {

@@ -158,6 +158,7 @@ func (s *Server) handleAutoPromoteSession(w http.ResponseWriter, r *http.Request
 		"reason":        res.Reason,
 		"savedStepsEst": res.SavedStepsEst,
 		"receiptToken":  res.ReceiptToken,
+		"proofCardPath": res.ProofCardPath,
 	})
 }
 

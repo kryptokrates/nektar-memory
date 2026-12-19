@@ -77,6 +77,7 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 	}
 	defer func() { _ = app.Close() }()
 	backend := hooks.NewInProcessBackendWithIndex(app.Engine, app.Index, app.Grace)
+	backend.OnWorkPromoted = app.WriteLatestAutoProofCard
 	runner := hooks.NewRunner(backend)
 	if code := runner.Run(ctx, runnerArgs, os.Stdin, os.Stdout, os.Stderr); code != 0 {
 		return fmt.Errorf("hook exited with code %d", code)

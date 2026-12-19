@@ -1,9 +1,10 @@
 # Changelog
 
 All notable changes to `nektar-memory` are documented in this file.
-Product release version stays at **`0.1.0`** until explicitly bumped.
 
-## [0.1.0] — Current Release
+## [1.0.0] — Current Release
+
+- **1-Click Automatic Proof Cards & Loopback Judge Hot-Pairing:** Verified agent tasks automatically write a secret-scrubbed `.proof.html` Proof Card to `<repo>/.git/nektar/latest.proof.html` (keeping `git status` clean) and `<dataDir>/proofs/latest.proof.html`, surfaced instantly via `nektar proof` (`nektar-memory proof`). Every `.proof.html` card now leads with a 4-question executive grid (*What was done? / Sources & files? / Verified result? / When anchored?*, DE/EN toggleable). `judgebridge` automatically hot-pairs with a co-located `nektar` Judge on `127.0.0.1:18420` (`:18430` on testnet) whenever available.
 
 - **Automatic Work Proof & Zero-Config Setup:** `<20 ms` hooks classify research reads, file edits, and test pass/fail results and deterministically auto-promote completed verified agent work (with a 5-minute `GraceQueue` undo window and signed `nektarr1.*` receipt) — no manual *"please save"*. Single-command `nektar-memory setup` starts the detached local daemon (`up`/`down` + lazy hook/MCP auto-start) and auto-wires Claude Code, Cursor, Codex, OpenBot (per-agent `.mcp.json` + hooks), Hermes, and Gemini.
 - **Whisper-Quiet Editor Feedback, Live Pulse & 5-Minute `undo`:** Hooks surface 1-line `SystemMessage` notifications inside Claude Code / Cursor / Codex / OpenBot on verified fix reuse, auto-save, and secret scrubbing (`NEKTAR_QUIET=1` to silence); bare `nektar-memory` displays a live Brain Pulse with real cross-agent reuse stats (`GET /v1/stats/impact`), and `nektar-memory undo` (`GET /v1/grace`, `POST /v1/grace/undo`) cancels recent auto-saves before timestamping.

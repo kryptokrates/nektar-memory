@@ -260,7 +260,7 @@ func cmdDemo(args []string) error {
 		PrivatePreview:       privLabels,
 	}
 
-	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
+	isTTY := os.Getenv("NEKTAR_FORCE_TTY") == "1" || isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	if asJSON || !isTTY {
 		return printJSON(sum)
 	}
@@ -293,11 +293,11 @@ func cmdDemo(args []string) error {
 			openNote = " (opened in browser — try 'Simulate 1-char tamper'!)"
 		}
 		fmt.Printf("   Offline card   : %s%s\n", savedHTML, openNote)
-		fmt.Printf("   Adopt anywhere : nektar-memory adopt %q\n", savedHTML)
+		fmt.Printf("   Adopt anywhere : nektar adopt %q\n", savedHTML)
 	} else {
-		fmt.Println("   Tip: run `nektar-memory demo -open` to open the self-verifying offline .proof.html card in your browser.")
+		fmt.Println("   Tip: run `nektar demo -open` to open the self-verifying offline .proof.html card in your browser.")
 	}
 	fmt.Println()
-	fmt.Println("Ready for your real tools? Run: nektar-memory setup")
+	fmt.Println("Ready for your real tools? Run: nektar setup")
 	return nil
 }

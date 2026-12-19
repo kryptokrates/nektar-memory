@@ -75,13 +75,13 @@ func cmdPulse() error {
 		state += " · " + strings.Join(shown, ", ") + suffix
 	}
 
-	fmt.Printf("nektar-memory · %s\n\n", state)
+	fmt.Printf("nektar · %s\n\n", state)
 	if len(connected) == 0 {
-		fmt.Println("  Agents   : none connected yet → nektar-memory setup")
+		fmt.Println("  Agents   : none connected yet → nektar setup")
 	}
 	if stats == nil || stats.TotalSessions == 0 {
 		fmt.Println("  Memory   : ready for your first completed task")
-		fmt.Println("  Try now  : nektar-memory demo -open")
+		fmt.Println("  Try now  : nektar demo -open")
 	} else {
 		fmt.Printf("  Today    : %d verified fix(es) · %d dead-end(s) discarded (%d total verified)\n",
 			stats.VerifiedToday, stats.DiscardedToday, stats.VerifiedTotal)
@@ -91,17 +91,17 @@ func cmdPulse() error {
 			fmt.Printf("  Ready    : ~%d steps of verified work ready for reuse\n", stats.EstimatedSavedSteps)
 		}
 		if len(pending) > 0 {
-			fmt.Printf("  Undo     : %d recent save (%s) → nektar-memory undo\n", len(pending), formatCountdown(pending[0].RemainingSec))
+			fmt.Printf("  Undo     : %d recent save (%s) → nektar undo\n", len(pending), formatCountdown(pending[0].RemainingSec))
 		}
 		if stats.LatestTitle != "" {
 			title := stats.LatestTitle
 			if len(title) > 58 {
 				title = title[:55] + "..."
 			}
-			fmt.Printf("  Latest   : %q → nektar-memory share -open\n", title)
+			fmt.Printf("  Latest   : %q → nektar share -open\n", title)
 		}
 	}
-	fmt.Println("\nRun 'nektar-memory --help' for everyday commands or 'nektar-memory recent' for work logs.")
+	fmt.Println("\nRun 'nektar --help' for everyday commands or 'nektar protect' to arm pre-tool safety rules.")
 	return nil
 }
 

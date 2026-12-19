@@ -144,17 +144,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if verifyBase == "" {
 		verifyBase = strings.TrimSpace(os.Getenv("NEKTAR_VERIFY_URL"))
 	}
-	if verifyBase == "" && (netName == "main" || netName == "testnet") {
-		judgeBase := strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL"))
-		if judgeBase == "" {
-			if netName == "testnet" {
-				judgeBase = "http://127.0.0.1:18430"
-			} else {
-				judgeBase = "http://127.0.0.1:18420"
-			}
-		}
-		verifyBase = strings.TrimRight(judgeBase, "/") + "/verify#"
-	}
 
 	eng, err := memengine.New(db, port, bstack.NewGroupRegistry(), objStore, memengine.Config{
 		VerifyBaseURL: verifyBase,
@@ -216,12 +205,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 
 	judge := judgebridge.New(judgebridge.Config{
-		BaseURL:           cfg.JudgeURL,
-		BearerToken:       cfg.JudgeBearerToken,
-		Wallet:            port.WalletInterface(),
-		RequirePolicyGate: reqGate,
-		PolicyShard:       polShard,
-		Network:           netName,
+		BaseURL:               cfg.JudgeURL,
+		AutoDiscoverCandidate: judgebridge.AutoDiscoverCandidateFor(cfg.JudgeURL, netName, dataDir, cfg.InMemory),
+		BearerToken:           cfg.JudgeBearerToken,
+		Wallet:                port.WalletInterface(),
+		RequirePolicyGate:     reqGate,
+		PolicyShard:           polShard,
+		Network:               netName,
 	})
 
 	disc := discovery.New(eng, cfg.HubURLs, nil)

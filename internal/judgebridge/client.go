@@ -28,14 +28,15 @@ const DefaultJudgeURL = "http://127.0.0.1:18420"
 
 // Config configures the optional Nektar Robot Judge HTTP/BRC-104 bridge.
 type Config struct {
-	BaseURL           string
-	BearerToken       string
-	Wallet            sdkwallet.Interface
-	KeyRing           *lattice.KeyRing
-	RequirePolicyGate bool
-	PolicyShard       string
-	Network           string
-	Timeout           time.Duration
+	BaseURL               string
+	AutoDiscoverCandidate string
+	BearerToken           string
+	Wallet                sdkwallet.Interface
+	KeyRing               *lattice.KeyRing
+	RequirePolicyGate     bool
+	PolicyShard           string
+	Network               string
+	Timeout               time.Duration
 }
 
 // HealthStatus summarizes connectivity to a co-located or remote nektar Robot Judge.
@@ -150,20 +151,29 @@ type AdjudicateResponse struct {
 
 // Client speaks BRC-104 authenticated HTTP to an optional nektar Robot Judge sidecar.
 type Client struct {
-	mu                sync.RWMutex
-	baseURL           string
-	bearerToken       string
-	wallet            sdkwallet.Interface
-	keyRing           *lattice.KeyRing
-	requirePolicyGate bool
-	policyShard       string
-	httpClient        *http.Client
-	authClient        *authhttp.AuthFetch
+	mu                    sync.RWMutex
+	baseURL               string
+	autoDiscoverCandidate string
+	lastAutoProbe         time.Time
+	network               string
+	timeout               time.Duration
+	bearerToken           string
+	wallet                sdkwallet.Interface
+	keyRing               *lattice.KeyRing
+	requirePolicyGate     bool
+	policyShard           string
+	httpClient            *http.Client
+	authClient            *authhttp.AuthFetch
 }
 
-// New creates a Judge bridge Client. When cfg.BaseURL is empty, Client operates in unconfigured/standalone mode.
+// New creates a Judge bridge Client. When cfg.BaseURL is empty, Client operates in standalone mode
+// (or hot-pairs on loopback when AutoDiscoverCandidate is provided).
 func New(cfg Config) *Client {
-	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	rawBase := strings.TrimSpace(cfg.BaseURL)
+	if strings.EqualFold(rawBase, "off") || strings.EqualFold(rawBase, "none") {
+		rawBase = ""
+	}
+	base := strings.TrimRight(rawBase, "/")
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -187,26 +197,32 @@ func New(cfg Config) *Client {
 		tok = discoverLocalJudgeHTTPToken(base)
 	}
 	c := &Client{
-		baseURL:           base,
-		bearerToken:       tok,
-		wallet:            cfg.Wallet,
-		keyRing:           cfg.KeyRing,
-		requirePolicyGate: cfg.RequirePolicyGate,
-		policyShard:       polShard,
-		httpClient:        hc,
+		baseURL:               base,
+		autoDiscoverCandidate: strings.TrimRight(strings.TrimSpace(cfg.AutoDiscoverCandidate), "/"),
+		network:               strings.ToLower(strings.TrimSpace(cfg.Network)),
+		timeout:               timeout,
+		bearerToken:           tok,
+		wallet:                cfg.Wallet,
+		keyRing:               cfg.KeyRing,
+		requirePolicyGate:     cfg.RequirePolicyGate,
+		policyShard:           polShard,
+		httpClient:            hc,
 	}
 	if cfg.Wallet != nil && base != "" {
 		c.authClient = authhttp.New(cfg.Wallet, authhttp.WithHttpClient(hc))
 	}
+	if base == "" && c.autoDiscoverCandidate != "" {
+		_ = c.resolveActiveBaseURL()
+	}
 	return c
 }
 
-func (c *Client) Configured() bool { return c != nil && c.baseURL != "" }
+func (c *Client) Configured() bool { return c != nil && c.resolveActiveBaseURL() != "" }
 func (c *Client) BaseURL() string {
 	if c == nil {
 		return ""
 	}
-	return c.baseURL
+	return c.resolveActiveBaseURL()
 }
 func (c *Client) PolicyGateEnabled() bool {
 	if c == nil {
@@ -242,25 +258,27 @@ func (c *Client) SetPolicyGate(enabled bool, policyShard string) (bool, string) 
 
 // Health probes the configured nektar Robot Judge endpoint without failing normal standalone workflows.
 func (c *Client) Health(ctx context.Context) HealthStatus {
-	if c == nil || c.baseURL == "" {
+	base := c.resolveActiveBaseURL()
+	if c == nil || base == "" {
 		return HealthStatus{Configured: false, Connected: false}
 	}
 	c.mu.RLock()
 	gate := c.requirePolicyGate
 	shard := c.policyShard
+	hc := c.httpClient
 	c.mu.RUnlock()
 	st := HealthStatus{
 		Configured:  true,
-		BaseURL:     c.baseURL,
+		BaseURL:     base,
 		PolicyGate:  gate,
 		PolicyShard: shard,
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/health", nil)
 	if err != nil {
 		st.Error = err.Error()
 		return st
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		st.Error = err.Error()
 		return st
@@ -296,7 +314,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 }
 
 func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, body any, extraHeaders map[string]string, out any) error {
-	if c == nil || c.baseURL == "" {
+	base := c.resolveActiveBaseURL()
+	if c == nil || base == "" {
 		return errors.New("judgebridge: nektar Robot Judge URL is not configured")
 	}
 	var bodyBytes []byte
@@ -307,16 +326,22 @@ func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, bod
 			return err
 		}
 	}
-	fullURL := c.baseURL + path
+	fullURL := base + path
+
+	c.mu.RLock()
+	ac := c.authClient
+	btok := c.bearerToken
+	hc := c.httpClient
+	c.mu.RUnlock()
 
 	var (
 		resp *http.Response
 		err  error
 	)
-	if c.authClient != nil && c.bearerToken == "" {
+	if ac != nil && btok == "" {
 		hdrs := map[string]string{"Content-Type": "application/json"}
 		maps.Copy(hdrs, extraHeaders)
-		resp, err = c.authClient.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
+		resp, err = ac.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
 			Method:  method,
 			Headers: hdrs,
 			Body:    bodyBytes,
@@ -334,10 +359,10 @@ func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, bod
 		for k, v := range extraHeaders {
 			req.Header.Set(k, v)
 		}
-		if c.bearerToken != "" {
-			req.Header.Set("Authorization", "Bearer "+c.bearerToken)
+		if btok != "" {
+			req.Header.Set("Authorization", "Bearer "+btok)
 		}
-		resp, err = c.httpClient.Do(req)
+		resp, err = hc.Do(req)
 	}
 	if err != nil {
 		return fmt.Errorf("judgebridge: %s %s: %w", method, path, err)

@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "0.1.0"
+var version = "1.0.0"
 
 type globalFlags struct {
 	dataDir          string
@@ -145,6 +145,8 @@ func run(args []string) error {
 		return cmdDemo(rest)
 	case "share":
 		return cmdShare(rest)
+	case "proof":
+		return cmdProof(rest)
 	case "adopt":
 		return cmdAdopt(rest)
 	case "recent", "today":

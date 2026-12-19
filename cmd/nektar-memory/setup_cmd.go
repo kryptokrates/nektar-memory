@@ -164,11 +164,12 @@ func cmdDown(args []string) error {
 // for every detected coding agent (Claude Code, Cursor, Codex, OpenBot, Hermes, Gemini, etc.).
 func cmdSetup(args []string) error {
 	var g globalFlags
-	var dryRun, noDaemon, asJSON bool
+	var dryRun, noDaemon, linkObsidian, asJSON bool
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview detected coding agents without modifying files")
 	fs.BoolVar(&noDaemon, "no-daemon", false, "Wire hooks and MCP configs without starting the background service")
+	fs.BoolVar(&linkObsidian, "link-obsidian", false, "Attach detected Obsidian vaults for live ACTIVE_RULES.md & > [!LOCK] sync")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -194,13 +195,29 @@ func cmdSetup(args []string) error {
 	}
 	results := dock.Apply(opts, fs.Args())
 
+	obsidianVaults := discoverObsidianVaults()
+	var linkedVaults []string
+	if linkObsidian && !dryRun && daemonRunning && len(obsidianVaults) > 0 {
+		for _, v := range obsidianVaults {
+			space := strings.ToLower(strings.TrimSpace(filepath.Base(v)))
+			if _, code, vErr := daemonDoJSON(ctx, g, http.MethodPost, "/v1/vaults/attach", map[string]any{
+				"path":  v,
+				"space": space,
+			}); vErr == nil && code == http.StatusOK {
+				linkedVaults = append(linkedVaults, v)
+			}
+		}
+	}
+
 	payload := map[string]any{
-		"ok":            true,
-		"dryRun":        dryRun,
-		"daemonUrl":     baseURL,
-		"daemonRunning": daemonRunning,
-		"daemonStarted": daemonStarted,
-		"clients":       results,
+		"ok":             true,
+		"dryRun":         dryRun,
+		"daemonUrl":      baseURL,
+		"daemonRunning":  daemonRunning,
+		"daemonStarted":  daemonStarted,
+		"clients":        results,
+		"obsidianVaults": obsidianVaults,
+		"linkedVaults":   linkedVaults,
 	}
 	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	if asJSON || !isTTY {
@@ -223,7 +240,7 @@ func cmdSetup(args []string) error {
 		}
 	}
 	if len(results) == 0 {
-		fmt.Println("  Coding agents      : none auto-detected yet (run 'nektar-memory setup claude cursor codex openbot')")
+		fmt.Println("  Coding agents      : none auto-detected yet (run 'nektar setup claude cursor codex openbot')")
 	} else {
 		fmt.Printf("  Connected agents   : %d wired with automatic work-proof hooks & secret guard\n", len(results))
 		for _, r := range results {
@@ -240,16 +257,19 @@ func cmdSetup(args []string) error {
 			fmt.Printf("    • %-16s (%s%s)\n", r.Label, state, extra)
 		}
 	}
-	obsidianVaults := discoverObsidianVaults()
 	if len(obsidianVaults) > 0 {
 		fmt.Printf("\n  Obsidian vaults    : %d detected\n", len(obsidianVaults))
 		for _, v := range obsidianVaults {
-			fmt.Printf("    • %s  →  nektar-memory watch %q\n", v, v)
+			if len(linkedVaults) > 0 {
+				fmt.Printf("    • %s  (linked · _nektar/ACTIVE_RULES.md live)\n", v)
+			} else {
+				fmt.Printf("    • %s  →  nektar setup --link-obsidian\n", v)
+			}
 		}
 	}
 	fmt.Println()
-	fmt.Println("  Try the 60-second two-agent demo : nektar-memory demo -open")
-	fmt.Println("  Share a secret-safe Proof Card   : nektar-memory share -open")
+	fmt.Println("  Try the 60-second live demo      : nektar demo -open")
+	fmt.Println("  Share a secret-safe Proof Card   : nektar share -open")
 	return nil
 }
 

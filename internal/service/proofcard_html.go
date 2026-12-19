@@ -2,15 +2,19 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"html"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/memengine"
 )
 
 var reEmbeddedArchiveScript = regexp.MustCompile(`(?s)<script[^>]*id=["']nektar-archive["'][^>]*>\s*([A-Za-z0-9+/=\r\n\t ]+?)\s*</script>`)
@@ -80,7 +84,7 @@ func FormatProofCardMarkdownSummary(res *ShareResult, cardFile string) string {
 	if signerShort != "" {
 		fmt.Fprintf(&sb, "- **Sealed:** `%s` · %s\n", signerShort, ts)
 	}
-	fmt.Fprintf(&sb, "- **Verify / Adopt offline:** `nektar-memory adopt %q`\n", filepath.Base(fileRef))
+	fmt.Fprintf(&sb, "- **Verify / Adopt offline:** `nektar adopt %q`\n", filepath.Base(fileRef))
 	return strings.TrimSpace(sb.String())
 }
 
@@ -120,8 +124,8 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 
 	defaultFile := DefaultProofCardFilename(res)
 	zipFile := strings.TrimSuffix(defaultFile, ".proof.html") + ".zip"
-	adoptCmd := fmt.Sprintf("nektar-memory adopt %q", defaultFile)
-	verifyCmd := fmt.Sprintf("nektar-memory verify %q", defaultFile)
+	adoptCmd := fmt.Sprintf("nektar adopt %q", defaultFile)
+	verifyCmd := fmt.Sprintf("nektar verify %q", defaultFile)
 	prMarkdown := FormatProofCardMarkdownSummary(res, defaultFile)
 
 	var stepsHTML strings.Builder
@@ -143,6 +147,48 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 		fmt.Fprintf(&privHTML, `<li>%s</li>`, html.EscapeString(p.Label))
 	}
 
+	whatDone := strings.TrimSpace(res.Outcome)
+	if whatDone == "" {
+		whatDone = strings.TrimSpace(res.Goal)
+	}
+	if whatDone == "" {
+		whatDone = res.Title
+	}
+	if firstLine, _, ok := strings.Cut(whatDone, "\n"); ok {
+		whatDone = strings.TrimSpace(firstLine)
+	}
+	if len(whatDone) > 130 {
+		whatDone = whatDone[:127] + "…"
+	}
+
+	sourcesDE := fmt.Sprintf("%d Quelle(n) geprüft · %d Datei(en) geändert", len(res.ResearchSteps), len(res.FilesModified))
+	sourcesEN := fmt.Sprintf("%d source(s) checked · %d file(s) modified", len(res.ResearchSteps), len(res.FilesModified))
+	if len(res.FilesModified) > 0 {
+		shownFiles := res.FilesModified
+		if len(shownFiles) > 2 {
+			shownFiles = shownFiles[:2]
+		}
+		sourcesDE += " (" + strings.Join(shownFiles, ", ") + ")"
+		sourcesEN += " (" + strings.Join(shownFiles, ", ") + ")"
+	}
+
+	var passedChecks []string
+	for _, v := range res.VerificationRuns {
+		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "(fail)") {
+			passedChecks = append(passedChecks, v)
+		}
+	}
+	resultDE := "Verifizierte Lösung gespeichert & sofort wiederverwendbar"
+	resultEN := "Verified solution saved & ready for instant reuse"
+	if len(passedChecks) > 0 {
+		resultDE = "✓ " + passedChecks[0]
+		resultEN = "✓ " + passedChecks[0]
+		if res.SavedStepsEst > 0 {
+			resultDE += fmt.Sprintf(" (~%d Suchschritte gespart)", res.SavedStepsEst)
+			resultEN += fmt.Sprintf(" (~%d steps saved on reuse)", res.SavedStepsEst)
+		}
+	}
+
 	page := fmt.Sprintf(`<!doctype html>
 <html lang="de">
 <head>
@@ -153,12 +199,17 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
   :root{--bg:#161312;--card:#221e1d;--deep:#110e0d;--line:rgba(246,241,231,.11);--ink:#f6f1e7;--ink2:#d8cfc2;--mut:#a3998d;--ok:#4ade80;--ok-bg:rgba(74,222,128,.11);--ok-line:rgba(74,222,128,.34);--amber:#f7991b;--bad:#f87171;--bad-bg:rgba(248,113,113,.12);--bad-line:rgba(248,113,113,.38)}
   *{box-sizing:border-box}
   body{margin:0;padding:32px 16px 48px;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;justify-content:center}
-  .card{width:100%%;max-width:700px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px;box-shadow:0 22px 54px rgba(0,0,0,.46)}
+  .card{width:100%%;max-width:720px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px;box-shadow:0 22px 54px rgba(0,0,0,.46)}
   .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .status{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;color:var(--ok)}
   .status.bad{color:var(--bad)}
   .lang-btn{background:transparent;color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer;font-size:13px}
-  h1{font-size:1.4rem;line-height:1.25;margin:0 0 18px;letter-spacing:-.025em}
+  h1{font-size:1.4rem;line-height:1.25;margin:0 0 16px;letter-spacing:-.025em}
+  .qgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+  @media(max-width:560px){.qgrid{grid-template-columns:1fr}}
+  .qbox{padding:11px 13px;border-radius:10px;background:var(--deep);border:1px solid var(--line)}
+  .qk{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--amber);margin-bottom:3px}
+  .qv{font-size:13.5px;color:var(--ink);line-height:1.4;word-break:break-word}
   .sec{padding:14px 0;border-top:1px solid var(--line)}
   .lbl{font-size:13px;font-weight:600;color:var(--mut);margin-bottom:8px}
   .pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
@@ -186,6 +237,25 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
     <button class="lang-btn" id="lang-toggle" type="button">DE / EN</button>
   </div>
   <h1>%s</h1>
+
+  <div class="qgrid">
+    <div class="qbox">
+      <div class="qk" data-en="1. What was done?" data-de="1. Was wurde getan?">1. Was wurde getan?</div>
+      <div class="qv">%s</div>
+    </div>
+    <div class="qbox">
+      <div class="qk" data-en="2. Sources &amp; files" data-de="2. Welche Quellen &amp; Dateien?">2. Welche Quellen &amp; Dateien?</div>
+      <div class="qv" data-en="%s" data-de="%s">%s</div>
+    </div>
+    <div class="qbox">
+      <div class="qk" data-en="3. Verified result" data-de="3. Welches Ergebnis?">3. Welches Ergebnis?</div>
+      <div class="qv" data-en="%s" data-de="%s">%s</div>
+    </div>
+    <div class="qbox">
+      <div class="qk" data-en="4. When anchored?" data-de="4. Wann verankert?">4. Wann verankert?</div>
+      <div class="qv" data-en="%s · %s" data-de="%s · %s">%s · %s</div>
+    </div>
+  </div>
 
   <section class="sec">
     <div class="lbl" data-en="Work done and evidence" data-de="Erledigte Arbeit &amp; Belege">Erledigte Arbeit &amp; Belege</div>
@@ -332,6 +402,12 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 </html>`,
 		html.EscapeString(res.Title),
 		html.EscapeString(res.Title),
+		html.EscapeString(whatDone),
+		html.EscapeString(sourcesEN), html.EscapeString(sourcesDE), html.EscapeString(sourcesDE),
+		html.EscapeString(resultEN), html.EscapeString(resultDE), html.EscapeString(resultDE),
+		html.EscapeString(anchorLabelEN), html.EscapeString(ts),
+		html.EscapeString(anchorLabelDE), html.EscapeString(ts),
+		html.EscapeString(anchorLabelDE), html.EscapeString(ts),
 		stepsHTML.String(),
 		html.EscapeString(cleanMD),
 		privHTML.String(),
@@ -388,4 +464,71 @@ func DefaultProofCardFilename(res *ShareResult) string {
 		return "agent-work.proof.html"
 	}
 	return maskPreviewFilename(res.Title) + ".proof.html"
+}
+
+// ResolveLatestAutoProofCardPath returns an existing auto-generated `latest.proof.html` path
+// for cwd (checking `<gitRoot>/.git/nektar/latest.proof.html` first, then `<dataDir>/proofs/latest.proof.html`).
+func ResolveLatestAutoProofCardPath(cwd, dataDir string) string {
+	if strings.TrimSpace(cwd) != "" {
+		if root := memengine.FindProjectRoot(cwd); root != "" {
+			cand := filepath.Join(root, ".git", "nektar", "latest.proof.html")
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				return cand
+			}
+		}
+	}
+	if strings.TrimSpace(dataDir) != "" {
+		cand := filepath.Join(dataDir, "proofs", "latest.proof.html")
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
+
+// WriteLatestAutoProofCard automatically generates a secret-scrubbed `.proof.html` Proof Card
+// whenever an agent work session passes the quality gate, writing it inside `.git/nektar/latest.proof.html`
+// (so `git status` stays 100% clean) and `<dataDir>/proofs/latest.proof.html` for 1-click viewing.
+func (a *App) WriteLatestAutoProofCard(ctx context.Context, space, sessionID, cwd string) string {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	res, err := a.Share(ctx, ShareRequest{
+		Space:          space,
+		SessionID:      sessionID,
+		CWD:            cwd,
+		HarvestSecrets: true,
+	})
+	if err != nil || res == nil {
+		return ""
+	}
+	cardHTML := RenderStandaloneProofCardHTML(res)
+	if len(cardHTML) == 0 {
+		return ""
+	}
+	var primaryPath string
+	if strings.TrimSpace(cwd) != "" {
+		if root := memengine.FindProjectRoot(cwd); root != "" {
+			gitDir := filepath.Join(root, ".git")
+			if st, gErr := os.Stat(gitDir); gErr == nil && st.IsDir() {
+				dir := filepath.Join(gitDir, "nektar")
+				if os.MkdirAll(dir, 0o700) == nil {
+					dst := filepath.Join(dir, "latest.proof.html")
+					if os.WriteFile(dst, cardHTML, 0o600) == nil {
+						primaryPath = dst
+					}
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(a.DataDir) != "" {
+		dir := filepath.Join(a.DataDir, "proofs")
+		if os.MkdirAll(dir, 0o700) == nil {
+			dst := filepath.Join(dir, "latest.proof.html")
+			if os.WriteFile(dst, cardHTML, 0o600) == nil && primaryPath == "" {
+				primaryPath = dst
+			}
+		}
+	}
+	return primaryPath
 }
