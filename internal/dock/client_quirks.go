@@ -573,3 +573,8 @@ func computeClientHealth(c ClientStatus) string {
 	}
 	return "configured"
 }
+
+// RecomputeClientHealth updates Health after live runtime signal fields (LastSeenAt, Calls) are merged.
+func RecomputeClientHealth(c ClientStatus) string {
+	return computeClientHealth(c)
+}

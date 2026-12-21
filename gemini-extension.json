@@ -1,6 +1,6 @@
 {
   "name": "nektar-memory",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Encrypted, Git-versioned agent memory with Git worktree unification, zero-token verify-before-stop & TDD gates, and offline Proof Cards.",
   "contextFileName": "skills/nektar-memory/SKILL.md",
   "mcpServers": {

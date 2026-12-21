@@ -27,6 +27,8 @@ No cloud database. No account. No wallet required.
 
 ---
 
+Something not working? See **[docs/GUIDE.md](https://github.com/kryptokrates/nektar/blob/master/docs/GUIDE.md)**.
+
 ## Start in 60 Seconds
 
 ```sh

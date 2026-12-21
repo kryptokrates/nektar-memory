@@ -22,6 +22,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
@@ -509,9 +510,24 @@ func (s *Server) handleAccessLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"entries": logs})
 }
 
-func (s *Server) handleDockClients(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleDockClients(w http.ResponseWriter, r *http.Request) {
 	home, _ := os.UserHomeDir()
 	statuses := dock.DetectAll(home)
+	if s.App != nil && s.App.Index != nil {
+		if sigs, err := s.App.Index.ClientSignals(r.Context()); err == nil && len(sigs) > 0 {
+			byID := make(map[string]memindex.ClientSignal, len(sigs))
+			for _, sig := range sigs {
+				byID[sig.Client] = sig
+			}
+			for i := range statuses {
+				if sig, ok := byID[statuses[i].ID]; ok {
+					statuses[i].LastSeenAt = sig.LastSeenAt
+					statuses[i].Calls = sig.Sessions
+					statuses[i].Health = dock.RecomputeClientHealth(statuses[i])
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"clients": statuses})
 }
 
