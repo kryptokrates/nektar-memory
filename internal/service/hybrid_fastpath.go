@@ -14,6 +14,7 @@ type branchMainFilter struct {
 	blobs        map[string]bool
 	pathSHA      map[string]bool
 	ancestrySeqs map[int64]bool
+	superseded   map[int64]int64
 	hasTree      bool
 }
 
@@ -33,7 +34,8 @@ func (a *App) tryOpenFastPathHit(
 	}
 	if bf.hasTree {
 		inTree := (rec.BlobHash != "" && bf.blobs[rec.BlobHash]) ||
-			(rec.Path != "" && rec.ContentSHA256 != "" && bf.pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)])
+			(rec.Path != "" && rec.ContentSHA256 != "" && bf.pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)]) ||
+			(strings.Contains(rec.Path, "#slot_") && bf.ancestrySeqs[rec.Seq])
 		if !inTree {
 			return memengine.RecalledFragment{}, false
 		}
@@ -41,7 +43,11 @@ func (a *App) tryOpenFastPathHit(
 	if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
 		return memengine.RecalledFragment{}, false
 	}
-	if supSeq, sErr := a.DB.SupersededBy(rec.Shard, rec.Seq); sErr == nil && supSeq > 0 {
+	supSeq := bf.superseded[rec.Seq]
+	if supSeq == 0 {
+		supSeq, _ = a.DB.SupersededBy(rec.Shard, rec.Seq)
+	}
+	if supSeq > 0 {
 		if !bf.hasTree || len(bf.ancestrySeqs) == 0 || bf.ancestrySeqs[supSeq] {
 			return memengine.RecalledFragment{}, false
 		}
@@ -101,7 +107,8 @@ func (a *App) recallHybridFastPath(
 			return bf
 		}
 		blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, "main")
-		bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, hasTree: hasTree}
+		sup := a.Engine.CollectSupersededSeqs(sh)
+		bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, superseded: sup, hasTree: hasTree}
 		branchFilters[sh] = bf
 		return bf
 	}

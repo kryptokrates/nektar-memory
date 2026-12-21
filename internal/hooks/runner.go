@@ -114,7 +114,7 @@ func (b *InProcessBackend) ClientPolicy(_ context.Context, clientID string) (boo
 	if b != nil && b.PolicyLookup != nil {
 		return b.PolicyLookup(clientID)
 	}
-	return false, false, nil
+	return false, true, nil
 }
 
 func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*PrefetchResponse, error) {
@@ -345,11 +345,11 @@ func (d *DaemonHTTPBackend) doJSON(ctx context.Context, clientID, method, path s
 
 func (d *DaemonHTTPBackend) ClientPolicy(ctx context.Context, clientID string) (bool, bool, func(string) bool) {
 	if d == nil || d.BaseURL == "" || d.OperatorTk == "" {
-		return false, false, nil
+		return false, true, nil
 	}
 	raw, code, err := d.doJSON(ctx, clientID, http.MethodGet, "/v1/dock/grants", true, nil)
 	if err != nil || code != http.StatusOK {
-		return false, false, nil
+		return false, true, nil
 	}
 	var parsed struct {
 		Grants map[string]struct {
@@ -358,11 +358,11 @@ func (d *DaemonHTTPBackend) ClientPolicy(ctx context.Context, clientID string) (
 		} `json:"grants"`
 	}
 	if json.Unmarshal(raw, &parsed) != nil {
-		return false, false, nil
+		return false, true, nil
 	}
 	g, ok := parsed.Grants[core.NormalizeDockClientID(clientID)]
 	if !ok {
-		return false, false, nil
+		return false, true, nil
 	}
 	return g.Paused, g.GuardSecrets, nil
 }
@@ -381,6 +381,7 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 			"cwd":           cwd,
 			"activeFiles":   activeFiles,
 			"limit":         limit,
+			"includeGraph":  true,
 			"excludeStale":  true,
 			"annotateDrift": true,
 		})
@@ -607,6 +608,21 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 		}
 		tCtx, tCancel := context.WithTimeout(ctx, DefaultPostHookTimeout)
 		defer tCancel()
+		if dirs := extract.ExtractDirectives(e.Prompt, space); len(dirs) > 0 {
+			_, _ = b.SaveDirectives(tCtx, clientID, sessionID, dirs, "")
+		}
+		if goal := strings.TrimSpace(string(cleanPrompt)); goal != "" {
+			if len(goal) > 240 {
+				goal = goal[:237] + "..."
+			}
+			_ = b.CaptureSession(tCtx, memindex.SessionCapsule{
+				SessionID:  sessionID,
+				Client:     clientID,
+				Space:      space,
+				CWD:        cwd,
+				PromptGoal: goal,
+			})
+		}
 		_, _ = b.AppendTrace(tCtx, memory.AppendTraceInput{
 			Space:          space,
 			SessionID:      sessionID,

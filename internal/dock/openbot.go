@@ -105,9 +105,10 @@ func dockOpenBot(home, exePath, liveURL string, opts Options) ApplyResult {
 	}
 	// Wire zero-config per-agent `.mcp.json` and Claude-compatible lifecycle hooks inside every
 	// ~/OpenBot/Agents/<name> workspace (without mutating OpenBot's read-only event-sourced openbot.db).
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	for _, agentDir := range discoverOpenBotAgentDirs(home) {
 		mcpPath := filepath.Join(agentDir, ".mcp.json")
-		entry := map[string]any{"command": exePath, "args": mcpCommandArgsForClient(opts.EnableMarket, "openbot")}
+		entry := map[string]any{"command": mcpExe, "args": mcpCommandArgsForClient(opts.EnableMarket, "openbot")}
 		if mCh, mErr := MergeOrRemoveJSONEntry(mcpPath, "mcpServers", "nektar", entry, opts.Dry, opts.Uninstall); mErr == nil {
 			if mCh {
 				res.Changed = true

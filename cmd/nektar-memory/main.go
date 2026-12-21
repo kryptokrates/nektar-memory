@@ -27,7 +27,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "1.0.0"
+var version = "1.0.3"
 
 type globalFlags struct {
 	dataDir          string
@@ -93,6 +93,9 @@ func main() {
 		return
 	}
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		fmt.Fprintf(os.Stderr, "nektar-memory: %v\n", err)
 		os.Exit(1)
 	}

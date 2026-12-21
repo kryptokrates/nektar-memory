@@ -35,6 +35,7 @@ type plannedFileOp struct {
 	rawTreeBytes  []byte
 	shattered     *materialize.ShatteredDoc
 	redactions    int
+	priorNoteSeq  int64
 	modelOverride string
 	sourceTag     string
 }
@@ -123,6 +124,7 @@ func planScannedItem(
 		rawTreeBytes: shPlan.treeBytes,
 		shattered:    shPlan.doc,
 		redactions:   shPlan.redactions,
+		priorNoteSeq: shPlan.priorNoteSeq,
 		sourceTag:    "ingest:utf8:" + shortSHA(item.ContentSHA256),
 	}, nil, false
 }
@@ -330,7 +332,7 @@ func (s *Service) executeIngestPlan(
 			continue
 		}
 
-		oldSeqs := collectPriorSeqs(op.normPath, prev, activeByPath)
+		oldSeqs := collectPriorSeqs(op.normPath, prev, activeByPath, op.priorNoteSeq)
 		refines := buildSupersedesEdges(repo, oldSeqs)
 		fileInputs, lockSeqs, prepErr := s.prepareOpInputs(ctx, commitFileChunksSpec{
 			req: req, repo: repo, branch: branch, class: cls, distill: distilled, op: op, refines: refines,
@@ -427,11 +429,15 @@ func (s *Service) collectActiveSeqsByPath(repo string) map[string][]int64 {
 			continue
 		}
 		out[f.Path] = append(out[f.Path], f.Seq)
+		if idx := strings.IndexByte(f.Path, '#'); idx > 0 {
+			base := f.Path[:idx]
+			out[base] = append(out[base], f.Seq)
+		}
 	}
 	return out
 }
 
-func collectPriorSeqs(normPath string, prev ingestedFileState, activeByPath map[string][]int64) []int64 {
+func collectPriorSeqs(normPath string, prev ingestedFileState, activeByPath map[string][]int64, extraSeqs ...int64) []int64 {
 	seen := make(map[int64]bool)
 	var out []int64
 	for _, seq := range prev.FragmentSeqs {
@@ -441,6 +447,12 @@ func collectPriorSeqs(normPath string, prev ingestedFileState, activeByPath map[
 		}
 	}
 	for _, seq := range activeByPath[normPath] {
+		if seq > 0 && !seen[seq] {
+			seen[seq] = true
+			out = append(out, seq)
+		}
+	}
+	for _, seq := range extraSeqs {
 		if seq > 0 && !seen[seq] {
 			seen[seq] = true
 			out = append(out, seq)

@@ -47,6 +47,16 @@ func resolveLocalDaemonToken(dataDir string) string {
 // coding sessions execute hooks in <20 ms over HTTP without opening SQLite or chain ports, falling back
 // cleanly to InProcessBackend when no daemon is running.
 func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []string) error {
+	if len(runnerArgs) > 0 && strings.EqualFold(runnerArgs[0], "verify-receipt") {
+		// Codex legacy `notify` argv invocation (`hook verify-receipt --codex <json>`): accept gracefully without reading stdin.
+		return nil
+	}
+	isCodex := false
+	for _, a := range runnerArgs {
+		if strings.Contains(strings.ToLower(a), "codex") {
+			isCodex = true
+		}
+	}
 	if len(runnerArgs) > 0 && strings.HasPrefix(runnerArgs[0], "-") {
 		runnerArgs = append([]string{"run"}, runnerArgs...)
 	}
@@ -68,11 +78,11 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 	}
 	app, err := openApp(ctx, g)
 	if err != nil {
-		// Fail-open (matching DeclarativeHookManifest FailOpen): if the local daemon is stopped
-		// and in-process open fails (e.g. desktop wallet unreachable or DB lock), emit an empty
-		// JSON no-op and exit 0 so host agents (OpenBot, Claude Code, Codex, Cursor) never drop
-		// or swallow an assistant turn.
-		_, _ = fmt.Fprintln(os.Stdout, "{}")
+		// Fail-open (matching DeclarativeHookManifest FailOpen): Codex requires empty stdout when
+		// no decision fields are valid; other JSON hook hosts accept `{}`.
+		if !isCodex {
+			_, _ = fmt.Fprintln(os.Stdout, "{}")
+		}
 		return nil
 	}
 	defer func() { _ = app.Close() }()

@@ -81,12 +81,17 @@ func resolveOrCreateAuthToken(app *service.App) string {
 	return tok
 }
 
-// isExplicitlyAllowedOrigin reports whether origin is opted in via NEKTAR_ALLOWED_ORIGINS
-// (comma-separated, e.g. for optional local desktop/editor plugins). Empty by default.
+// isExplicitlyAllowedOrigin reports whether origin is a local desktop plugin scheme (`app://*` or
+// `capacitor://localhost`, which browsers forbid web pages from forging and which still require local
+// Bearer token authentication) or is explicitly opted in via NEKTAR_ALLOWED_ORIGINS.
 func isExplicitlyAllowedOrigin(origin string) bool {
 	orig := strings.TrimSpace(origin)
 	if orig == "" {
 		return false
+	}
+	low := strings.ToLower(orig)
+	if strings.HasPrefix(low, "app://") || low == "capacitor://localhost" {
+		return true
 	}
 	raw := strings.TrimSpace(os.Getenv("NEKTAR_ALLOWED_ORIGINS"))
 	if raw == "" {
@@ -190,6 +195,7 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("/mcp", mcpHandler)
 
 	s.mux.HandleFunc("GET /v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /v1/dock/grants", s.handleDockGrants)
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /v1/spaces", s.handleListSpaces)
@@ -304,6 +310,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]any{"ok": false, "error": err.Error()})
+}
+
+func (s *Server) handleDockGrants(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": map[string]any{}})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

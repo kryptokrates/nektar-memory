@@ -49,16 +49,81 @@ type ClassifiedWorkStep struct {
 	Command string
 }
 
+// FlexShellCommand unmarshals either a plain JSON string (`"go test ./..."`) or a Codex shell argv
+// array (`["bash", "-lc", "go test ./..."]` / `["powershell", "-Command", "..."]`), unwrapping outer shell launchers.
+type FlexShellCommand string
+
+func (fc *FlexShellCommand) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*fc = ""
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		*fc = FlexShellCommand(strings.TrimSpace(s))
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `[`) {
+		var arr []string
+		if err := json.Unmarshal(data, &arr); err == nil {
+			*fc = FlexShellCommand(UnwrapShellArgv(arr))
+			return nil
+		}
+		var anyArr []any
+		if err := json.Unmarshal(data, &anyArr); err == nil {
+			parts := make([]string, 0, len(anyArr))
+			for _, v := range anyArr {
+				if s, ok := v.(string); ok && s != "" {
+					parts = append(parts, s)
+				}
+			}
+			*fc = FlexShellCommand(UnwrapShellArgv(parts))
+			return nil
+		}
+	}
+	*fc = ""
+	return nil
+}
+
+// UnwrapShellArgv strips standard shell wrapper prefixes (`bash -lc`, `sh -c`, `cmd /c`, `powershell -Command`)
+// from an argv array so downstream verification/research/PR detectors see the inner command cleanly.
+func UnwrapShellArgv(parts []string) string {
+	if len(parts) >= 3 {
+		bin := strings.ToLower(filepath.Base(strings.ReplaceAll(parts[0], `\`, "/")))
+		bin = strings.TrimSuffix(bin, ".exe")
+		flag1 := strings.ToLower(strings.TrimSpace(parts[1]))
+		switch bin {
+		case "bash", "sh", "zsh", "dash", "ksh":
+			if flag1 == "-c" || flag1 == "-lc" || flag1 == "-ic" {
+				return strings.TrimSpace(strings.Join(parts[2:], " "))
+			}
+		case "cmd":
+			if flag1 == "/c" || flag1 == "/k" {
+				return strings.TrimSpace(strings.Join(parts[2:], " "))
+			}
+		case "powershell", "pwsh":
+			if flag1 == "-command" || flag1 == "-c" {
+				return strings.TrimSpace(strings.Join(parts[2:], " "))
+			}
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
 type rawToolArgs struct {
-	FilePath    string `json:"file_path"`
-	Path        string `json:"path"`
-	TargetFile  string `json:"target_file"`
-	Pattern     string `json:"pattern"`
-	Query       string `json:"query"`
-	URL         string `json:"url"`
-	Command     string `json:"command"`
-	Cmd         string `json:"cmd"`
-	CommandLine string `json:"CommandLine"`
+	FilePath    string           `json:"file_path"`
+	Path        string           `json:"path"`
+	TargetFile  string           `json:"target_file"`
+	Pattern     string           `json:"pattern"`
+	Query       string           `json:"query"`
+	URL         string           `json:"url"`
+	Command     FlexShellCommand `json:"command"`
+	Cmd         FlexShellCommand `json:"cmd"`
+	CommandLine FlexShellCommand `json:"CommandLine"`
 	OldString   string `json:"old_string"`
 	NewString   string `json:"new_string"`
 	OldStr      string `json:"old_str"`
@@ -227,10 +292,10 @@ func ClassifyToolStep(cwd, toolName string, inputJSON, outputBytes []byte, isErr
 	lowTool := strings.ToLower(strings.TrimSpace(toolName))
 	rawFile := firstNonEmptyField(args.FilePath, args.Path, args.TargetFile)
 	if rawFile == "" && isEditToolName(lowTool) {
-		rawFile = extractApplyPatchFile(firstNonEmptyField(args.Patch, args.Input, args.Command, string(inputJSON)))
+		rawFile = extractApplyPatchFile(firstNonEmptyField(args.Patch, args.Input, string(args.Command), string(inputJSON)))
 	}
 	relFile := SanitizeHomePaths(normalizeWorkspaceRelPath(cwd, rawFile), cwd)
-	cmd := SanitizeHomePaths(scrubSessionField(firstNonEmptyField(args.Command, args.Cmd, args.CommandLine), 100), cwd)
+	cmd := SanitizeHomePaths(scrubSessionField(firstNonEmptyField(string(args.Command), string(args.Cmd), string(args.CommandLine)), 100), cwd)
 	hasMutationBody := firstNonEmptyField(args.NewString, args.NewStr, args.Replacement, args.Content, args.FileText, args.Patch) != ""
 
 	// 1. Explicit edit/patch tools (e.g. Codex `apply_patch` which carries patch text in `command`/`input`).

@@ -124,8 +124,8 @@ func (c *Client) resolveActiveBaseURL() string {
 		return ""
 	}
 	c.baseURL = strings.TrimRight(cand, "/")
-	if c.bearerToken == "" && c.network != "memory" {
-		c.bearerToken = discoverLocalJudgeHTTPToken(c.baseURL)
+	if c.bearerToken == "" {
+		c.bearerToken = discoverLocalJudgeHTTPToken(c.baseURL, c.network)
 	}
 	c.httpClient = &http.Client{Timeout: c.timeout}
 	if c.wallet != nil {

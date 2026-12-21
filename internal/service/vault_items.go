@@ -93,50 +93,36 @@ func (a *App) resolveLockedSpaces(ctx context.Context, space string) ([]string, 
 	return spaces, nil
 }
 
-func (a *App) lockedItemsInSpace(ctx context.Context, sp string) []LockedVaultItem {
-	recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
-		Shard:                sp,
-		Branch:               "main",
-		Limit:                200,
-		AllowUnanchoredDraft: true,
-		Principal:            memengine.OwnerPrincipal(),
-	})
-	if err != nil {
+func (a *App) lockedItemsInSpace(_ context.Context, sp string) []LockedVaultItem {
+	if a.DB == nil {
 		return nil
 	}
+	frags, err := a.DB.ListFragments(sp)
+	if err != nil || len(frags) == 0 {
+		return nil
+	}
+	sup := a.Engine.CollectSupersededSeqs(sp)
 	out := make([]LockedVaultItem, 0)
-	for _, item := range recalled {
-		if item.Level < memengine.LockedNoteLevel {
+	for _, rec := range frags {
+		if rec.Forgotten || rec.Level < memengine.LockedNoteLevel || rec.Class == "retraction" || sup[rec.Seq] > 0 {
 			continue
 		}
-		ehShort, createdAt := a.fragmentEHAndTime(sp, item.Seq, item.CreatedAt)
+		ehShort := ""
+		if len(rec.Ciphertext) > 0 {
+			eh := strings.ToLower(core.ToHex(core.ComputeEH(rec.Ciphertext)))
+			if len(eh) > 8 {
+				ehShort = eh[:8]
+			}
+		}
 		out = append(out, LockedVaultItem{
 			Space:     sp,
-			Seq:       item.Seq,
-			Path:      item.Path,
+			Seq:       rec.Seq,
+			Path:      rec.Path,
 			EHShort:   ehShort,
-			CreatedAt: createdAt,
+			CreatedAt: rec.CreatedAt,
 		})
 	}
 	return out
-}
-
-func (a *App) fragmentEHAndTime(sp string, seq, fallbackTime int64) (string, int64) {
-	rec, err := a.DB.GetFragment(sp, seq)
-	if err != nil {
-		return "", fallbackTime
-	}
-	ehShort := ""
-	if len(rec.Ciphertext) > 0 {
-		eh := strings.ToLower(core.ToHex(core.ComputeEH(rec.Ciphertext)))
-		if len(eh) > 8 {
-			ehShort = eh[:8]
-		}
-	}
-	if fallbackTime == 0 {
-		fallbackTime = rec.CreatedAt
-	}
-	return ehShort, fallbackTime
 }
 
 // ReadLockedItem decrypts a single Level-80 locked item for the local owner and locates any matching disk stub.

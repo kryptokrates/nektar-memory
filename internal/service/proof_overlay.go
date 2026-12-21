@@ -151,27 +151,35 @@ func (a *App) ComputeNoteProofOverlay(ctx context.Context, space, relPath, conte
 
 func (a *App) loadCommittedSectionsMap(ctx context.Context, space, relPath string) map[string]committedSectionInfo {
 	out := make(map[string]committedSectionInfo)
-	items, err := a.Engine.Recall(ctx, memengine.RecallInput{
-		Shard:                space,
-		Branch:               "main",
-		Limit:                400,
-		AllowUnanchoredDraft: true,
-		Principal:            memengine.OwnerPrincipal(),
-	})
+	frags, err := a.DB.ListFragments(space)
 	if err != nil {
 		return out
 	}
 	prefix := strings.ToLower(relPath) + "#"
 	exact := strings.ToLower(relPath)
-	for _, it := range items {
-		if it.Level >= memengine.LockedNoteLevel || it.Class == materialize.DocSpineClass {
+	for _, rec := range frags {
+		if rec.Forgotten || rec.Level >= memengine.LockedNoteLevel || rec.Class == materialize.DocSpineClass || rec.Class == "retraction" {
 			continue
 		}
-		pLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(it.Path, "\\", "/"), "/"))
+		pLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(rec.Path, "\\", "/"), "/"))
 		if pLow != exact && !strings.HasPrefix(pLow, prefix) {
 			continue
 		}
-		info := a.buildCommittedSectionInfo(space, it)
+		plain, ok := a.Engine.OpenLocalFragmentPreview(ctx, rec)
+		if !ok {
+			continue
+		}
+		info := committedSectionInfo{
+			seq:        rec.Seq,
+			textSHA:    normalizedSectionSHA(plain),
+			hdp:        rec.HDP,
+			leaf:       rec.Leaf,
+			commitHash: rec.CommitHash,
+			anchorTxID: rec.AnchorTxID,
+			batchN:     rec.BatchN,
+			createdAt:  rec.CreatedAt,
+			finality:   fragmentFinality(rec.AnchorTxID, rec.BatchN),
+		}
 		if prev, exists := out[pLow]; !exists || info.seq > prev.seq {
 			out[pLow] = info
 		}
@@ -197,29 +205,6 @@ func slotSectionAliasKey(exact, prefix, pLow string) string {
 		slug = "document"
 	}
 	return prefix + slug
-}
-
-func (a *App) buildCommittedSectionInfo(space string, it memengine.RecalledFragment) committedSectionInfo {
-	info := committedSectionInfo{
-		seq:       it.Seq,
-		textSHA:   normalizedSectionSHA(it.Text),
-		createdAt: it.CreatedAt,
-		finality:  "local_signed",
-	}
-	rec, err := a.DB.GetFragment(space, it.Seq)
-	if err != nil {
-		return info
-	}
-	info.hdp = rec.HDP
-	info.leaf = rec.Leaf
-	info.commitHash = rec.CommitHash
-	info.anchorTxID = rec.AnchorTxID
-	info.batchN = rec.BatchN
-	if rec.CreatedAt > 0 {
-		info.createdAt = rec.CreatedAt
-	}
-	info.finality = fragmentFinality(rec.AnchorTxID, rec.BatchN)
-	return info
 }
 
 func fragmentFinality(anchorTxID string, batchN int64) string {

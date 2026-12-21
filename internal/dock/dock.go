@@ -344,14 +344,27 @@ func mcpCommandArgsForClient(enableMarket bool, clientID string) []string {
 	return args
 }
 
-func entryPayload(t TargetSpec, exePath, mcpURL, tok string, enableMarket bool) any {
-	mcpArgs := mcpCommandArgsForClient(enableMarket, t.ID)
-	clientTok := core.DeriveClientDockToken(tok, t.ID)
+func resolveMCPBridgeCommand(home, exePath string, pinExe bool) string {
+	if over := strings.TrimSpace(os.Getenv("NEKTAR_MCP_BRIDGE_EXE")); over != "" && fileExists(over) {
+		if !pinExe && isRealUserHome(home) {
+			if looked, err := exec.LookPath("nektar"); err == nil && pathsEqual(looked, over) {
+				return "nektar"
+			}
+		}
+		return over
+	}
+	return exePath
+}
+
+func entryPayload(home string, t TargetSpec, exePath, mcpURL string, opts Options) any {
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
+	mcpArgs := mcpCommandArgsForClient(opts.EnableMarket, t.ID)
+	clientTok := core.DeriveClientDockToken(opts.Token, t.ID)
 	switch t.Mode {
 	case "vscode":
-		return map[string]any{"type": "stdio", "command": exePath, "args": mcpArgs}
+		return map[string]any{"type": "stdio", "command": mcpExe, "args": mcpArgs}
 	case "opencode":
-		cmd := append([]string{exePath}, mcpArgs...)
+		cmd := append([]string{mcpExe}, mcpArgs...)
 		return map[string]any{"type": "local", "command": cmd, "enabled": true}
 	case "http":
 		e := map[string]any{"type": "http", "url": mcpURL}
@@ -366,7 +379,7 @@ func entryPayload(t TargetSpec, exePath, mcpURL, tok string, enableMarket bool) 
 		}
 		return e
 	default:
-		return map[string]any{"command": exePath, "args": mcpArgs}
+		return map[string]any{"command": mcpExe, "args": mcpArgs}
 	}
 }
 
@@ -518,7 +531,7 @@ func applySpec(home, exePath, liveURL, mcpURL string, t TargetSpec, opts Options
 
 func applyJSONTarget(home, exePath, mcpURL string, t TargetSpec, opts Options) ApplyResult {
 	res := ApplyResult{Client: t.ID, Label: t.Label, Level: t.Tier, Files: []string{t.Path}}
-	entry := entryPayload(t, exePath, mcpURL, opts.Token, opts.EnableMarket)
+	entry := entryPayload(home, t, exePath, mcpURL, opts)
 	changed, mErr := MergeOrRemoveJSONEntry(t.Path, t.RootKey, "nektar", entry, opts.Dry, opts.Uninstall)
 	if mErr != nil {
 		res.Error = mErr.Error()
@@ -672,7 +685,8 @@ func applyCodexTarget(codexDir, exePath string, opts Options) ApplyResult {
 	if !opts.Uninstall && !opts.DisableHooks && hErr == nil {
 		trustBlock = buildCodexHooksTrustBlock(hooksPath, exePath, groupIndices)
 	}
-	changed, notifyNote, cErr := wireCodexToml(cfg, exePath, trustBlock, opts)
+	mcpExe := resolveMCPBridgeCommand(filepath.Dir(codexDir), exePath, opts.PinExe)
+	changed, notifyNote, cErr := wireCodexToml(cfg, mcpExe, exePath, trustBlock, opts)
 	if cErr != nil {
 		r.Error = cErr.Error()
 		r.Notes = append(r.Notes, "error: "+cErr.Error())

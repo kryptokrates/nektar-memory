@@ -80,19 +80,19 @@ func TestProofOverlayAndObsidianHeadlessAPI(t *testing.T) {
 		t.Fatalf("stub parse failed: %+v", plan.LockedStubs)
 	}
 
-	// 3a. Without NEKTAR_ALLOWED_ORIGINS opt-in, external app origins are rejected (zero hardcoded vendor trust).
+	// 3a. Non-app:// extension/web origins are rejected by default unless listed in NEKTAR_ALLOWED_ORIGINS.
 	reqDefaultDeny := httptest.NewRequest(http.MethodPost, "/v1/vault/items/list", strings.NewReader(`{}`))
-	reqDefaultDeny.Header.Set("Origin", "app://obsidian.md")
+	reqDefaultDeny.Header.Set("Origin", "chrome-extension://unlisted-ext")
 	reqDefaultDeny.Header.Set("Sec-Fetch-Site", "cross-site")
 	reqDefaultDeny.Header.Set("Authorization", "Bearer "+srv.AuthToken)
 	recDefaultDeny := httptest.NewRecorder()
 	srv.ServeHTTP(recDefaultDeny, reqDefaultDeny)
 	if recDefaultDeny.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for unconfigured plugin origin, got %d", recDefaultDeny.Code)
+		t.Fatalf("expected 403 for unconfigured extension origin, got %d", recDefaultDeny.Code)
 	}
 
-	// 3b. Unauthenticated request from an explicitly opted-in plugin origin must still fail closed (401).
-	t.Setenv("NEKTAR_ALLOWED_ORIGINS", "app://obsidian.md")
+	// 3b. Local desktop app:// origins work out of the box (zero env-var friction) when authenticated,
+	// and MUST still fail closed (401) without a valid Bearer token.
 	reqNoAuth := httptest.NewRequest(http.MethodPost, "/v1/vault/items/read", strings.NewReader(`{"space":"alpen-ov","seq":1}`))
 	reqNoAuth.Header.Set("Origin", "app://obsidian.md")
 	reqNoAuth.Header.Set("Sec-Fetch-Site", "cross-site")

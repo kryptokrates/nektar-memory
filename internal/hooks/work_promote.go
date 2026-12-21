@@ -58,7 +58,7 @@ func buildStepSessionCapsule(
 		Tools: []extract.SessionToolActivity{{
 			ToolName: toolName,
 			FilePath: firstNonEmptyStr(tin.FilePath, tin.Path, tin.TargetFile),
-			Command:  tin.Command,
+			Command:  string(tin.Command),
 			Summary:  cleanSummary,
 		}},
 	})

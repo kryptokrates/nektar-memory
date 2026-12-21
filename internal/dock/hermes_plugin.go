@@ -3,6 +3,7 @@ package dock
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -156,7 +157,7 @@ def _format_context(notes: list[dict[str, Any]]) -> tuple[str, list[dict[str, st
         "[Nektar Memory — verified local notes; recorded != objective truth. "
         "BLOCKQUOTE MEMORY RULE: Put ALL facts, explanations, and saved sources/URLs taken from the "
         "Nektar notes below inside a clean Markdown blockquote (prefix every line with '> '), starting "
-        "with a short header line like '> **Aus deinem Nektar-Gedächtnis:**'. Keep any extra general "
+        "with a short header line like '> **From your Nektar Memory:**'. Keep any extra general "
         "model knowledge OUTSIDE the blockquote as normal text so the user sees at a glance what came "
         "from Nektar. Do NOT add inline [N1] tags and do NOT fabricate commit hashes — the plugin "
         "appends the verified Nektar proof line automatically:]"
@@ -226,8 +227,11 @@ def on_transform_llm_output(**kwargs: Any) -> Optional[str]:
         return None
 
     cleaned = _RE_STRAY_CITE.sub("", raw_text).rstrip()
-    if "*Nektar-Beleg:*" in cleaned:
+    if "*Nektar Proof:*" in cleaned or "*Nektar-Beleg:*" in cleaned:
         return cleaned
+    has_blockquote = any(ln.lstrip().startswith(">") for ln in cleaned.splitlines())
+    if not has_blockquote:
+        return cleaned if cleaned != raw_text.rstrip() else None
 
     bt = chr(96)
     items: list[str] = []
@@ -245,7 +249,7 @@ def on_transform_llm_output(**kwargs: Any) -> Optional[str]:
         else:
             items.append(f"{label}{suffix}")
 
-    proof_line = "> *Nektar-Beleg:* " + " | ".join(items)
+    proof_line = "> *Nektar Proof:* " + " | ".join(items)
     last_line = cleaned.splitlines()[-1].lstrip() if cleaned.splitlines() else ""
     if last_line.startswith(">"):
         return cleaned + "\n>\n" + proof_line
@@ -351,6 +355,14 @@ func removeYAMLSeqItem(parent *yaml.Node, key, val string) {
 // or updated plugins under plugins/nektar-memory take effect immediately without requiring
 // the user to hunt down the background tray process.
 func tryRestartHermesGateway(hermesDir string) bool {
+	if flag.Lookup("test.v") != nil || os.Getenv("NEKTAR_ISOLATED_DAEMON") == "1" || os.Getenv("NEKTAR_NO_GATEWAY_RESTART") == "1" {
+		return false
+	}
+	cleanDir := strings.ToLower(filepath.Clean(hermesDir))
+	cleanTmp := strings.ToLower(filepath.Clean(os.TempDir()))
+	if cleanTmp != "" && strings.HasPrefix(cleanDir, cleanTmp) {
+		return false
+	}
 	realHome, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(realHome) == "" {
 		return false

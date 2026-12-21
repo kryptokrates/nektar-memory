@@ -31,6 +31,13 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 	if a == nil || a.Index == nil || strings.TrimSpace(opts.AtCommit) != "" {
 		return base
 	}
+	if !opts.OwnerView {
+		for _, r := range base {
+			if r.Seq > 0 && r.Class == "work_proof" {
+				a.Index.IncrementPromotedSessionReuse(ctx, r.Shard, r.Seq)
+			}
+		}
+	}
 	if !opts.IncludeGraph && !opts.IncludeSessions {
 		return base
 	}
@@ -44,9 +51,6 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 		if r.Seq > 0 {
 			seen[fmt.Sprintf("%s#%d", r.Shard, r.Seq)] = true
 			seedsByShard[r.Shard] = append(seedsByShard[r.Shard], r.Seq)
-			if r.Class == "work_proof" && !opts.OwnerView {
-				a.Index.IncrementPromotedSessionReuse(ctx, r.Shard, r.Seq)
-			}
 		}
 	}
 

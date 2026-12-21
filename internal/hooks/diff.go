@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
@@ -151,8 +152,8 @@ type commonEditInput struct {
 	Target     string `json:"Target"`
 	Replace    string `json:"Replacement"`
 	Content    string `json:"content"`
-	FileText   string `json:"file_text"`
-	Command    string `json:"command"`
+	FileText   string                   `json:"file_text"`
+	Command    extract.FlexShellCommand `json:"command"`
 }
 
 // SummarizeAndDiffToolPost extracts a concise human summary and unified diff / bounded output payload
@@ -178,8 +179,8 @@ func SummarizeAndDiffToolPost(toolName string, toolInput, toolOutput json.RawMes
 		diff := RenderUnifiedLineDiff(filepath.ToSlash(relLabel), oldText, newText)
 		return fmt.Sprintf("%s %s", toolName, filepath.ToSlash(relLabel)), diff
 	}
-	if in.Command != "" {
-		cmdShort := strings.Join(strings.Fields(in.Command), " ")
+	if cmdStr := string(in.Command); cmdStr != "" {
+		cmdShort := strings.Join(strings.Fields(cmdStr), " ")
 		if len(cmdShort) > 120 {
 			cmdShort = cmdShort[:117] + "..."
 		}

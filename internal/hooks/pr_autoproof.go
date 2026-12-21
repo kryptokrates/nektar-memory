@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-memory/internal/extract"
 )
 
 const (
@@ -101,12 +103,13 @@ func mergePRDescriptionWithBlock(existingBody, proofBlock string) string {
 }
 
 func extractShellCommandFromHookInput(raw []byte) string {
-	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil {
-		return string(raw)
+	var parsed struct {
+		Command     extract.FlexShellCommand `json:"command"`
+		Cmd         extract.FlexShellCommand `json:"cmd"`
+		CommandLine extract.FlexShellCommand `json:"CommandLine"`
 	}
-	for _, k := range []string{"command", "cmd", "CommandLine"} {
-		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+	if json.Unmarshal(raw, &parsed) == nil {
+		if s := firstNonEmptyStr(string(parsed.Command), string(parsed.Cmd), string(parsed.CommandLine)); s != "" {
 			return s
 		}
 	}

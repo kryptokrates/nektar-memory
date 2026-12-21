@@ -21,9 +21,15 @@ type boundLockRef struct {
 }
 
 func isGeneratedReadOnlyIndex(normPath, text string) bool {
-	switch strings.ToLower(normPath) {
+	base := strings.ToLower(normPath)
+	if idx := strings.LastIndexByte(base, '/'); idx >= 0 {
+		base = base[idx+1:]
+	}
+	switch base {
 	case "memory.md":
-		return strings.Contains(text, `nektar_role: "moc"`)
+		return strings.Contains(text, `nektar_role: "moc"`) ||
+			strings.Contains(text, `nektar_role: moc`) ||
+			strings.Contains(text, `nektar_role: 'moc'`)
 	case "memory.txt":
 		return strings.Contains(text, "(READ-ONLY PROJECTION)")
 	case "llms.txt", "llms-full.txt":
@@ -34,11 +40,68 @@ func isGeneratedReadOnlyIndex(normPath, text string) bool {
 	}
 }
 
+// stripMaterializedProjectionWrapper removes synthetic `nektar_*` YAML frontmatter and generated
+// code-drift warning callouts added by `materialize` so re-ingesting an edited folder never pollutes
+// fragments with `nektar_readonly: true` or duplicates pathless free notes (`nektar_seq: N`).
+func stripMaterializedProjectionWrapper(text string) (cleaned string, priorNoteSeq int64) {
+	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return text, 0
+	}
+	endIdx := strings.Index(norm[4:], "\n---\n")
+	if endIdx < 0 {
+		return text, 0
+	}
+	fm := norm[4 : 4+endIdx]
+	if !strings.Contains(fm, "nektar_readonly:") && !strings.Contains(fm, "nektar_space:") {
+		return text, 0
+	}
+	hasOtherKeys := false
+	for _, rawLn := range strings.Split(fm, "\n") {
+		ln := strings.TrimSpace(rawLn)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		if strings.HasPrefix(ln, "nektar_seq:") {
+			val := strings.TrimSpace(strings.TrimPrefix(ln, "nektar_seq:"))
+			var parsed int64
+			_, _ = fmt.Sscanf(val, "%d", &parsed)
+			if parsed > 0 {
+				priorNoteSeq = parsed
+			}
+			continue
+		}
+		if strings.HasPrefix(ln, "nektar_") {
+			continue
+		}
+		hasOtherKeys = true
+	}
+	if hasOtherKeys {
+		return text, priorNoteSeq
+	}
+	rest := strings.TrimLeft(norm[4+endIdx+5:], "\n")
+	// Strip generated drift banner if present at top of body.
+	if strings.HasPrefix(rest, "> [!WARNING] Code Drift Detected\n") {
+		lines := strings.Split(rest, "\n")
+		i := 1
+		for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
+			i++
+		}
+		rest = strings.TrimLeft(strings.Join(lines[i:], "\n"), "\n")
+	} else if strings.HasPrefix(rest, "> **Code Drift Detected:**") {
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = strings.TrimLeft(rest[nl+1:], "\n")
+		}
+	}
+	return rest, priorNoteSeq
+}
+
 type shatteredItemPlan struct {
-	doc        *materialize.ShatteredDoc
-	treeBytes  []byte
-	redactions int
-	skip       bool
+	doc          *materialize.ShatteredDoc
+	treeBytes    []byte
+	redactions   int
+	priorNoteSeq int64
+	skip         bool
 }
 
 func planShatteredScannedItem(
@@ -49,7 +112,8 @@ func planShatteredScannedItem(
 	if isGeneratedReadOnlyIndex(normPath, item.Text) {
 		return shatteredItemPlan{skip: true}, nil
 	}
-	shattered := materialize.ShatterDocument(normPath, item.MediaType, item.Text)
+	cleanText, priorNoteSeq := stripMaterializedProjectionWrapper(item.Text)
+	shattered := materialize.ShatterDocument(normPath, item.MediaType, cleanText)
 	if len(shattered.Slots) == 0 {
 		return shatteredItemPlan{skip: true}, nil
 	}
@@ -77,7 +141,7 @@ func planShatteredScannedItem(
 	if mustScrub || item.Kind == KindStaticHTML || len(shattered.Locks) > 0 {
 		treeBytes = nil
 	}
-	return shatteredItemPlan{doc: &shattered, treeBytes: treeBytes, redactions: totalRedactions}, nil
+	return shatteredItemPlan{doc: &shattered, treeBytes: treeBytes, redactions: totalRedactions, priorNoteSeq: priorNoteSeq}, nil
 }
 
 func (s *Service) commitLocksForShatteredDoc(
@@ -203,6 +267,18 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 		slotClass = strings.TrimSpace(spec.req.Class)
 	}
 
+	const maxRefinesPerInput = 32
+	remRefines := spec.refines
+	takeRefines := func() []core.RefinementEdge {
+		if len(remRefines) == 0 {
+			return nil
+		}
+		n := min(maxRefinesPerInput, len(remRefines))
+		chunk := remRefines[:n]
+		remRefines = remRefines[n:]
+		return chunk
+	}
+
 	inputs := make([]memory.RememberInput, 0, 1+len(sh.Slots))
 	spineIn := memory.RememberInput{
 		Shard:             spec.repo,
@@ -220,7 +296,7 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 		BorgGroup:         spec.req.BorgGroup,
 		Distilled:         spec.distill,
 		Principal:         spec.req.Principal,
-		Refines:           spec.refines,
+		Refines:           takeRefines(),
 		AutoAnchor:        false,
 		ModelIDOverride:   spec.op.modelOverride,
 		CommitMessage:     fmt.Sprintf("ingest: %s (%d slot(s))", spec.op.normPath, len(sh.Slots)),
@@ -242,9 +318,31 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 			BorgGroup:       spec.req.BorgGroup,
 			Distilled:       spec.distill,
 			Principal:       spec.req.Principal,
+			Refines:         takeRefines(),
 			AutoAnchor:      false,
 			ModelIDOverride: spec.op.modelOverride,
 			CommitMessage:   fmt.Sprintf("ingest: %s [%s]", spec.op.normPath, sl.Key),
+		})
+	}
+	for len(remRefines) > 0 {
+		inputs = append(inputs, memory.RememberInput{
+			Shard:           spec.repo,
+			Branch:          spec.branch,
+			Path:            spec.op.normPath + "#__retract",
+			MediaType:       "text/plain",
+			Text:            "ingest:superseded-slots",
+			PreserveTree:    true,
+			Source:          spec.op.sourceTag,
+			Level:           spec.req.Level,
+			Class:           "retraction",
+			Public:          spec.req.Public,
+			BorgGroup:       spec.req.BorgGroup,
+			Distilled:       spec.distill,
+			Principal:       spec.req.Principal,
+			Refines:         takeRefines(),
+			AutoAnchor:      false,
+			ModelIDOverride: spec.op.modelOverride,
+			CommitMessage:   fmt.Sprintf("ingest: retract superseded slots for %s", spec.op.normPath),
 		})
 	}
 	return inputs, nil

@@ -193,8 +193,8 @@ func New(cfg Config) *Client {
 		}
 	}
 	tok := strings.TrimSpace(cfg.BearerToken)
-	if tok == "" && cfg.Network != "memory" && base != "" {
-		tok = discoverLocalJudgeHTTPToken(base)
+	if tok == "" && base != "" {
+		tok = discoverLocalJudgeHTTPToken(base, cfg.Network)
 	}
 	c := &Client{
 		baseURL:               base,
@@ -658,7 +658,7 @@ func (c *Client) AdvanceDoorHandoffSeq(ctx context.Context, space string, minSeq
 	}, nil)
 }
 
-func discoverLocalJudgeHTTPToken(baseURL string) string {
+func discoverLocalJudgeHTTPToken(baseURL, network string) string {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return ""
@@ -667,24 +667,51 @@ func discoverLocalJudgeHTTPToken(baseURL string) string {
 	if h != "127.0.0.1" && h != "localhost" && h != "::1" {
 		return ""
 	}
-	var sub string
-	switch u.Port() {
-	case "18420":
-		sub = "main"
-	case "18430":
-		sub = "test"
-	default:
-		return ""
-	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".nektar", sub, "http-token")) //nolint:gosec // standard loopback nektar daemon token path
-	if err != nil {
+	cleanBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	var dir string
+	switch u.Port() {
+	case "18420":
+		if network == "memory" {
+			return ""
+		}
+		dir = filepath.Join(home, ".nektar", "main")
+	case "18430":
+		if network == "memory" {
+			return ""
+		}
+		dir = filepath.Join(home, ".nektar", "test")
+	default:
+		// Support custom loopback `--listen` ports when `daemon.json` explicitly matches baseURL.
+		for _, sub := range []string{"main", "test"} {
+			cand := filepath.Join(home, ".nektar", sub)
+			raw, rErr := os.ReadFile(filepath.Join(cand, "daemon.json")) //nolint:gosec // standard loopback daemon descriptor
+			if rErr != nil {
+				continue
+			}
+			var d struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(raw, &d) == nil && strings.EqualFold(strings.TrimRight(strings.TrimSpace(d.URL), "/"), cleanBase) {
+				dir = cand
+				break
+			}
+		}
+	}
+	if dir == "" {
 		return ""
 	}
-	return strings.TrimSpace(string(raw))
+	for _, fname := range []string{"operator-token", "http-token"} {
+		if raw, err := os.ReadFile(filepath.Join(dir, fname)); err == nil { //nolint:gosec // standard loopback nektar daemon token path
+			if tok := strings.TrimSpace(string(raw)); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
 }
 
 func sanitizeAtomIdent(s string) string {

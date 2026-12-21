@@ -365,6 +365,50 @@ var (
 	reExistingNotify       = regexp.MustCompile(`(?m)^\s*notify\s*=`)
 )
 
+type codexTrustRow struct {
+	key  string
+	hash string
+}
+
+func collectSiblingGateCodexTrustRows(hooksPath, source string) []codexTrustRow {
+	rawHooks, rErr := os.ReadFile(hooksPath) //nolint:gosec // user codex hooks.json
+	if rErr != nil {
+		return nil
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(rawHooks, &doc) != nil {
+		return nil
+	}
+	var rows []codexTrustRow
+	for ev, groups := range doc.Hooks {
+		label, okL := codexHookEventLabels[ev]
+		if !okL {
+			continue
+		}
+		for gIdx, g := range groups {
+			for hIdx, h := range g.Hooks {
+				lowCmd := strings.ToLower(strings.TrimSpace(h.Command))
+				if strings.Contains(lowCmd, "nektar-memory") || !strings.Contains(lowCmd, "gate") {
+					continue
+				}
+				rows = append(rows, codexTrustRow{
+					key:  fmt.Sprintf("%s:%s:%d:%d", source, label, gIdx, hIdx),
+					hash: install.DefinitionHash(ev, g.Matcher, h.Command, h.Timeout),
+				})
+			}
+		}
+	}
+	return rows
+}
+
 func buildCodexHooksTrustBlock(hooksPath, exePath string, groupIndices map[string]int) string {
 	if len(groupIndices) == 0 {
 		return ""
@@ -378,11 +422,12 @@ func buildCodexHooksTrustBlock(hooksPath, exePath string, groupIndices map[strin
 	}
 	source := filepath.Join(dir, filepath.Base(hooksPath))
 	entries := codexHookEntriesForExe(exePath)
-	type trustRow struct {
-		key  string
-		hash string
+	seenKeys := make(map[string]bool)
+	rows := make([]codexTrustRow, 0, len(entries)+2)
+	for _, r := range collectSiblingGateCodexTrustRows(hooksPath, source) {
+		seenKeys[r.key] = true
+		rows = append(rows, r)
 	}
-	rows := make([]trustRow, 0, len(entries))
 	for event, spec := range entries {
 		label, ok := codexHookEventLabels[event]
 		if !ok {
@@ -392,8 +437,12 @@ func buildCodexHooksTrustBlock(hooksPath, exePath string, groupIndices map[strin
 		if !hasIdx || idx < 0 {
 			idx = 0
 		}
-		rows = append(rows, trustRow{
-			key:  fmt.Sprintf("%s:%s:%d:0", source, label, idx),
+		k := fmt.Sprintf("%s:%s:%d:0", source, label, idx)
+		if seenKeys[k] {
+			continue
+		}
+		rows = append(rows, codexTrustRow{
+			key:  k,
 			hash: install.DefinitionHash(event, spec.matcher, spec.cmd, spec.timeout),
 		})
 	}
@@ -434,9 +483,10 @@ func stripTomlTable(content, tableName string) string {
 	return strings.Join(out, "\n")
 }
 
-// wireCodexToml merges [mcp_servers.nektar], pre-seeded [hooks.state] trust hashes, and top-level
-// `notify` receipt verification into ~/.codex/config.toml while validating output with go-toml/v2.
-func wireCodexToml(cfgPath, exePath, trustBlock string, opts Options) (bool, string, error) {
+// wireCodexToml merges [mcp_servers.nektar], [features] codex_hooks = true, pre-seeded [hooks.state]
+// trust hashes, and top-level `notify` receipt verification into ~/.codex/config.toml while validating
+// output with go-toml/v2.
+func wireCodexToml(cfgPath, mcpExePath, hookExePath, trustBlock string, opts Options) (bool, string, error) {
 	raw, _ := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	content := strings.TrimPrefix(string(raw), "\uFEFF")
 	cleaned := reCodexNotifyBlock.ReplaceAllString(content, "")
@@ -445,7 +495,10 @@ func wireCodexToml(cfgPath, exePath, trustBlock string, opts Options) (bool, str
 	cleaned = stripTomlTable(cleaned, "mcp_servers.nektar")
 	cleaned = strings.TrimLeft(cleaned, "\r\n")
 
-	next, notifyNote := buildCodexTomlContent(cleaned, exePath, trustBlock, opts)
+	if strings.TrimSpace(hookExePath) == "" {
+		hookExePath = mcpExePath
+	}
+	next, notifyNote := buildCodexTomlContent(cleaned, mcpExePath, hookExePath, trustBlock, opts)
 	if err := validateTOML(next); err != nil {
 		return false, "", fmt.Errorf("validate codex config.toml: %w", err)
 	}
@@ -458,16 +511,42 @@ func wireCodexToml(cfgPath, exePath, trustBlock string, opts Options) (bool, str
 	return true, notifyNote, writeFileAtomic(cfgPath, []byte(next), 0o600)
 }
 
-func buildCodexTomlContent(cleaned, exePath, trustBlock string, opts Options) (string, string) {
+func ensureCodexHooksFeatureToml(cleaned string) (updatedBody, extraTable string) {
+	if strings.Contains(cleaned, "codex_hooks") {
+		return cleaned, ""
+	}
+	lines := strings.Split(cleaned, "\n")
+	for i, ln := range lines {
+		if strings.TrimSpace(ln) == "[features]" {
+			out := make([]string, 0, len(lines)+1)
+			out = append(out, lines[:i+1]...)
+			out = append(out, "codex_hooks = true")
+			out = append(out, lines[i+1:]...)
+			return strings.Join(out, "\n"), ""
+		}
+	}
+	return cleaned, "[features]\ncodex_hooks = true\n"
+}
+
+func buildCodexTomlContent(cleaned, mcpExePath, hookExePath, trustBlock string, opts Options) (string, string) {
 	if opts.Uninstall {
 		if strings.TrimSpace(cleaned) == "" {
 			return "", ""
 		}
 		return strings.TrimRight(cleaned, "\r\n") + "\n", ""
 	}
-	quotedExe := strconv.Quote(exePath)
+	quotedMCPExe := strconv.Quote(mcpExePath)
+	quotedHookExe := strconv.Quote(hookExePath)
 	argsLit := formatStringArrayLiteral(mcpCommandArgsForClient(opts.EnableMarket, "codex"))
-	mcpBlock := fmt.Sprintf("# BEGIN NEKTAR MCP\n[mcp_servers.nektar]\ncommand = %s\nargs = %s\n# END NEKTAR MCP\n", quotedExe, argsLit)
+	featuresTable := ""
+	if !opts.DisableHooks {
+		cleaned, featuresTable = ensureCodexHooksFeatureToml(cleaned)
+	}
+	mcpBlock := ""
+	if featuresTable != "" {
+		mcpBlock += featuresTable + "\n"
+	}
+	mcpBlock += fmt.Sprintf("# BEGIN NEKTAR MCP\n[mcp_servers.nektar]\ncommand = %s\nargs = %s\n# END NEKTAR MCP\n", quotedMCPExe, argsLit)
 	if !opts.DisableHooks && trustBlock != "" {
 		mcpBlock += "\n" + trustBlock
 	}
@@ -476,12 +555,15 @@ func buildCodexTomlContent(cleaned, exePath, trustBlock string, opts Options) (s
 	if !opts.DisableHooks {
 		notifyNote = "kept existing custom `notify` setting in config.toml"
 		if !reExistingNotify.MatchString(cleaned) {
-			notifyPrefix = fmt.Sprintf("# BEGIN NEKTAR NOTIFY\nnotify = [%s, \"hook\", \"verify-receipt\", \"--codex\"]\n# END NEKTAR NOTIFY\n", quotedExe)
+			notifyPrefix = fmt.Sprintf("# BEGIN NEKTAR NOTIFY\nnotify = [%s, \"hook\", \"verify-receipt\", \"--codex\"]\n# END NEKTAR NOTIFY\n", quotedHookExe)
 			notifyNote = "notify hook -> verify-receipt (--codex)"
 		}
 	}
 	if strings.TrimSpace(cleaned) == "" {
-		return notifyPrefix + mcpBlock, notifyNote
+		if notifyPrefix != "" {
+			return notifyPrefix + "\n" + mcpBlock, notifyNote
+		}
+		return mcpBlock, notifyNote
 	}
 	body := strings.TrimRight(cleaned, "\r\n") + "\n\n" + mcpBlock
 	if notifyPrefix != "" {
