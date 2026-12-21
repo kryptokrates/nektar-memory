@@ -114,11 +114,11 @@ func openInDefaultBrowser(targetPath string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", abs) //nolint:gosec // local file chosen by user CLI flag
+		cmd = exec.CommandContext(context.Background(), "rundll32", "url.dll,FileProtocolHandler", abs) //nolint:gosec // local file chosen by user CLI flag
 	case "darwin":
-		cmd = exec.Command("open", abs) //nolint:gosec // local file chosen by user CLI flag
+		cmd = exec.CommandContext(context.Background(), "open", abs) //nolint:gosec // local file chosen by user CLI flag
 	default:
-		cmd = exec.Command("xdg-open", abs) //nolint:gosec // local file chosen by user CLI flag
+		cmd = exec.CommandContext(context.Background(), "xdg-open", abs) //nolint:gosec // local file chosen by user CLI flag
 	}
 	return cmd.Start()
 }
@@ -140,7 +140,7 @@ func copyToClipboard(text string) error {
 			lastErr = err
 			continue
 		}
-		cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // standard OS clipboard utility
+		cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // standard OS clipboard utility
 		cmd.Stdin = strings.NewReader(text)
 		if err := cmd.Run(); err == nil {
 			return nil

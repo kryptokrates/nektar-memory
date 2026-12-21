@@ -2,6 +2,7 @@ package dock
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -197,7 +198,7 @@ func inspectOpenBotMCPState(home string) (hasDB bool, docked bool, configuredExe
 	}
 	defer func() { _ = db.Close() }()
 
-	rows, err := db.Query(`
+	rows, err := db.QueryContext(context.Background(), `
 		SELECT name, transport, enabled, command, args_json, url, headers_json
 		FROM projection_mcp_servers
 		WHERE lower(name) LIKE '%nektar%'
@@ -219,7 +220,7 @@ func inspectOpenBotMCPState(home string) (hasDB bool, docked bool, configuredExe
 			matched = append(matched, r)
 		}
 	}
-	if len(matched) == 0 {
+	if rows.Err() != nil || len(matched) == 0 {
 		return true, false, "", nil
 	}
 

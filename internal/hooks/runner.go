@@ -559,7 +559,9 @@ func makeSessionStartHandler(b Backend) func(context.Context, *agenthooks.Sessio
 			return agenthooks.ContinueSession(), nil
 		}
 		injected := FormatInjectedContext(resp.Notes)
-		_, _ = b.AppendTrace(pCtx, memory.AppendTraceInput{
+		tCtx, tCancel := context.WithTimeout(ctx, DefaultPostHookTimeout)
+		defer tCancel()
+		_, _ = b.AppendTrace(tCtx, memory.AppendTraceInput{
 			Space:       space,
 			SessionID:   sessionID,
 			Client:      "dock:" + clientID,
@@ -601,7 +603,9 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 		for _, n := range resp.Notes {
 			citedRefs = append(citedRefs, fmt.Sprintf("%s#%d", n.Space, n.Seq))
 		}
-		_, _ = b.AppendTrace(pCtx, memory.AppendTraceInput{
+		tCtx, tCancel := context.WithTimeout(ctx, DefaultPostHookTimeout)
+		defer tCancel()
+		_, _ = b.AppendTrace(tCtx, memory.AppendTraceInput{
 			Space:          space,
 			SessionID:      sessionID,
 			Client:         "dock:" + clientID,

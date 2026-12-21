@@ -125,7 +125,7 @@ func verifyAndExtractProofSource(ctx context.Context, source string) (
 	if strings.Contains(src, "#archive=") || strings.HasPrefix(src, "archive=") {
 		zipBytes, dErr := receipt.DecodeProofCardArchiveFragment(src)
 		if dErr != nil {
-			return "", "", "", "", false, fmt.Errorf("%w: %v", ErrAdoptInvalidProof, dErr)
+			return "", "", "", "", false, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, dErr)
 		}
 		return verifyZipForAdopt(ctx, zipBytes)
 	}
@@ -134,7 +134,7 @@ func verifyAndExtractProofSource(ctx context.Context, source string) (
 	if strings.Contains(src, "#bundle=") || strings.HasPrefix(src, "bundle=") {
 		jsonBytes, dErr := receipt.DecodeProofCardBundleFragment(src)
 		if dErr != nil {
-			return "", "", "", "", false, fmt.Errorf("%w: %v", ErrAdoptInvalidProof, dErr)
+			return "", "", "", "", false, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, dErr)
 		}
 		return verifyReceiptJSONForAdopt(jsonBytes)
 	}
@@ -202,11 +202,11 @@ func verifyReceiptJSONForAdopt(jsonBytes []byte) (string, string, string, string
 		return "", "", "", "", false, fmt.Errorf("%w: invalid receipt JSON", ErrAdoptInvalidProof)
 	}
 	if err := receipt.VerifyReceiptSignature(bundle.Receipt); err != nil {
-		return "", "", "", "", false, fmt.Errorf("%w: %v", ErrAdoptInvalidProof, err)
+		return "", "", "", "", false, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, err)
 	}
 	compHash, err := receipt.ReceiptHash(bundle.Receipt)
 	if err != nil {
-		return "", "", "", "", false, fmt.Errorf("%w: %v", ErrAdoptInvalidProof, err)
+		return "", "", "", "", false, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, err)
 	}
 	if tok := strings.TrimSpace(bundle.ReceiptToken); tok != "" {
 		wantHex, pErr := receipt.ParseReceiptToken(tok)

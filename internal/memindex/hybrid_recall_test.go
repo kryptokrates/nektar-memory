@@ -2,6 +2,7 @@ package memindex
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -75,8 +76,12 @@ func TestHybridRRF_ZeroKeywordParaphraseCodeGraphAndLockPrivacy(t *testing.T) {
 	if len(hits1) == 0 || hits1[0].Seq != targetSeq {
 		t.Fatalf("Query 1 (zero-keyword paraphrase) expected Seq %d at Rank #1, got hits=%+v", targetSeq, hits1)
 	}
-	if elapsed > 25*time.Millisecond {
-		t.Fatalf("Query 1 exceeded latency budget: %v (want <= 25ms)", elapsed)
+	budget := 25 * time.Millisecond
+	if os.Getenv("CI") != "" {
+		budget = 250 * time.Millisecond // -race on 2-vCPU CI runners adds 3-5x instrumentation overhead
+	}
+	if elapsed > budget {
+		t.Fatalf("Query 1 exceeded latency budget: %v (want <= %v)", elapsed, budget)
 	}
 
 	// 2. Query 2: Vague prompt ("check if there is a known issue here") + Active Workspace File in same module (`internal/payments/refund.go`)

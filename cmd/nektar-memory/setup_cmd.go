@@ -59,7 +59,7 @@ func spawnMemoryDaemonBackground(g globalFlags) (int, error) {
 	if strings.TrimSpace(g.judgeURL) != "" {
 		args = append(args, "-judge-url", g.judgeURL)
 	}
-	cmd := exec.Command(exe, args...) //nolint:gosec // self-reexec of current binary
+	cmd := exec.CommandContext(context.Background(), exe, args...) //nolint:gosec // self-reexec of current binary
 	detachMemoryDaemonCmd(cmd)
 	if dataDir != "" {
 		if logF, lErr := os.OpenFile(filepath.Join(dataDir, "daemon.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); lErr == nil {

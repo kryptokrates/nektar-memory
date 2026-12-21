@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,7 +68,7 @@ func TestGraceUndoCancelsAutoPromotedWorkAndUpdatesImpactStats(t *testing.T) {
 	}
 
 	// Second undo fails cleanly with ErrNoPendingUndo.
-	if _, err := app.UndoPendingCapture(ctx, ""); err != ErrNoPendingUndo {
+	if _, err := app.UndoPendingCapture(ctx, ""); !errors.Is(err, ErrNoPendingUndo) {
 		t.Fatalf("expected ErrNoPendingUndo when queue is empty, got %v", err)
 	}
 }
