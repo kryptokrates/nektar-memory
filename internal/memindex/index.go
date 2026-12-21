@@ -202,6 +202,13 @@ CREATE TABLE IF NOT EXISTS memindex_meta (
 		`ALTER TABLE session_capsules ADD COLUMN quality_tier TEXT NOT NULL DEFAULT 'working'`,
 		`ALTER TABLE session_capsules ADD COLUMN discarded_attempts TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE session_capsules ADD COLUMN reuse_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN step_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN last_edit_step INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN last_verify_pass_step INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN noop_verify_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_capsules ADD COLUMN trajectory_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE memory_code_anchors ADD COLUMN file_sha256 TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE memory_code_anchors ADD COLUMN recorded_unix INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := tx.ExecContext(context.Background(), alter); err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {

@@ -170,7 +170,7 @@ func (a *App) checkAndNormalizeBrainWrite(ctx context.Context, in *memengine.Rem
 		return nil
 	}
 	if !ilang.IsProvenanceWatchedPath(in.Path) {
-		return nil
+		return a.checkPathlessWriteGovernance(ctx, in)
 	}
 	space := strings.TrimSpace(in.Shard)
 	if space == "" {

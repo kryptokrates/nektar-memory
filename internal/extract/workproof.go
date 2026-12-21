@@ -204,10 +204,14 @@ func ClassifyToolStep(cwd, toolName string, inputJSON, outputBytes []byte, isErr
 
 	// 1. Shell / terminal verification or research commands.
 	if cmd != "" {
-		failed := isError || reFailOutput.MatchString(decodeToolOutputForFailCheck(outputBytes))
+		decodedOut := decodeToolOutputForFailCheck(outputBytes)
+		failed := isError || reFailOutput.MatchString(decodedOut)
 		if isVerificationCommand(cmd) {
 			if failed {
 				return ClassifiedWorkStep{Kind: StepVerifyFail, Label: cmd + " (fail)", Command: cmd}
+			}
+			if IsNoOpVerificationOutput(cmd, decodedOut) {
+				return ClassifiedWorkStep{Kind: StepVerifyNoOp, Label: cmd + " (0 tests)", Command: cmd}
 			}
 			return ClassifiedWorkStep{Kind: StepVerifyPass, Label: cmd + " (pass)", Command: cmd}
 		}
@@ -318,79 +322,12 @@ func ShouldAutoPromoteWork(
 	toolCount int,
 	alreadyPromoted bool,
 ) AutoPromoteDecision {
-	discarded, endedInFail := ExtractDiscardedAttempts(verificationRuns)
-	if alreadyPromoted {
-		return AutoPromoteDecision{
-			Promote:           false,
-			MemoryLayer:       LayerVerifiedLibrary,
-			QualityTier:       QualityConfirmedOrReused,
-			DiscardedAttempts: discarded,
-		}
-	}
-	// Unresolved failure at session end: keep in Flight Recorder / Working Summary as `discarded`!
-	if endedInFail {
-		return AutoPromoteDecision{
-			Promote:           false,
-			MemoryLayer:       LayerWorkingSummary,
-			QualityTier:       QualityDiscarded,
-			Reason:            "unresolved_verification_failure",
-			DiscardedAttempts: discarded,
-		}
-	}
-
-	seenFail := len(discarded) > 0
-	seenPass := false
-	for _, run := range verificationRuns {
-		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(run)), "(pass)") {
-			seenPass = true
-			break
-		}
-	}
-
-	estSaved := max(toolCount-1, len(researchSteps)+len(filesModified)+len(verificationRuns))
-	if estSaved < 3 {
-		estSaved = 3
-	}
-
-	if seenFail && seenPass {
-		return AutoPromoteDecision{
-			Promote:           true,
-			MemoryLayer:       LayerVerifiedLibrary,
-			QualityTier:       QualityPracticalVerified,
-			Reason:            "resolved_failing_check",
-			SavedStepsEst:     estSaved,
-			DiscardedAttempts: discarded,
-		}
-	}
-	if len(filesModified) > 0 && seenPass {
-		return AutoPromoteDecision{
-			Promote:           true,
-			MemoryLayer:       LayerVerifiedLibrary,
-			QualityTier:       QualityPracticalVerified,
-			Reason:            "verified_edit_and_test",
-			SavedStepsEst:     estSaved,
-			DiscardedAttempts: discarded,
-		}
-	}
-	if len(researchSteps) >= 2 && len(strings.TrimSpace(outcomeSummary)) >= 40 {
-		return AutoPromoteDecision{
-			Promote:           true,
-			MemoryLayer:       LayerVerifiedLibrary,
-			QualityTier:       QualitySourceBacked,
-			Reason:            "source_backed_synthesis",
-			SavedStepsEst:     max(len(researchSteps), 3),
-			DiscardedAttempts: discarded,
-		}
-	}
-
-	layer := LayerFlightRecorder
-	if len(researchSteps) > 0 || len(filesModified) > 0 || strings.TrimSpace(outcomeSummary) != "" {
-		layer = LayerWorkingSummary
-	}
-	return AutoPromoteDecision{
-		Promote:           false,
-		MemoryLayer:       layer,
-		QualityTier:       QualityWorking,
-		DiscardedAttempts: discarded,
-	}
+	return ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:    researchSteps,
+		FilesModified:    filesModified,
+		VerificationRuns: verificationRuns,
+		OutcomeSummary:   outcomeSummary,
+		ToolCount:        toolCount,
+		AlreadyPromoted:  alreadyPromoted,
+	})
 }

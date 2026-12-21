@@ -134,5 +134,5 @@ func (a *App) recallHybridFastPath(
 		}
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: sh, Tool: "recall"})
 	}
-	return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults), true
+	return a.applyRecallFreshnessPolicy(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults)), true
 }

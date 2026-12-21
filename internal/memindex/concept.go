@@ -645,6 +645,9 @@ func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchH
 	if len(docs) == 0 {
 		return nil, nil
 	}
+	if strings.TrimSpace(q.CWD) != "" && strings.TrimSpace(q.Shard) != "" {
+		_ = idx.BindSpaceRepoRoot(ctx, q.Shard, q.CWD)
+	}
 	out := make([]SearchHit, 0, len(docs))
 	for _, d := range docs {
 		out = append(out, SearchHit{Shard: d.shard, Seq: d.seq, Path: d.path, Rank: -d.score})
@@ -655,6 +658,24 @@ func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchH
 		}
 		return out[i].Seq > out[j].Seq
 	})
+	// Demote STALE notes (whose cited repo files were all deleted) across top candidates so active code wins.
+	checkN := min(len(out), max(limit*2, 16))
+	demoted := false
+	for i := range checkN {
+		fr := idx.EvaluateNoteFreshness(ctx, out[i].Shard, out[i].Seq, 0, q.CWD)
+		if fr.Status == FreshnessStale {
+			out[i].Rank *= 0.25 // Rank is negative; closer to 0 = lower score
+			demoted = true
+		}
+	}
+	if demoted {
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Rank != out[j].Rank {
+				return out[i].Rank < out[j].Rank
+			}
+			return out[i].Seq > out[j].Seq
+		})
+	}
 	if len(out) > limit {
 		out = out[:limit]
 	}

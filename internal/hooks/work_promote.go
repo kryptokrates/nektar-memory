@@ -72,6 +72,16 @@ func buildStepSessionCapsule(
 		ToolDelta:    1,
 		TraceRoot:    strings.TrimSpace(traceHash),
 	}
+	stepTarget := firstNonEmptyStr(step.RelFile, step.Command, step.Label)
+	if step.Kind != extract.StepOther || stepTarget != "" {
+		cap.IncomingSteps = []memindex.CapsuleTrajectoryStep{{
+			Kind:     string(step.Kind),
+			Tool:     strings.TrimSpace(toolName),
+			Target:   stepTarget,
+			IOSHA256: extract.ComputeStepIOSHA256(toolInput, toolOutput),
+			Unix:     time.Now().Unix(),
+		}}
+	}
 	switch step.Kind {
 	case extract.StepResearch:
 		if step.Label != "" {
@@ -90,8 +100,37 @@ func buildStepSessionCapsule(
 		len(cap.CommandsRun) > 0 ||
 		len(cap.ResearchSteps) > 0 ||
 		len(cap.FilesModified) > 0 ||
-		len(cap.VerificationRuns) > 0
+		len(cap.VerificationRuns) > 0 ||
+		step.Kind == extract.StepVerifyNoOp ||
+		len(cap.IncomingSteps) > 0
 	return cap, hasSignal
+}
+
+func evaluateCapsuleTrajectoryPromotion(cap *memindex.SessionCapsule) extract.AutoPromoteDecision {
+	steps := make([]extract.TrajectoryStep, 0, len(cap.Trajectory))
+	for _, s := range cap.Trajectory {
+		steps = append(steps, extract.TrajectoryStep{
+			Step:     s.Step,
+			Kind:     extract.WorkStepKind(s.Kind),
+			Tool:     s.Tool,
+			Target:   s.Target,
+			IOSHA256: s.IOSHA256,
+			Unix:     s.Unix,
+		})
+	}
+	return extract.ShouldAutoPromoteTrajectory(extract.TrajectoryPromotionInput{
+		ResearchSteps:      cap.ResearchSteps,
+		FilesModified:      cap.FilesModified,
+		VerificationRuns:   cap.VerificationRuns,
+		DiscardedExtra:     cap.DiscardedAttempts,
+		OutcomeSummary:     cap.OutcomeSummary,
+		ToolCount:          cap.ToolCount,
+		AlreadyPromoted:    cap.PromotedSeq > 0,
+		LastEditStep:       cap.LastEditStep,
+		LastVerifyPassStep: cap.LastVerifyPassStep,
+		NoOpVerifyCount:    cap.NoOpVerifyCount,
+		Steps:              steps,
+	})
 }
 
 // AutoPromoteSession promotes a completed session directly inside InProcessBackend when deterministic
@@ -111,14 +150,10 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 	if allowFn != nil && !allowFn(cap.Space) {
 		return &AutoPromoteSummary{SessionID: sessionID}, nil
 	}
-	dec := extract.ShouldAutoPromoteWork(
-		cap.ResearchSteps,
-		cap.FilesModified,
-		cap.VerificationRuns,
-		cap.OutcomeSummary,
-		cap.ToolCount,
-		cap.PromotedSeq > 0,
-	)
+	if strings.TrimSpace(cap.CWD) != "" {
+		_ = b.Index.BindSpaceRepoRoot(ctx, cap.Space, cap.CWD)
+	}
+	dec := evaluateCapsuleTrajectoryPromotion(cap)
 	cap.MemoryLayer = dec.MemoryLayer
 	cap.QualityTier = dec.QualityTier
 	cap.DiscardedAttempts = dec.DiscardedAttempts

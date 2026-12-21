@@ -287,9 +287,11 @@ type RecallOptions struct {
 	AllowUnanchoredDraft bool   `json:"allowUnanchoredDraft,omitempty"`
 	IncludeLocked        bool   `json:"includeLocked,omitempty"`
 	IncludeGraph         bool   `json:"includeGraph,omitempty"`
-	IncludeSessions      bool   `json:"includeSessions,omitempty"`
-	IncludeDiscarded     bool   `json:"includeDiscarded,omitempty"`
-	OwnerView            bool   `json:"ownerView,omitempty"`
+	IncludeSessions      bool     `json:"includeSessions,omitempty"`
+	IncludeDiscarded     bool     `json:"includeDiscarded,omitempty"`
+	ExcludeStale         bool     `json:"excludeStale,omitempty"`
+	AnnotateDrift        bool     `json:"annotateDrift,omitempty"`
+	OwnerView            bool     `json:"ownerView,omitempty"`
 }
 
 // Recall performs fast FTS5-assisted keyword recall combined with verifiable memengine decryption
@@ -401,13 +403,16 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 			})
 		}
 	}
-	return a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results), nil
+	return a.applyRecallFreshnessPolicy(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results)), nil
 }
 
 // Remember commits a note into a Git-versioned Space, indexes it in FTS5 (unless Locked), and logs access.
 func (a *App) Remember(ctx context.Context, clientID string, in memengine.RememberInput) (*memengine.RememberResult, error) {
 	if strings.TrimSpace(in.Shard) == "" {
 		in.Shard = memengine.PersonalSpace
+	}
+	if strings.TrimSpace(in.Class) == "" && !isTrustedHumanOrSystemWriter(clientID) && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(clientID)), "import:") {
+		in.Class = "agent_note"
 	}
 	in.Level = memengine.ResolveUserNoteLevel(in.Level, in.Public, in.BorgGroup, in.Level >= memengine.LockedNoteLevel)
 	if err := a.checkAndNormalizeBrainWrite(ctx, &in); err != nil {
@@ -450,6 +455,9 @@ func (a *App) SyncWorkspace(ctx context.Context, rootDir, space, branch string) 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if a.Index != nil {
+		_ = a.Index.BindSpaceRepoRoot(ctx, eng.Repo(), rootDir)
 	}
 	return eng.SyncAll(ctx)
 }
@@ -693,13 +701,22 @@ func (a *App) VerifyArchiveBytes(ctx context.Context, zipBytes []byte) (*VerifyR
 		}, nil
 	}
 	verdict := "red"
+	reason := ""
 	if rep.OK {
-		verdict = "green"
+		if fErr := VerifyProofArchiveFaithfulness(zipBytes, rep); fErr != nil {
+			rep.OK = false
+			rep.Verdict = "red"
+			rep.Reason = fErr.Error()
+			reason = fErr.Error()
+		} else {
+			verdict = "green"
+		}
 	}
 	return &VerifyResult{
 		OK:            rep.OK,
 		Kind:          "archive",
 		Verdict:       verdict,
+		Reason:        reason,
 		ArchiveReport: rep,
 		TruthNote:     receipt.TruthNote,
 	}, nil
@@ -761,6 +778,9 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 
 // VerifyMarkdownFile scans a .md file for embedded nektarr1.* / nektarp1.* tokens and verifies each found receipt.
 func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyResult, error) {
+	if strings.Contains(string(mdBytes), PRProofMarkerStart) {
+		return VerifyGitHubPRProofOffline(ctx, string(mdBytes))
+	}
 	refs := judgebridge.ExtractEmbeddedReceipts(mdBytes)
 	if len(refs) == 0 {
 		return &VerifyResult{

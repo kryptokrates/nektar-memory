@@ -48,7 +48,7 @@ hermes plugins install kryptokrates/nektar-hermes --enable
 - **Flight Recorder + Library (3 quality layers, zero self-poisoning):**
   1. **Layer 1 — Work Log (*Flight Recorder*):** Captures raw tool steps privately in `<20 ms`, never injected blindly into prompts.
   2. **Layer 2 — Working Summary (14-day TTL):** Tracks open progress and explicitly marks failed attempts as **`⚠ discarded` dead-ends** so agents never confuse a broken guess with a working fix.
-  3. **Layer 3 — Verified Library Memory:** Only work that passes a quality gate (**tests passed**, **2+ independent sources**, or **user-confirmed/reused**) is promoted automatically (with a 5-minute undo grace window before background timestamping).
+  3. **Layer 3 — Verified Library Memory:** Only work that passes a strict chronological trajectory gate (**`Edit < Test-Pass`**, excluding 0-test no-op runs, or **2+ independent sources** / **user-confirmed**) is promoted automatically (with a 5-minute undo grace window before background timestamping) and checked in `<2 ms` on recall against live repo code drift (`fresh` / `drifted` / `stale`).
 - **Two agents, one problem:** When a second agent (e.g. Cursor or Codex) starts on the same problem, Nektar injects the verified Library solution (including warnings about discarded dead-ends) at prompt start in ~10 ms.
 - **Safe sharing preview (*Shared vs. Private*):** `nektar-memory share` blocks accidental sharing of unresolved failed drafts, automatically sweeps API keys/tokens into encrypted Secret Doors (`{{DOOR_NAME}}`), strips local home directory paths, and keeps `> [!LOCK]` paragraphs encrypted on your device.
 - **Whisper-quiet editor feedback & 5-minute `undo`:** Hooks show a single unobtrusive status line inside Claude Code / Cursor / Codex / OpenBot when a verified fix is reused, saved, or a secret is scrubbed (`NEKTAR_QUIET=1` to silence). Run `nektar-memory undo` within 5 minutes to cancel any auto-save before timestamping, or bare `nektar-memory` for a live Brain Pulse.
@@ -71,7 +71,7 @@ Run bare `nektar-memory` for a live Brain Pulse, or `nektar-memory help --all` f
 | `nektar-memory undo` | Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (`-list` to inspect pending). |
 | `nektar-memory share` | Preview *Shared vs. Private* (auto-scrubs secrets) and emit a self-verifying `.proof.html` (`-open`, `-copy`). |
 | `nektar-memory adopt` | Verify a `.proof.html` or `.zip` offline & adopt the solution safely into `memory/adopted/` for your agents. |
-| `nektar-memory verify` | Verify any `.proof.html`, `.zip`, `.md` file with embedded receipts, or `nektarr1.*` token offline. |
+| `nektar-memory verify` | Run a workspace memory, provenance & live code-drift audit (bare, `--strict` for CI), or verify any `.proof.html`, PR `.md`, `.zip`, or `nektarr1.*` offline. |
 | `nektar-memory status` | Check active Spaces and auto-captured agent work logs (add `wallet` only for optional self-funding details). |
 
 ---

@@ -22,6 +22,19 @@ const (
 // ErrSessionNotFound indicates a requested session_id does not exist in session_capsules.
 var ErrSessionNotFound = errors.New("memindex: session capsule not found")
 
+// MaxCapsuleTrajectorySteps bounds the chronological per-session step ring stored in SQLite.
+const MaxCapsuleTrajectorySteps = 32
+
+// CapsuleTrajectoryStep records one chronological, secret-scrubbed tool step inside SessionCapsule.
+type CapsuleTrajectoryStep struct {
+	Step     int    `json:"step"`
+	Kind     string `json:"kind"`
+	Tool     string `json:"tool,omitempty"`
+	Target   string `json:"target,omitempty"`
+	IOSHA256 string `json:"ioSha256,omitempty"`
+	Unix     int64  `json:"ts,omitempty"`
+}
+
 // SessionCapsule stores one secret-scrubbed, zero-LLM coding-session & automatic work-proof summary.
 //
 // Three-Layer Model ("Flight Recorder + Library"):
@@ -29,31 +42,37 @@ var ErrSessionNotFound = errors.New("memindex: session capsule not found")
 //   - MemoryLayer 2: Working Summary (open or `discarded` dead-ends; rotated after 14 days if unpromoted)
 //   - MemoryLayer 3: Verified Library memory (`practical_verified`, `source_backed`, or `confirmed`)
 type SessionCapsule struct {
-	SessionID         string   `json:"sessionId"`
-	Client            string   `json:"client"`
-	Space             string   `json:"space"`
-	CWD               string   `json:"cwd,omitempty"`
-	Branch            string   `json:"branch,omitempty"`
-	PromptGoal        string   `json:"promptGoal"`
-	FilesTouched      []string `json:"filesTouched,omitempty"`
-	CommandsRun       []string `json:"commandsRun,omitempty"`
-	ResearchSteps     []string `json:"researchSteps,omitempty"`
-	FilesModified     []string `json:"filesModified,omitempty"`
-	VerificationRuns  []string `json:"verificationRuns,omitempty"`
-	DiscardedAttempts []string `json:"discardedAttempts,omitempty"`
-	OutcomeSummary    string   `json:"outcomeSummary,omitempty"`
-	ToolCount         int      `json:"toolCount"`
-	ToolDelta         int      `json:"toolDelta,omitempty"`
-	PromotedSeq       int64    `json:"promotedSeq,omitempty"`
-	MemoryLayer       int      `json:"memoryLayer,omitempty"`
-	QualityTier       string   `json:"qualityTier,omitempty"`
-	ReuseCount        int      `json:"reuseCount,omitempty"`
-	TraceRoot         string   `json:"traceRoot,omitempty"`
-	ReceiptToken      string   `json:"receiptToken,omitempty"`
-	SavedStepsEst     int      `json:"savedStepsEst,omitempty"`
-	CreatedUnix       int64    `json:"createdAt"`
-	UpdatedUnix       int64    `json:"updatedAt"`
-	Rank              float64  `json:"rank,omitempty"`
+	SessionID          string                  `json:"sessionId"`
+	Client             string                  `json:"client"`
+	Space              string                  `json:"space"`
+	CWD                string                  `json:"cwd,omitempty"`
+	Branch             string                  `json:"branch,omitempty"`
+	PromptGoal         string                  `json:"promptGoal"`
+	FilesTouched       []string                `json:"filesTouched,omitempty"`
+	CommandsRun        []string                `json:"commandsRun,omitempty"`
+	ResearchSteps      []string                `json:"researchSteps,omitempty"`
+	FilesModified      []string                `json:"filesModified,omitempty"`
+	VerificationRuns   []string                `json:"verificationRuns,omitempty"`
+	DiscardedAttempts  []string                `json:"discardedAttempts,omitempty"`
+	OutcomeSummary     string                  `json:"outcomeSummary,omitempty"`
+	ToolCount          int                     `json:"toolCount"`
+	ToolDelta          int                     `json:"toolDelta,omitempty"`
+	StepSeq            int                     `json:"stepSeq,omitempty"`
+	LastEditStep       int                     `json:"lastEditStep,omitempty"`
+	LastVerifyPassStep int                     `json:"lastVerifyPassStep,omitempty"`
+	NoOpVerifyCount    int                     `json:"noOpVerifyCount,omitempty"`
+	Trajectory         []CapsuleTrajectoryStep `json:"trajectory,omitempty"`
+	IncomingSteps      []CapsuleTrajectoryStep `json:"incomingSteps,omitempty"`
+	PromotedSeq        int64                   `json:"promotedSeq,omitempty"`
+	MemoryLayer        int                     `json:"memoryLayer,omitempty"`
+	QualityTier        string                  `json:"qualityTier,omitempty"`
+	ReuseCount         int                     `json:"reuseCount,omitempty"`
+	TraceRoot          string                  `json:"traceRoot,omitempty"`
+	ReceiptToken       string                  `json:"receiptToken,omitempty"`
+	SavedStepsEst      int                     `json:"savedStepsEst,omitempty"`
+	CreatedUnix        int64                   `json:"createdAt"`
+	UpdatedUnix        int64                   `json:"updatedAt"`
+	Rank               float64                 `json:"rank,omitempty"`
 }
 
 // IsDiscarded reports whether this capsule represents an unresolved failing attempt / dead-end
@@ -244,14 +263,17 @@ func inferCapsuleDefaults(c *SessionCapsule) {
 		}
 	}
 	c.DiscardedAttempts = dedupBoundedStrings(c.DiscardedAttempts, disc, 15)
+	c.DiscardedAttempts = dedupBoundedStrings(c.DiscardedAttempts, detectCapsuleTrajectoryLoops(c.Trajectory), 15)
 	if c.PromotedSeq > 0 {
 		c.MemoryLayer = 3
 		if c.QualityTier == "" || c.QualityTier == "working" || c.QualityTier == "discarded" {
-			if hasPass {
+			chronologicalPass := hasPass && (c.LastEditStep == 0 || c.LastVerifyPassStep > c.LastEditStep)
+			switch {
+			case chronologicalPass:
 				c.QualityTier = "practical_verified"
-			} else if len(c.ResearchSteps) >= 2 {
+			case len(c.FilesModified) == 0 && c.LastEditStep == 0 && len(c.ResearchSteps) >= 2:
 				c.QualityTier = "source_backed"
-			} else {
+			default:
 				c.QualityTier = "confirmed"
 			}
 		}
@@ -276,11 +298,13 @@ func inferCapsuleDefaults(c *SessionCapsule) {
 
 const sessionSelectCols = `session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
 	research_steps, files_modified, verification_runs, discarded_attempts, outcome_summary, tool_count, promoted_seq,
-	memory_layer, quality_tier, reuse_count, trace_root, receipt_token, saved_steps_est, created_unix, updated_unix`
+	memory_layer, quality_tier, reuse_count, trace_root, receipt_token, saved_steps_est,
+	step_seq, last_edit_step, last_verify_pass_step, noop_verify_count, trajectory_json, created_unix, updated_unix`
 
 const sessionSelectColsAliased = `c.session_id, c.client, c.space, c.cwd, c.branch, c.prompt_goal, c.files_touched, c.commands_run,
 	c.research_steps, c.files_modified, c.verification_runs, c.discarded_attempts, c.outcome_summary, c.tool_count, c.promoted_seq,
-	c.memory_layer, c.quality_tier, c.reuse_count, c.trace_root, c.receipt_token, c.saved_steps_est, c.created_unix, c.updated_unix`
+	c.memory_layer, c.quality_tier, c.reuse_count, c.trace_root, c.receipt_token, c.saved_steps_est,
+	c.step_seq, c.last_edit_step, c.last_verify_pass_step, c.noop_verify_count, c.trajectory_json, c.created_unix, c.updated_unix`
 
 // UpsertSessionCapsule inserts or merges a coding-session capsule, refreshes its FTS5 index row,
 // and rotates unpromoted Layer-1/2 entries older than 14 days.
@@ -309,28 +333,35 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 	}
 
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		var prevFilesJSON, prevCmdsJSON, prevResJSON, prevModJSON, prevVerJSON, prevDiscJSON string
+		if strings.TrimSpace(cap.CWD) != "" {
+			bindSpaceRepoRootTx(ctx, tx, space, cap.CWD)
+		}
+		var prevFilesJSON, prevCmdsJSON, prevResJSON, prevModJSON, prevVerJSON, prevDiscJSON, prevTrajJSON string
 		var prevGoal, prevOutcome, prevBranch, prevCWD, prevTraceRoot, prevReceipt, prevTier string
-		var prevTools, prevSavedEst, prevLayer, prevReuse int
+		var prevTools, prevSavedEst, prevLayer, prevReuse, prevStepSeq, prevEditStep, prevPassStep, prevNoOp int
 		var prevPromoted, prevCreated int64
 		err := tx.QueryRowContext(ctx,
 			`SELECT cwd, branch, prompt_goal, files_touched, commands_run, research_steps, files_modified,
 			        verification_runs, discarded_attempts, outcome_summary, tool_count, promoted_seq,
 			        memory_layer, quality_tier, reuse_count, trace_root, receipt_token,
-			        saved_steps_est, created_unix
+			        saved_steps_est, step_seq, last_edit_step, last_verify_pass_step, noop_verify_count,
+			        trajectory_json, created_unix
 			 FROM session_capsules WHERE session_id = ?`, sid).
 			Scan(&prevCWD, &prevBranch, &prevGoal, &prevFilesJSON, &prevCmdsJSON, &prevResJSON, &prevModJSON,
 				&prevVerJSON, &prevDiscJSON, &prevOutcome, &prevTools, &prevPromoted,
 				&prevLayer, &prevTier, &prevReuse, &prevTraceRoot, &prevReceipt,
-				&prevSavedEst, &prevCreated)
+				&prevSavedEst, &prevStepSeq, &prevEditStep, &prevPassStep, &prevNoOp,
+				&prevTrajJSON, &prevCreated)
 		if err == nil {
 			var pf, pc, pr, pm, pv, pd []string
+			var pt []CapsuleTrajectoryStep
 			_ = json.Unmarshal([]byte(prevFilesJSON), &pf)
 			_ = json.Unmarshal([]byte(prevCmdsJSON), &pc)
 			_ = json.Unmarshal([]byte(prevResJSON), &pr)
 			_ = json.Unmarshal([]byte(prevModJSON), &pm)
 			_ = json.Unmarshal([]byte(prevVerJSON), &pv)
 			_ = json.Unmarshal([]byte(prevDiscJSON), &pd)
+			_ = json.Unmarshal([]byte(prevTrajJSON), &pt)
 			cap.FilesTouched = dedupBoundedStrings(pf, cap.FilesTouched, 40)
 			cap.CommandsRun = dedupBoundedStrings(pc, cap.CommandsRun, 25)
 			cap.ResearchSteps = dedupBoundedStrings(pr, cap.ResearchSteps, 15)
@@ -378,6 +409,12 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			if prevCreated > 0 {
 				cap.CreatedUnix = prevCreated
 			}
+			acc := mergeCapsuleTrajectory(
+				capsuleTrajectoryAcc{stepSeq: prevStepSeq, lastEdit: prevEditStep, lastPass: prevPassStep, noOpCount: prevNoOp, steps: pt},
+				capsuleTrajectoryAcc{stepSeq: cap.StepSeq, lastEdit: cap.LastEditStep, lastPass: cap.LastVerifyPassStep, noOpCount: cap.NoOpVerifyCount, steps: cap.Trajectory},
+				cap.IncomingSteps,
+			)
+			cap.StepSeq, cap.LastEditStep, cap.LastVerifyPassStep, cap.NoOpVerifyCount, cap.Trajectory = acc.stepSeq, acc.lastEdit, acc.lastPass, acc.noOpCount, acc.steps
 		} else {
 			cap.FilesTouched = dedupBoundedStrings(nil, cap.FilesTouched, 40)
 			cap.CommandsRun = dedupBoundedStrings(nil, cap.CommandsRun, 25)
@@ -388,7 +425,14 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			if cap.ToolCount == 0 && cap.ToolDelta > 0 {
 				cap.ToolCount = cap.ToolDelta
 			}
+			acc := mergeCapsuleTrajectory(
+				capsuleTrajectoryAcc{},
+				capsuleTrajectoryAcc{stepSeq: cap.StepSeq, lastEdit: cap.LastEditStep, lastPass: cap.LastVerifyPassStep, noOpCount: cap.NoOpVerifyCount, steps: cap.Trajectory},
+				cap.IncomingSteps,
+			)
+			cap.StepSeq, cap.LastEditStep, cap.LastVerifyPassStep, cap.NoOpVerifyCount, cap.Trajectory = acc.stepSeq, acc.lastEdit, acc.lastPass, acc.noOpCount, acc.steps
 		}
+		cap.IncomingSteps = nil
 		inferCapsuleDefaults(&cap)
 
 		filesJSON, _ := json.Marshal(cap.FilesTouched)
@@ -397,14 +441,17 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 		modJSON, _ := json.Marshal(cap.FilesModified)
 		verJSON, _ := json.Marshal(cap.VerificationRuns)
 		discJSON, _ := json.Marshal(cap.DiscardedAttempts)
+		trajJSON, _ := json.Marshal(cap.Trajectory)
 
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO session_capsules(
 				session_id, client, space, cwd, branch, prompt_goal, files_touched, commands_run,
 				research_steps, files_modified, verification_runs, discarded_attempts, outcome_summary,
 				tool_count, promoted_seq, memory_layer, quality_tier, reuse_count,
-				trace_root, receipt_token, saved_steps_est, created_unix, updated_unix
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				trace_root, receipt_token, saved_steps_est,
+				step_seq, last_edit_step, last_verify_pass_step, noop_verify_count, trajectory_json,
+				created_unix, updated_unix
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(session_id) DO UPDATE SET
 				client = excluded.client,
 				space = excluded.space,
@@ -426,6 +473,11 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 				trace_root = excluded.trace_root,
 				receipt_token = excluded.receipt_token,
 				saved_steps_est = excluded.saved_steps_est,
+				step_seq = excluded.step_seq,
+				last_edit_step = excluded.last_edit_step,
+				last_verify_pass_step = excluded.last_verify_pass_step,
+				noop_verify_count = excluded.noop_verify_count,
+				trajectory_json = excluded.trajectory_json,
 				updated_unix = excluded.updated_unix`,
 			sid, client, space, strings.TrimSpace(cap.CWD), strings.TrimSpace(cap.Branch),
 			strings.TrimSpace(cap.PromptGoal), string(filesJSON), string(cmdsJSON),
@@ -433,6 +485,7 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			strings.TrimSpace(cap.OutcomeSummary), cap.ToolCount, cap.PromotedSeq,
 			cap.MemoryLayer, cap.QualityTier, cap.ReuseCount,
 			strings.TrimSpace(cap.TraceRoot), strings.TrimSpace(cap.ReceiptToken), cap.SavedStepsEst,
+			cap.StepSeq, cap.LastEditStep, cap.LastVerifyPassStep, cap.NoOpVerifyCount, string(trajJSON),
 			cap.CreatedUnix, cap.UpdatedUnix,
 		); err != nil {
 			return err
@@ -491,7 +544,7 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 
 func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, includeRank bool) (SessionCapsule, error) {
 	var c SessionCapsule
-	var filesJSON, cmdsJSON, resJSON, modJSON, verJSON, discJSON string
+	var filesJSON, cmdsJSON, resJSON, modJSON, verJSON, discJSON, trajJSON string
 	var err error
 	if includeRank {
 		err = scanner.Scan(
@@ -500,6 +553,7 @@ func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, include
 			&c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
 			&c.MemoryLayer, &c.QualityTier, &c.ReuseCount,
 			&c.TraceRoot, &c.ReceiptToken, &c.SavedStepsEst,
+			&c.StepSeq, &c.LastEditStep, &c.LastVerifyPassStep, &c.NoOpVerifyCount, &trajJSON,
 			&c.CreatedUnix, &c.UpdatedUnix, &c.Rank,
 		)
 	} else {
@@ -509,6 +563,7 @@ func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, include
 			&c.OutcomeSummary, &c.ToolCount, &c.PromotedSeq,
 			&c.MemoryLayer, &c.QualityTier, &c.ReuseCount,
 			&c.TraceRoot, &c.ReceiptToken, &c.SavedStepsEst,
+			&c.StepSeq, &c.LastEditStep, &c.LastVerifyPassStep, &c.NoOpVerifyCount, &trajJSON,
 			&c.CreatedUnix, &c.UpdatedUnix,
 		)
 	}
@@ -521,6 +576,7 @@ func scanSessionCapsuleRow(scanner interface{ Scan(dest ...any) error }, include
 	_ = json.Unmarshal([]byte(modJSON), &c.FilesModified)
 	_ = json.Unmarshal([]byte(verJSON), &c.VerificationRuns)
 	_ = json.Unmarshal([]byte(discJSON), &c.DiscardedAttempts)
+	_ = json.Unmarshal([]byte(trajJSON), &c.Trajectory)
 	return c, nil
 }
 

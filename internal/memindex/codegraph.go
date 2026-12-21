@@ -278,11 +278,18 @@ func indexCodeAnchorsTx(ctx context.Context, tx *sql.Tx, shard string, seq int64
 	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_code_anchors WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 		return err
 	}
+	repoRoot := lookupSpaceRepoRootTx(ctx, tx, shard)
 	anchors := ExtractCodeAnchors(relPath, body)
+	recUnix := nowUnixForAnchors(repoRoot)
 	for _, a := range anchors {
+		fileSHA := ""
+		if a.Kind == "file" && repoRoot != "" {
+			fileSHA = computeRepoFileSHA256(repoRoot, a.Key)
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO memory_code_anchors(shard, seq, anchor_kind, anchor_key, weight) VALUES (?, ?, ?, ?, ?)`,
-			shard, seq, a.Kind, a.Key, a.Weight,
+			`INSERT OR REPLACE INTO memory_code_anchors(shard, seq, anchor_kind, anchor_key, weight, file_sha256, recorded_unix)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			shard, seq, a.Kind, a.Key, a.Weight, fileSHA, recUnix,
 		); err != nil {
 			return err
 		}

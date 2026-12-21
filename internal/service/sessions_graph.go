@@ -262,14 +262,10 @@ func (a *App) AutoPromoteWorkIfEligible(ctx context.Context, clientID, sessionID
 	if err != nil || cap == nil {
 		return nil, false, nil
 	}
-	dec := extract.ShouldAutoPromoteWork(
-		cap.ResearchSteps,
-		cap.FilesModified,
-		cap.VerificationRuns,
-		cap.OutcomeSummary,
-		cap.ToolCount,
-		cap.PromotedSeq > 0,
-	)
+	if strings.TrimSpace(cap.CWD) != "" {
+		_ = a.Index.BindSpaceRepoRoot(ctx, cap.Space, cap.CWD)
+	}
+	dec := evaluateAppCapsulePromotion(cap)
 	cap.MemoryLayer = dec.MemoryLayer
 	cap.QualityTier = dec.QualityTier
 	cap.DiscardedAttempts = dec.DiscardedAttempts

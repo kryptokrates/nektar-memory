@@ -449,6 +449,9 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		if out.ReceiptToken == "" {
 			out.ReceiptToken = a.mintPromotedWorkReceipt(ctx, exportSpace, rem.Seq, cleanMD)
 		}
+		if cap != nil {
+			_, _ = a.appendShareTrajectoryTraces(ctx, exportSpace, cap, req.CWD)
+		}
 	}
 
 	zipBytes, expRes, err := a.ExportSpaceArchive(ctx, exportSpace, exportBranch, "share", false)

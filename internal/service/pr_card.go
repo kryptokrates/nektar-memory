@@ -363,6 +363,17 @@ func evaluatePRProofArchivePayload(ctx context.Context, block, archiveB64URL str
 		}
 	}
 
+	if fErr := VerifyProofArchiveFaithfulness(zipBytes, rep); fErr != nil {
+		return &VerifyResult{
+			OK:            false,
+			Kind:          "pr_proof",
+			Verdict:       "red",
+			Reason:        fErr.Error(),
+			ArchiveReport: rep,
+			TruthNote:     receipt.TruthNote,
+		}
+	}
+
 	signedVisHash := extractSignedVisibleHashFromZip(zipBytes)
 	if signedVisHash == "" {
 		return &VerifyResult{

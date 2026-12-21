@@ -45,10 +45,11 @@ type PrefetchRequest struct {
 
 // PrefetchNote is one recalled Note formatted for pre-hook context injection.
 type PrefetchNote struct {
-	Space string `json:"shard"`
-	Seq   int64  `json:"seq"`
-	Class string `json:"class,omitempty"`
-	Text  string `json:"text"`
+	Space     string `json:"shard"`
+	Seq       int64  `json:"seq"`
+	Class     string `json:"class,omitempty"`
+	DriftNote string `json:"driftNote,omitempty"`
+	Text      string `json:"text"`
 }
 
 // PrefetchResponse carries authorized recalled Notes or Paused=true when the user paused this app.
@@ -131,6 +132,9 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 	p := policy.Principal{Type: "Agent", ID: "dock:" + req.ClientID, Level: memory.DefaultPrivateNoteLevel}
 	var notes []PrefetchNote
 	seen := make(map[string]bool)
+	if b.Index != nil && strings.TrimSpace(req.CWD) != "" && req.Space != "" && req.Space != memory.PersonalSpace {
+		_ = b.Index.BindSpaceRepoRoot(ctx, req.Space, req.CWD)
+	}
 	addItems := func(items []memory.RecalledFragment) {
 		for _, it := range items {
 			if allowFn != nil && !allowFn(it.Shard) {
@@ -140,11 +144,19 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 			if seen[key] {
 				continue
 			}
+			var driftBanner string
+			if b.Index != nil && it.Seq > 0 {
+				fr := b.Index.EvaluateNoteFreshness(ctx, it.Shard, it.Seq, it.CreatedAt, req.CWD)
+				if fr.Status == memindex.FreshnessStale {
+					continue // Suppress deleted-file stale memories from silent prompt injection
+				}
+				driftBanner = memindex.FormatDriftWarningBanner(fr)
+			}
 			seen[key] = true
 			if b.Index != nil && it.Class == "work_proof" && it.Seq > 0 {
 				b.Index.IncrementPromotedSessionReuse(ctx, it.Shard, it.Seq)
 			}
-			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, Text: it.Text})
+			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, DriftNote: driftBanner, Text: it.Text})
 		}
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace {
@@ -361,12 +373,14 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 	seen := make(map[string]bool)
 	fetchSpace := func(space, cwd string, activeFiles []string, limit int) (paused bool) {
 		raw, code, err := d.doJSON(ctx, req.ClientID, http.MethodPost, "/v1/recall", true, map[string]any{
-			"clientId":    req.ClientID,
-			"space":       space,
-			"query":       req.Query,
-			"cwd":         cwd,
-			"activeFiles": activeFiles,
-			"limit":       limit,
+			"clientId":      req.ClientID,
+			"space":         space,
+			"query":         req.Query,
+			"cwd":           cwd,
+			"activeFiles":   activeFiles,
+			"limit":         limit,
+			"excludeStale":  true,
+			"annotateDrift": true,
 		})
 		if err != nil || code != http.StatusOK {
 			return false
@@ -487,8 +501,15 @@ func FormatInjectedContext(notes []PrefetchNote) string {
 		if txt == "" {
 			continue
 		}
-		if len(txt) > 220 {
-			txt = txt[:217] + "..."
+		prefix := ""
+		if n.DriftNote != "" && !strings.HasPrefix(txt, "[⚠") {
+			prefix = n.DriftNote
+		} else if n.Class == "agent_note" && !strings.HasPrefix(txt, "[") {
+			prefix = "[unverified note] "
+		}
+		txt = prefix + txt
+		if len(txt) > 260 {
+			txt = txt[:257] + "..."
 		}
 		line := fmt.Sprintf("- [%s#%d] %s\n", n.Space, n.Seq, txt)
 		if sb.Len()+len(line) > MaxInjectedContextBytes {
@@ -613,12 +634,26 @@ func makeToolPreHandler(b Backend) func(context.Context, *agenthooks.ToolPreEven
 		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
 		defer cancel()
 
-		clientID, _, _ := resolveEventClientAndSession(&e.Event)
+		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
 		_, guardSecrets, _ := b.ClientPolicy(pCtx, clientID)
 		if !guardSecrets {
 			return agenthooks.NoDecision(), nil
 		}
 		if blocked, reason := ContainsOutboundSecretExfil(pCtx, e.Tool.Input); blocked {
+			space := b.ResolveSpaceForCWD(cwd)
+			_ = b.CaptureSession(pCtx, memindex.SessionCapsule{
+				SessionID:         sessionID,
+				Client:            clientID,
+				Space:             space,
+				CWD:               cwd,
+				DiscardedAttempts: []string{"blocked secret exfil (" + e.Tool.Name + ")"},
+				IncomingSteps: []memindex.CapsuleTrajectoryStep{{
+					Kind:   string(extract.StepGateDenied),
+					Tool:   e.Tool.Name,
+					Target: "outbound_secret_exfil",
+					Unix:   time.Now().Unix(),
+				}},
+			})
 			return agenthooks.Deny(reason), nil
 		}
 		return agenthooks.NoDecision(), nil
