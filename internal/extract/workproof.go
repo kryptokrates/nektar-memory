@@ -67,6 +67,8 @@ type rawToolArgs struct {
 	Replacement string `json:"Replacement"`
 	Content     string `json:"content"`
 	FileText    string `json:"file_text"`
+	Patch       string `json:"patch"`
+	Input       string `json:"input"`
 }
 
 var (
@@ -190,6 +192,29 @@ func isResearchShellCommand(cmd string) bool {
 	return false
 }
 
+func extractApplyPatchFile(raw string) string {
+	for _, marker := range []string{"*** Update File:", "*** Add File:", "*** Delete File:", "*** Move to:"} {
+		idx := strings.Index(raw, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(raw[idx+len(marker):])
+		if cut := strings.IndexAny(rest, "\r\n"); cut >= 0 {
+			rest = rest[:cut]
+		}
+		if cut := strings.Index(rest, " @@"); cut >= 0 {
+			rest = rest[:cut]
+		}
+		if cut := strings.Index(rest, "***"); cut >= 0 {
+			rest = rest[:cut]
+		}
+		if f := strings.TrimSpace(rest); f != "" {
+			return f
+		}
+	}
+	return ""
+}
+
 // ClassifyToolStep deterministically categorizes one tool execution into research, file_edit,
 // verify_pass, or verify_fail with zero LLM calls, secret scrubbing, and path sanitization.
 func ClassifyToolStep(cwd, toolName string, inputJSON, outputBytes []byte, isError bool) ClassifiedWorkStep {
@@ -198,11 +223,23 @@ func ClassifyToolStep(cwd, toolName string, inputJSON, outputBytes []byte, isErr
 
 	lowTool := strings.ToLower(strings.TrimSpace(toolName))
 	rawFile := firstNonEmptyField(args.FilePath, args.Path, args.TargetFile)
+	if rawFile == "" && isEditToolName(lowTool) {
+		rawFile = extractApplyPatchFile(firstNonEmptyField(args.Patch, args.Input, args.Command, string(inputJSON)))
+	}
 	relFile := SanitizeHomePaths(normalizeWorkspaceRelPath(cwd, rawFile), cwd)
 	cmd := SanitizeHomePaths(scrubSessionField(firstNonEmptyField(args.Command, args.Cmd, args.CommandLine), 100), cwd)
-	hasMutationBody := firstNonEmptyField(args.NewString, args.NewStr, args.Replacement, args.Content, args.FileText) != ""
+	hasMutationBody := firstNonEmptyField(args.NewString, args.NewStr, args.Replacement, args.Content, args.FileText, args.Patch) != ""
 
-	// 1. Shell / terminal verification or research commands.
+	// 1. Explicit edit/patch tools (e.g. Codex `apply_patch` which carries patch text in `command`/`input`).
+	if isEditToolName(lowTool) && (relFile != "" || hasMutationBody || strings.Contains(lowTool, "patch")) {
+		return ClassifiedWorkStep{
+			Kind:    StepFileEdit,
+			Label:   firstNonEmptyField(relFile, toolName),
+			RelFile: relFile,
+		}
+	}
+
+	// 2. Shell / terminal verification or research commands.
 	if cmd != "" {
 		decodedOut := decodeToolOutputForFailCheck(outputBytes)
 		failed := isError || reFailOutput.MatchString(decodedOut)

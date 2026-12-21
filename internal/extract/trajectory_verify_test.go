@@ -90,3 +90,15 @@ func TestTrajectoryVerify_BlocksPostTestUnverifiedEditAndEmptyTests(t *testing.T
 		t.Fatalf("expected 3x failure loop warning in DiscardedAttempts, got %+v", decValid.DiscardedAttempts)
 	}
 }
+
+func TestClassifyToolStepCodexApplyPatch(t *testing.T) {
+	cwd := `C:\Users\alice\repo`
+	in := []byte(`{"command":"*** Begin Patch\n*** Update File: C:\\Users\\alice\\repo\\calc.go\n@@\n-return a + b\n+return a * b\n*** End Patch"}`)
+	got := ClassifyToolStep(cwd, "apply_patch", in, []byte(`{"ok":true}`), false)
+	if got.Kind != StepFileEdit {
+		t.Fatalf("expected Codex apply_patch to classify as %q, got %q (label=%q rel=%q)", StepFileEdit, got.Kind, got.Label, got.RelFile)
+	}
+	if got.RelFile != "calc.go" {
+		t.Fatalf("expected RelFile=calc.go, got %q", got.RelFile)
+	}
+}
