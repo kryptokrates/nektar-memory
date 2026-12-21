@@ -113,8 +113,11 @@ func SanitizeHomePaths(raw, cwd string) string {
 		return ""
 	}
 	if cwd = strings.TrimSpace(cwd); cwd != "" {
-		slashRawCWD := strings.TrimRight(filepath.ToSlash(cwd), "/") + "/"
-		s = strings.ReplaceAll(s, slashRawCWD, "")
+		normCWD := strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")
+		if normCWD != "" {
+			s = strings.ReplaceAll(s, normCWD+"/", "")
+			s = strings.ReplaceAll(s, strings.ReplaceAll(normCWD, "/", `\`)+`\`, "")
+		}
 		if absCWD, err := filepath.Abs(cwd); err == nil {
 			slashCWD := strings.TrimRight(filepath.ToSlash(absCWD), "/") + "/"
 			backCWD := strings.TrimRight(absCWD, `\`) + `\`

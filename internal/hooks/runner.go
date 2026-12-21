@@ -154,7 +154,9 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 			}
 			seen[key] = true
 			if b.Index != nil && it.Class == "work_proof" && it.Seq > 0 {
-				b.Index.IncrementPromotedSessionReuse(ctx, it.Shard, it.Seq)
+				rCtx, rCancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+				b.Index.IncrementPromotedSessionReuse(rCtx, it.Shard, it.Seq)
+				rCancel()
 			}
 			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, DriftNote: driftBanner, Text: it.Text})
 		}

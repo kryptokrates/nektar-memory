@@ -48,7 +48,10 @@ jobs:
         run: |
           go vet ./...
           go test -v -run TestArch .
-          go test -race -timeout 20m -count=1 ./...
+          go test -race -timeout 15m -count=1 -skip '^(TestPerf01_LargeBrainScalingAndLatencyBudgets|TestLongContextWindow1MillionTokens)$' ./...
+      - name: heavy scaling & 1M-token soak (non-race)
+        run: |
+          go test -timeout 15m -count=1 -run '^(TestPerf01_LargeBrainScalingAndLatencyBudgets|TestLongContextWindow1MillionTokens)$' ./internal/e2e ./internal/mdsync
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
