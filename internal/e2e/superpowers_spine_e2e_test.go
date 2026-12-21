@@ -324,4 +324,32 @@ func TestSuperpowersSpine_WorktreeSharingTDDVerifyBeforeStopAndDeadEndAntiLoop(t
 	if err != nil || !strings.Contains(string(canvasBytes), `"MEMORY.md"`) || !strings.Contains(string(canvasBytes), `"edges"`) {
 		t.Fatalf("expected _nektar/MEMORY_MAP.canvas JSON Canvas 1.0 visual map, got err=%v body=%q", err, string(canvasBytes))
 	}
+
+	// =========================================================================
+	// 6. Deterministic gstack-style Edit-Scope Freeze (`NEKTAR_FREEZE_PATHS=internal/oauth`)
+	// =========================================================================
+	t.Setenv("NEKTAR_TDD_MODE", "0")
+	t.Setenv("NEKTAR_FREEZE_PATHS", "internal/oauth")
+
+	_, freezeBlockedOut := runHook("claude-code", map[string]any{
+		"hook_event_name": "PreToolUse",
+		"session_id":      "wt-b-freeze",
+		"cwd":             wtBDir,
+		"tool_name":       "Edit",
+		"tool_input":      map[string]any{"file_path": "cmd/billing/main.go"},
+	})
+	if !strings.Contains(freezeBlockedOut, "Nektar Edit-Scope Freeze") {
+		t.Fatalf("expected --freeze to block edit outside frozen directory, got: %s", freezeBlockedOut)
+	}
+
+	_, freezeAllowedOut := runHook("claude-code", map[string]any{
+		"hook_event_name": "PreToolUse",
+		"session_id":      "wt-b-freeze",
+		"cwd":             wtBDir,
+		"tool_name":       "Edit",
+		"tool_input":      map[string]any{"file_path": "internal/oauth/refresh.go"},
+	})
+	if strings.Contains(freezeAllowedOut, "Nektar Edit-Scope Freeze") {
+		t.Fatalf("expected --freeze to allow edit inside internal/oauth, got: %s", freezeAllowedOut)
+	}
 }

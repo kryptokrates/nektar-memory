@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,13 +18,14 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-// DisciplineConfig controls deterministic zero-token workflow gates inspired by Superpowers
-// (`verification-before-completion` on Stop and smart `--tdd` on PreToolUse) stored at
-// `~/.nektar/discipline.json` with environment variable overrides.
+// DisciplineConfig controls deterministic zero-token workflow gates inspired by Superpowers & gstack
+// (`verification-before-completion` on Stop, smart `--tdd` on PreToolUse, and `--freeze` edit-scope lock)
+// stored at `~/.nektar/discipline.json` with environment variable overrides.
 type DisciplineConfig struct {
-	RequireVerify bool  `json:"requireVerify"`
-	TDD           bool  `json:"tdd"`
-	UpdatedAt     int64 `json:"updatedAt,omitempty"`
+	RequireVerify bool     `json:"requireVerify"`
+	TDD           bool     `json:"tdd"`
+	FreezePaths   []string `json:"freezePaths,omitempty"`
+	UpdatedAt     int64    `json:"updatedAt,omitempty"`
 }
 
 // SessionStateBackend is an optional Backend extension implemented by both InProcessBackend
@@ -60,7 +62,24 @@ func LoadDisciplineConfig() DisciplineConfig {
 	if v, ok := parseEnvBool("NEKTAR_TDD_MODE"); ok {
 		cfg.TDD = v
 	}
+	if rawFreeze, exists := os.LookupEnv("NEKTAR_FREEZE_PATHS"); exists {
+		cfg.FreezePaths = ParseFreezePathsSpec(rawFreeze)
+	}
 	return cfg
+}
+
+// ParseFreezePathsSpec normalizes comma-separated relative directory/file/glob scopes for `--freeze`.
+func ParseFreezePathsSpec(raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		p := strings.TrimSpace(strings.ReplaceAll(part, "\\", "/"))
+		p = strings.TrimPrefix(p, "./")
+		p = strings.Trim(p, "/")
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func parseEnvBool(key string) (bool, bool) {
@@ -249,6 +268,87 @@ func isFileMutatingTool(tc agenthooks.ToolCall) bool {
 	default:
 		return false
 	}
+}
+
+// CheckFreezePreTool enforces deterministic `gstack`-style `--freeze <paths>` edit-scope locking:
+// when FreezePaths is non-empty, file-mutating tool calls targeting any path outside the allowed
+// directory/file/glob scopes are denied in <1 ms outside the LLM.
+func CheckFreezePreTool(cwd string, tc agenthooks.ToolCall) (blocked bool, reason string) {
+	scopes := LoadDisciplineConfig().FreezePaths
+	if len(scopes) == 0 || !isFileMutatingTool(tc) {
+		return false, ""
+	}
+	targets := extractWriteTargetPaths(tc.Input)
+	if len(targets) == 0 {
+		return false, ""
+	}
+	baseRoot := strings.TrimSpace(cwd)
+	if projRoot := memory.FindProjectRoot(baseRoot); projRoot != "" {
+		baseRoot = projRoot
+	}
+	for _, rawTarget := range targets {
+		relNorm := normalizeTargetRelToRoot(baseRoot, cwd, rawTarget)
+		if !matchesAnyFreezeScope(relNorm, scopes) {
+			return true, fmt.Sprintf(
+				"Nektar Edit-Scope Freeze (--freeze): Editing %q is outside frozen scope [%s]. Keep edits inside the allowed scope or ask the user to run 'nektar protect --unfreeze'.",
+				relNorm, strings.Join(scopes, ", "),
+			)
+		}
+	}
+	return false, ""
+}
+
+func normalizeTargetRelToRoot(projRoot, cwd, target string) string {
+	clean := strings.TrimSpace(target)
+	if clean == "" {
+		return ""
+	}
+	absTarget := clean
+	if !filepath.IsAbs(absTarget) {
+		anchor := strings.TrimSpace(cwd)
+		if anchor == "" {
+			anchor = projRoot
+		}
+		if anchor != "" {
+			absTarget = filepath.Join(anchor, clean)
+		}
+	}
+	absTarget = filepath.Clean(absTarget)
+	if projRoot != "" {
+		if rel, err := filepath.Rel(filepath.Clean(projRoot), absTarget); err == nil {
+			slashed := strings.ReplaceAll(rel, "\\", "/")
+			if slashed != ".." && !strings.HasPrefix(slashed, "../") {
+				return strings.TrimPrefix(slashed, "./")
+			}
+			return slashed
+		}
+	}
+	return strings.TrimPrefix(strings.ReplaceAll(clean, "\\", "/"), "./")
+}
+
+func matchesAnyFreezeScope(relTarget string, scopes []string) bool {
+	if relTarget == "" || relTarget == ".." || strings.HasPrefix(relTarget, "../") {
+		return false
+	}
+	lowTarget := strings.ToLower(strings.Trim(relTarget, "/"))
+	for _, rawScope := range scopes {
+		sc := strings.ToLower(strings.Trim(strings.ReplaceAll(strings.TrimSpace(rawScope), "\\", "/"), "/"))
+		if sc == "" || sc == "." {
+			return true
+		}
+		if lowTarget == sc || strings.HasPrefix(lowTarget, sc+"/") {
+			return true
+		}
+		if strings.ContainsAny(sc, "*?[") {
+			if ok, _ := path.Match(sc, lowTarget); ok {
+				return true
+			}
+			if ok, _ := path.Match(sc, path.Base(lowTarget)); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CheckTDDPreTool enforces opt-in `--tdd` discipline: editing production source files is blocked

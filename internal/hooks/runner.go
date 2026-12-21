@@ -650,6 +650,9 @@ func makeToolPreHandler(b Backend) func(context.Context, *agenthooks.ToolPreEven
 		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
 		defer cancel()
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
+		if blocked, reason := CheckFreezePreTool(cwd, e.Tool); blocked {
+			return agenthooks.Deny(reason), nil
+		}
 		if blocked, reason := CheckTDDPreTool(pCtx, b, sessionID, e.Tool); blocked {
 			return agenthooks.Deny(reason), nil
 		}

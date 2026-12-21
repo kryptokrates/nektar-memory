@@ -135,7 +135,7 @@ func formatPRVisibleSummaryMarkdown(preview *ShareResult) string {
 		preview.SecretsScrubbed, preview.LockedBlocksKept, signerShort)
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "### Verified Agent Work — %s\n\n", sanitizeMarkdownTableCell(title))
+	fmt.Fprintf(&sb, "### Verified Agent Work: %s\n\n", sanitizeMarkdownTableCell(title))
 	sb.WriteString("| Signal | Verified Evidence |\n")
 	sb.WriteString("| :--- | :--- |\n")
 	fmt.Fprintf(&sb, "| **Checks & Outcome** | %s |\n", sanitizeMarkdownTableCell(checksCell))
