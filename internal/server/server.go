@@ -2,13 +2,11 @@ package server
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -79,112 +77,6 @@ func resolveOrCreateAuthToken(app *service.App) string {
 		_ = core.HardenSecretFileACL(tokPath)
 	}
 	return tok
-}
-
-// isExplicitlyAllowedOrigin reports whether origin is a local desktop plugin scheme (`app://*` or
-// `capacitor://localhost`, which browsers forbid web pages from forging and which still require local
-// Bearer token authentication) or is explicitly opted in via NEKTAR_ALLOWED_ORIGINS.
-func isExplicitlyAllowedOrigin(origin string) bool {
-	orig := strings.TrimSpace(origin)
-	if orig == "" {
-		return false
-	}
-	low := strings.ToLower(orig)
-	if strings.HasPrefix(low, "app://") || low == "capacitor://localhost" {
-		return true
-	}
-	raw := strings.TrimSpace(os.Getenv("NEKTAR_ALLOWED_ORIGINS"))
-	if raw == "" {
-		return false
-	}
-	for _, entry := range strings.Split(raw, ",") {
-		if cand := strings.TrimSpace(entry); cand != "" && strings.EqualFold(orig, cand) {
-			return true
-		}
-	}
-	return false
-}
-
-func isAllowedLocalClientOrigin(origin, reqHost string) bool {
-	orig := strings.TrimSpace(origin)
-	if orig == "" {
-		return true
-	}
-	if isExplicitlyAllowedOrigin(orig) {
-		return true
-	}
-	u, err := url.Parse(orig)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	return strings.EqualFold(u.Host, reqHost)
-}
-
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Nektar-Memory-Version", s.Version)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin != "" && isAllowedLocalClientOrigin(origin, r.Host) {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Vary", "Origin")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Nektar-Token, X-Nektar-CSRF")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-	}
-	if !s.checkAuthAndCSRF(w, r) {
-		return
-	}
-	s.mux.ServeHTTP(w, r)
-}
-
-func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
-	p := r.URL.Path
-	// Public read-only health/readiness probes.
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz" {
-			return true
-		}
-	}
-	// 1. Browser cross-origin / CSRF defense on state-mutating requests.
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	explicitOrigin := isExplicitlyAllowedOrigin(origin)
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		if (sfs == "cross-site" || sfs == "same-site") && !explicitOrigin {
-			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site request blocked"})
-			return false
-		}
-		if origin != "" && !isAllowedLocalClientOrigin(origin, r.Host) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin request blocked"})
-			return false
-		}
-		if sfs != "" && r.Header.Get("Authorization") == "" && r.Header.Get("X-Nektar-Token") == "" && p != "/mcp" {
-			if strings.TrimSpace(r.Header.Get("X-Nektar-CSRF")) != "1" {
-				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "missing X-Nektar-CSRF: 1 header"})
-				return false
-			}
-		}
-	}
-	// 2. Bearer / X-Nektar-Token check when authentication is active.
-	if s.AuthToken == "" {
-		return true
-	}
-	got := strings.TrimSpace(r.Header.Get("X-Nektar-Token"))
-	if got == "" {
-		auth := strings.TrimSpace(r.Header.Get("Authorization"))
-		if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-			got = strings.TrimSpace(auth[7:])
-		}
-	}
-	if len(got) != len(s.AuthToken) || subtle.ConstantTimeCompare([]byte(got), []byte(s.AuthToken)) != 1 {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized: provide Authorization: Bearer <http-token>"})
-		return false
-	}
-	return true
 }
 
 func (s *Server) registerRoutes() {
@@ -495,10 +387,17 @@ func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
-	var in memengine.RememberInput
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&in); err != nil {
+	var req struct {
+		memengine.RememberInput
+		Space string `json:"space"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	in := req.RememberInput
+	if strings.TrimSpace(in.Shard) == "" && strings.TrimSpace(req.Space) != "" {
+		in.Shard = strings.TrimSpace(req.Space)
 	}
 	res, err := s.App.Remember(r.Context(), "http", in)
 	if err != nil {
