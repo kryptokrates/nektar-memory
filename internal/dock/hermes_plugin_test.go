@@ -61,6 +61,33 @@ func TestDockHermesInstallsAndUninstallsNativeMemoryPlugin(t *testing.T) {
 		t.Fatalf("expected plugins.enabled to preserve google & nektar and add nektar-memory:\n%s", cfgStr)
 	}
 
+	// When unified plugins/nektar/plugin.yaml exists, dockHermes excludes duplicate `verify` MCP tool
+	// and never leaks ephemeral .test binaries into non-temp Hermes directories.
+	if err := os.MkdirAll(filepath.Join(hermesDir, "plugins", "nektar"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hermesDir, "plugins", "nektar", "plugin.yaml"), []byte("name: nektar\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resWithJudge := dockHermes(hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
+		Home:    home,
+		ExePath: "/usr/local/bin/nektar-memory",
+		LiveURL: "http://127.0.0.1:18422",
+	})
+	if resWithJudge.Error != "" {
+		t.Fatalf("dockHermes with plugins/nektar failed: %s", resWithJudge.Error)
+	}
+	cfgJudgeBytes, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(cfgJudgeBytes), "exclude:") || !strings.Contains(string(cfgJudgeBytes), "verify") {
+		t.Fatalf("expected tools.exclude=[verify] when plugins/nektar is installed:\n%s", string(cfgJudgeBytes))
+	}
+	if gotExe := sanitizeHermesMemoryExecutable("/opt/hermes", filepath.Join(os.TempDir(), "e2e.test.exe")); strings.Contains(gotExe, ".test") {
+		t.Fatalf("expected sanitizeHermesMemoryExecutable to reject .test.exe binary on non-temp dir, got %q", gotExe)
+	}
+	if isRealUserHome(home) {
+		t.Fatalf("expected isRealUserHome(%q) inside t.TempDir() to be false", home)
+	}
+
 	// Uninstall must cleanly remove plugins/nektar-memory and remove nektar-memory from plugins.enabled while keeping nektar.
 	unRes := dockHermes(hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
 		Home:      home,

@@ -165,10 +165,12 @@ func cmdDown(args []string) error {
 func cmdSetup(args []string) error {
 	var g globalFlags
 	var dryRun, noDaemon, asJSON bool
+	var homeOverride string
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview detected coding agents without modifying files")
 	fs.BoolVar(&noDaemon, "no-daemon", false, "Wire hooks and MCP configs without starting the background service")
+	fs.StringVar(&homeOverride, "home", "", "Home directory override for IDE hook discovery")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -184,7 +186,10 @@ func cmdSetup(args []string) error {
 		daemonRunning = err == nil && probeDaemonHealth(ctx, baseURL, 250*time.Millisecond)
 	}
 
-	home, _ := os.UserHomeDir()
+	home := strings.TrimSpace(homeOverride)
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	exe, _ := os.Executable()
 	opts := dock.Options{
 		Home:    home,

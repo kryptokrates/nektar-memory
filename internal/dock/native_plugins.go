@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,13 +46,14 @@ func stripLegacyHermesMemoryProviderAST(root *yaml.Node) {
 }
 
 type hermesWireSpec struct {
-	exePath      string
-	liveURL      string
-	tok          string
-	enableMarket bool
-	disableHooks bool
-	dry          bool
-	uninstall    bool
+	exePath       string
+	liveURL       string
+	tok           string
+	enableMarket  bool
+	disableHooks  bool
+	excludeVerify bool
+	dry           bool
+	uninstall     bool
 }
 
 // wireHermesConfigYaml merges or removes mcp_servers.nektar-memory in Hermes config.yaml via comment-preserving yaml.v3 AST,
@@ -106,27 +108,59 @@ func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	return true, writeFileAtomic(cfgPath, out, 0o600)
 }
 
+func sanitizeHermesMemoryExecutable(hermesDir, exePath string) string {
+	clean := strings.TrimSpace(exePath)
+	if clean == "" {
+		return "nektar-memory"
+	}
+	if isUnderTempDir(hermesDir) {
+		return clean
+	}
+	lowBase := strings.ToLower(filepath.Base(clean))
+	isEphemeralTestBin := isUnderTempDir(clean) ||
+		strings.HasSuffix(lowBase, ".test") ||
+		strings.HasSuffix(lowBase, ".test.exe")
+	if !isEphemeralTestBin {
+		return clean
+	}
+	if looked, err := exec.LookPath("nektar-memory"); err == nil && strings.TrimSpace(looked) != "" && !isUnderTempDir(looked) {
+		return "nektar-memory"
+	}
+	if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
+		cand := filepath.Join(localApp, "nektar", "nektar-memory.exe")
+		if fileExists(cand) {
+			return cand
+		}
+	}
+	return "nektar-memory"
+}
+
 func buildHermesNektarNode(spec hermesWireSpec) *yaml.Node {
+	var node *yaml.Node
 	if isLoopbackURL(spec.liveURL) && strings.TrimSpace(spec.exePath) != "" {
-		return yamlKVNode(
+		node = yamlKVNode(
 			"command", yamlQuotedStrNode(spec.exePath),
 			"args", yamlStrSeqNode(mcpCommandArgsForClient(spec.enableMarket, "hermes"), true),
 			"enabled", yamlBoolNode(true),
 		)
+	} else {
+		mcpURL := strings.TrimRight(strings.TrimSpace(spec.liveURL), "/")
+		if mcpURL == "" {
+			mcpURL = "http://127.0.0.1:18422"
+		}
+		if !strings.HasSuffix(mcpURL, "/mcp") {
+			mcpURL += "/mcp"
+		}
+		node = yamlKVNode(
+			"url", yamlStrNode(mcpURL),
+			"enabled", yamlBoolNode(true),
+		)
+		if tok := core.DeriveClientDockToken(spec.tok, "hermes"); tok != "" {
+			yamlMapSet(node, "headers", yamlKVNode("Authorization", yamlQuotedStrNode("Bearer "+tok)))
+		}
 	}
-	mcpURL := strings.TrimRight(strings.TrimSpace(spec.liveURL), "/")
-	if mcpURL == "" {
-		mcpURL = "http://127.0.0.1:18422"
-	}
-	if !strings.HasSuffix(mcpURL, "/mcp") {
-		mcpURL += "/mcp"
-	}
-	node := yamlKVNode(
-		"url", yamlStrNode(mcpURL),
-		"enabled", yamlBoolNode(true),
-	)
-	if tok := core.DeriveClientDockToken(spec.tok, "hermes"); tok != "" {
-		yamlMapSet(node, "headers", yamlKVNode("Authorization", yamlQuotedStrNode("Bearer "+tok)))
+	if spec.excludeVerify {
+		yamlMapSet(node, "tools", yamlKVNode("exclude", yamlStrSeqNode([]string{"verify"}, true)))
 	}
 	return node
 }
@@ -150,14 +184,16 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 		res.Changed = true
 		res.Notes = append(res.Notes, "cleaned legacy plugin -> "+legacy)
 	}
+	hasNektarJudgePlugin := fileExists(filepath.Join(hermesDir, "plugins", "nektar", "plugin.yaml"))
 	spec := hermesWireSpec{
-		exePath:      exePath,
-		liveURL:      liveURL,
-		tok:          opts.Token,
-		enableMarket: opts.EnableMarket,
-		disableHooks: opts.DisableHooks,
-		dry:          opts.Dry,
-		uninstall:    opts.Uninstall,
+		exePath:       sanitizeHermesMemoryExecutable(hermesDir, exePath),
+		liveURL:       liveURL,
+		tok:           opts.Token,
+		enableMarket:  opts.EnableMarket,
+		disableHooks:  opts.DisableHooks,
+		excludeVerify: hasNektarJudgePlugin,
+		dry:           opts.Dry,
+		uninstall:     opts.Uninstall,
 	}
 	if cChanged, cErr := wireHermesConfigYaml(cfgPath, spec); cErr != nil {
 		res.Error = cErr.Error()

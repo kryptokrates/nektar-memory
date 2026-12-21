@@ -34,7 +34,31 @@ type DetectOptions struct {
 	CheckPath    *bool // nil => auto (true only when Home is the real user home dir)
 }
 
+func isUnderTempDir(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return false
+	}
+	absP, err := filepath.Abs(trimmed)
+	if err != nil {
+		return false
+	}
+	absTmp, err := filepath.Abs(os.TempDir())
+	if err != nil || absTmp == "" {
+		return false
+	}
+	lowP := strings.ToLower(filepath.Clean(absP))
+	lowTmp := strings.ToLower(filepath.Clean(absTmp))
+	return lowP == lowTmp || strings.HasPrefix(lowP, lowTmp+string(filepath.Separator))
+}
+
 func isRealUserHome(home string) bool {
+	if strings.TrimSpace(os.Getenv("NEKTAR_ISOLATED_DAEMON")) == "1" {
+		return false
+	}
+	if isUnderTempDir(home) {
+		return false
+	}
 	realHome, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(realHome) == "" || strings.TrimSpace(home) == "" {
 		return false

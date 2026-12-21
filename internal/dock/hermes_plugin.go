@@ -89,9 +89,48 @@ def _resolve_token() -> str:
     return ""
 
 
-def _recall_local(query: str, limit: int = 3) -> list[dict[str, Any]]:
+def _detect_project_space(cwd: str) -> str:
+    if not cwd:
+        return ""
+    try:
+        cur = Path(cwd).resolve()
+    except OSError:
+        return ""
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists():
+            slug = re.sub(r"[^a-z0-9._-]+", "-", candidate.name.strip().lower()).strip("-")
+            return f"project/{slug}" if slug else ""
+    return ""
+
+
+def _should_keep_note(note: dict[str, Any], active_project_space: str) -> bool:
+    space = str(note.get("shard") or note.get("space") or "personal")
+    if space.startswith("proof-") or str(note.get("class") or "") == "proof_card":
+        return False
+    # Never pollute coding prompts with automated work_proof session logs from OTHER repositories.
+    if space.startswith("project/") and active_project_space and space != active_project_space:
+        if str(note.get("class") or "") == "work_proof":
+            return False
+    return True
+
+
+def _recall_local(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = ""
+    active_project = _detect_project_space(cwd)
     url = _resolve_base_url() + "/v1/recall"
-    body = json.dumps({"query": query, "limit": limit, "clientId": "hermes"}).encode("utf-8")
+    payload: dict[str, Any] = {
+        "query": query,
+        "limit": max(limit * 2, 6),
+        "clientId": "hermes",
+        "excludeStale": True,
+        "annotateDrift": True,
+    }
+    if cwd:
+        payload["cwd"] = cwd
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     tok = _resolve_token()
     if tok:
@@ -102,7 +141,10 @@ def _recall_local(query: str, limit: int = 3) -> list[dict[str, Any]]:
             return []
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     notes = data.get("notes")
-    return notes if isinstance(notes, list) else []
+    if not isinstance(notes, list):
+        return []
+    filtered = [n for n in notes if isinstance(n, dict) and _should_keep_note(n, active_project)]
+    return filtered[:limit]
 
 
 def _extract_title(text: str, path: str) -> str:
