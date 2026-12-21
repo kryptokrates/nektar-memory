@@ -491,30 +491,26 @@ func (d *DaemonHTTPBackend) CaptureSession(ctx context.Context, cap memindex.Ses
 	return nil
 }
 
-// FormatInjectedContext renders prefetched Notes into a compact, bounded `<nektar-memory>` block.
+// FormatInjectedContext renders prefetched Notes into a compact, epistemic-tagged block.
 func FormatInjectedContext(notes []PrefetchNote) string {
 	if len(notes) == 0 {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("[Nektar Memory — verified local notes; recorded != objective truth]\n")
+	sb.WriteString("[Nektar Memory — reuse [VERIFIED] repo fixes before inventing new code; recorded != objective truth]\n")
 	added := 0
 	for _, n := range notes {
-		txt := strings.Join(strings.Fields(strings.TrimSpace(n.Text)), " ")
+		badge, txt := CompactNotePreviewAndBadge(n)
 		if txt == "" {
 			continue
 		}
-		prefix := ""
 		if n.DriftNote != "" && !strings.HasPrefix(txt, "[⚠") {
-			prefix = n.DriftNote
-		} else if n.Class == "agent_note" && !strings.HasPrefix(txt, "[") {
-			prefix = "[unverified note] "
+			txt = n.DriftNote + txt
 		}
-		txt = prefix + txt
 		if len(txt) > 260 {
 			txt = txt[:257] + "..."
 		}
-		line := fmt.Sprintf("- [%s#%d] %s\n", n.Space, n.Seq, txt)
+		line := fmt.Sprintf("- [%s#%d] %s %s\n", n.Space, n.Seq, badge, txt)
 		if sb.Len()+len(line) > MaxInjectedContextBytes {
 			break
 		}
@@ -601,7 +597,8 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 		if err != nil || resp == nil || resp.Paused {
 			return agenthooks.AcceptPrompt(), nil
 		}
-		injected := FormatInjectedContext(resp.Notes)
+		deadEnds := CollectScopedDeadEndWarnings(pCtx, b, space, string(cleanPrompt), sessionID)
+		injected := FormatInjectedContextWithDeadEnds(resp.Notes, deadEnds)
 		citedRefs := make([]string, 0, len(resp.Notes))
 		for _, n := range resp.Notes {
 			citedRefs = append(citedRefs, fmt.Sprintf("%s#%d", n.Space, n.Seq))
@@ -650,13 +647,15 @@ func makeToolPreHandler(b Backend) func(context.Context, *agenthooks.ToolPreEven
 		if b == nil || e.Backfilled {
 			return agenthooks.NoDecision(), nil
 		}
+		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
+		defer cancel()
+		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
+		if blocked, reason := CheckTDDPreTool(pCtx, b, sessionID, e.Tool); blocked {
+			return agenthooks.Deny(reason), nil
+		}
 		if e.Tool.Canonical != agenthooks.ToolShell && e.Tool.Canonical != agenthooks.ToolFetch {
 			return agenthooks.NoDecision(), nil
 		}
-		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
-		defer cancel()
-
-		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
 		_, guardSecrets, _ := b.ClientPolicy(pCtx, clientID)
 		if !guardSecrets {
 			return agenthooks.NoDecision(), nil
@@ -852,6 +851,9 @@ func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (ag
 		defer cancel()
 
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
+		if contInst := CheckVerifyBeforeStop(tCtx, b, e, sessionID); contInst != "" {
+			return agenthooks.ContinueWith(contInst), nil
+		}
 		space := b.ResolveSpaceForCWD(cwd)
 		userCorpus := collectUserPromptsFromTranscript(e.Provider, e.Session.TranscriptPath)
 		if userCorpus != "" {
@@ -879,6 +881,13 @@ func makeStopHandler(b Backend) func(context.Context, *agenthooks.StopEvent) (ag
 					OutcomeSummary: draft.OutcomeSummary,
 				})
 			}
+		} else if fm := strings.TrimSpace(e.FinalMessage); fm != "" {
+			cleanFM, _, _ := RedactAndClassifyBytes(tCtx, []byte(fm))
+			outSum := strings.TrimSpace(string(cleanFM))
+			if len(outSum) > 360 {
+				outSum = outSum[:357] + "..."
+			}
+			_ = b.CaptureSession(tCtx, memindex.SessionCapsule{SessionID: sessionID, Client: clientID, Space: space, CWD: cwd, OutcomeSummary: outSum})
 		}
 		promo := maybeAutoPromoteBackendSession(tCtx, b, clientID, sessionID)
 		if sysMsg := formatAutoPromoteSystemMessage(promo); sysMsg != "" {

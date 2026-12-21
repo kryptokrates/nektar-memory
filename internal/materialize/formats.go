@@ -293,6 +293,12 @@ func renderMarkdownArtifacts(space, filterClean string, spineDocs []renderedArti
 
 func renderObsidianArtifacts(space, filterClean string, spineDocs []renderedArtifact, notes []freeNote, rulesMD []byte) []renderedArtifact {
 	out := renderMarkdownArtifacts(space, filterClean, spineDocs, notes, true)
+	if filterClean == "" && len(out) > 0 {
+		out = append(out,
+			renderedArtifact{relPath: "_nektar/MEMORIES.base", content: buildObsidianBaseYAML(space)},
+			renderedArtifact{relPath: "_nektar/MEMORY_MAP.canvas", content: buildObsidianCanvasJSON(space, spineDocs, notes)},
+		)
+	}
 	if filterClean == "" && len(rulesMD) > 0 {
 		out = append(out, renderedArtifact{relPath: "_nektar/ACTIVE_RULES.md", content: ensureTrailingLFBytes(rulesMD)})
 	}

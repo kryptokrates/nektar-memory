@@ -256,6 +256,7 @@ Usage:
 Everyday Commands:
   setup       Auto-connect Claude Code, Cursor, Codex & OpenBot + start silent background service
   demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + .proof.html)
+  handoff     Build a compact, secret-safe context packet to switch agents mid-task (-copy, -out)
   ask         Search verified Library memories & notes (~10 ms; -include-discarded for Flight Recorder)
   remember    Save a private note manually into a Space
   undo        Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (-list)

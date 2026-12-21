@@ -76,7 +76,7 @@ var (
 	reExplicitSave = regexp.MustCompile(`^(?i)(?:please\s+)?(?:remember(?:\s+that)?|save\s+(?:this\s+)?note|note\s+to\s+self|keep\s+in\s+mind|don'?t\s+forget(?:\s+that)?)\s*[:,\-]?\s+(.+)$`)
 	reDecision     = regexp.MustCompile(`^(?i)(?:(?:architecture\s+)?decision|adr(?:-\d+)?)\s*[:\-]\s*(.+)$`)
 	reWeDecided    = regexp.MustCompile(`^(?i)(?:we\s+(?:decided|agreed|standardized)\s+(?:to|on)\s+.+)$`)
-	reImperative   = regexp.MustCompile(`^(?i)(?:please\s+)?(always\s+\S.+|never\s+\S.+|do\s+not\s+ever\s+\S.+|prefer\s+\S.+\s+(?:over|instead\s+of)\s+\S.+)$`)
+	reImperative   = regexp.MustCompile(`^(?i)(?:please\s+)?(always\s+\S.+|never\s+\S.+|do\s+not\s+ever\s+\S.+|prefer\s+\S.+\s+(?:over|instead\s+of)\s+\S.+|(?:from\s+now\s+on|in\s+this\s+repo(?:sitory)?)\s*,?\s*(?:always|never|use|do\s+not|don'?t)\s+\S.+|stop\s+using\s+\S.+\s+(?:and\s+)?use\s+\S.+)$`)
 	reIdentity     = regexp.MustCompile(`^(?i)(my\s+(?:name|timezone|time\s+zone|role|title|handle|email|github|preferred\s+language|editor|os)\s+is\s+\S.+|i\s+(?:live|work)\s+in\s+\S.+|i\s+prefer\s+\S.+)$`)
 	reProjectFact  = regexp.MustCompile(`^(?i)(our\s+(?:production|staging|main|primary|api|database|repo|monorepo|ci|release)\s+\S.+\s+(?:runs\s+on|uses|requires|lives\s+in|is\s+hosted\s+on)\s+\S.+)$`)
 	reQuestionLead = regexp.MustCompile(`^(?i)(what|why|how|when|where|who|which|can\s+you|could\s+you|would\s+you|should\s+(?:i|we)|is\s+(?:it|there|this)|are\s+(?:we|you|there)|do\s+you|did\s+(?:we|you))\b`)
