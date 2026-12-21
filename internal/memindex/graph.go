@@ -66,7 +66,7 @@ type TagCount struct {
 	Count int    `json:"count"`
 }
 
-// SpaceGraphReport summarizes the Obsidian / Basic-Memory compatible Markdown link graph for a Space.
+// SpaceGraphReport summarizes the portable Markdown link graph (`[[wikilinks]]` and `[label](path.md)`) for a Space.
 type SpaceGraphReport struct {
 	Space           string             `json:"space"`
 	Nodes           []GraphNodeSummary `json:"nodes"`
@@ -117,7 +117,7 @@ func NormalizeGraphTarget(raw string) string {
 	return low
 }
 
-// NormalizeGraphStem returns the basename-only normalized stem for Obsidian bare-[[Title]] resolution.
+// NormalizeGraphStem returns the basename-only normalized stem for bare-[[Title]] resolution.
 func NormalizeGraphStem(raw string) string {
 	norm := NormalizeGraphTarget(raw)
 	if norm == "" {
@@ -328,7 +328,7 @@ func ExtractMarkdownGraph(relPath, raw string) ExtractedGraph {
 			}
 		}
 
-		// 2. Obsidian `[[WikiLinks]]` and `[[Target#Section|Alias]]`.
+		// 2. Portable `[[WikiLinks]]` and `[[Target#Section|Alias]]`.
 		for _, m := range reWikiLink.FindAllStringSubmatch(line, -1) {
 			isEmbed := m[1] == "!"
 			inner := strings.TrimSpace(m[2])

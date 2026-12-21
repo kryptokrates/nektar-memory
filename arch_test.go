@@ -22,12 +22,13 @@ var packageLayer = map[string]int{
 	"importer":    0,
 	"judgebridge": 0,
 
-	// Layer 1: Markdown AST sync, folder ingest, universal multi-client dock, hooks, cryptographic doors & blogs.
-	"dock":   1,
-	"doors":  1,
-	"mdsync": 1,
-	"ingest": 1,
-	"hooks":  1,
+	// Layer 1: Markdown AST sync, universal slot shatter/materialize compiler, folder ingest, multi-client dock, hooks, cryptographic doors.
+	"dock":        1,
+	"doors":       1,
+	"mdsync":      1,
+	"materialize": 1,
+	"ingest":      1,
+	"hooks":       1,
 
 	// Layer 2: composed MemoryApp service.
 	"service": 2,

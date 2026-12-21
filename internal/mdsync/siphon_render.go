@@ -181,7 +181,7 @@ type StubReplacement struct {
 }
 
 // FormatLockedStub renders the clean, deterministic 1-line CommonMark `[!LOCKED]` stub written onto disk.
-// Inside Obsidian (with the `nektar` plugin), this callout is rendered interactively in RAM (Reveal / Edit / Unlock)
+// Compatible Markdown editor plugins can render this callout interactively in RAM (Reveal / Edit / Unlock)
 // without ever writing plaintext to disk or embedding local browser URLs in Markdown files.
 func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	ehShort := strings.ToLower(strings.TrimSpace(ehHex))

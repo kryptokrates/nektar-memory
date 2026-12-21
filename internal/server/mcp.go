@@ -32,7 +32,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "nektar-memory manages encrypted, Git-versioned Markdown Memory Spaces (notes, plans, drafts, branches, diffs, merges, tags, time-travel recall, and signed nektarr1.* receipts) plus 100% offline iLang v5.0 tools. Use `remember` to save a note (branch-aware, L0/L25/L80), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|ingest|promote_to_judge|status|judge_status`). For formal yes/no rule enforcement (PROVEN/DENIED verdicts), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Robot Judge."
+	instructions := "nektar-memory manages encrypted, Git-versioned Markdown Memory Spaces (notes, plans, drafts, branches, diffs, merges, tags, time-travel recall, and signed nektarr1.* receipts) plus 100% offline iLang v5.0 tools. Use `remember` to save a note (branch-aware, L0/L25/L80), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|status|judge_status`). For formal yes/no rule enforcement (PROVEN/DENIED verdicts), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Robot Judge."
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -156,12 +156,13 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(res), res, nil
 	})
 
-	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, sync, ingest, anchor, promote_to_judge, sessions, graph, consolidate)
+	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, ingest, materialize, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|sync|attach_vault|vaults|ingest|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|status|judge_status"`
+		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|status|judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
 		Branch      string            `json:"branch,omitempty"`
 		Path        string            `json:"path,omitempty"`
+		Format      string            `json:"format,omitempty" jsonschema:"auto|md|obsidian|txt|llms-txt"`
 		AtCommit    string            `json:"atCommit,omitempty"`
 		Source      string            `json:"source,omitempty"`
 		From        string            `json:"from,omitempty"`
@@ -172,10 +173,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Message     string            `json:"message,omitempty"`
 		TargetShard string            `json:"targetShard,omitempty"`
 		Seq         int64             `json:"seq,omitempty"`
+		Force       bool              `json:"force,omitempty"`
+		Unseal      bool              `json:"unseal,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Memory Spaces (list, log, branches, read, diff, merge, sync, vaults, sessions, graph, consolidate, status).",
+		Description: "Manage Git-versioned Memory Spaces (list, log, branches, read, diff, merge, ingest, materialize, sessions, graph, consolidate, status).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
@@ -266,9 +269,6 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				}
 				err = nil
 			} else {
-				if mErr == nil && targetBranch == "main" {
-					app.ProjectSpaceToAttachedVault(ctx, args.Memory)
-				}
 				out, err = mRes, mErr
 			}
 		case "tag":
@@ -285,19 +285,19 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			}
 		case "anchor":
 			out, err = app.Engine.AnchorShard(ctx, args.Memory)
-		case "sync":
-			dir := args.Source
-			if dir == "" {
-				dir = "."
-			}
-			out, err = app.SyncWorkspace(ctx, dir, args.Memory, args.Branch)
-		case "attach_vault":
-			out, err = app.AttachVault(ctx, args.Source, args.Memory)
-		case "vaults":
-			vs := app.ListAttachedVaults()
-			out = map[string]any{"count": len(vs), "vaults": vs}
 		case "ingest":
 			out, err = app.Ingest(ctx, ingest.Request{Source: args.Source, Repo: args.Memory, Branch: args.Branch})
+		case "materialize":
+			out, err = app.MaterializeSafe(ctx, service.MaterializeInput{
+				Space:      args.Memory,
+				Branch:     args.Branch,
+				OutPath:    args.Source,
+				FilterPath: args.Path,
+				Format:     args.Format,
+				AtRef:      args.AtCommit,
+				Force:      args.Force,
+				Unseal:     args.Unseal,
+			})
 		case "forget":
 			err = app.Engine.Forget(ctx, args.Memory, args.Seq)
 			if err == nil {

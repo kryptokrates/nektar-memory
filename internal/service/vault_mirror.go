@@ -1,68 +1,14 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/natefinch/atomic"
-
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 )
-
-const (
-	vaultMirrorDirName  = "_nektar"
-	vaultMirrorFileName = "ACTIVE_RULES.md"
-)
-
-// RefreshVaultRuleMirrors renders a fresh read-only `<vault>/_nektar/ACTIVE_RULES.md` snapshot
-// from the connected Nektar Robot Judge (strictly capped at Tier <= 25) across all attached vaults.
-func (a *App) RefreshVaultRuleMirrors(ctx context.Context) (int, error) {
-	if a == nil {
-		return 0, nil
-	}
-	vaults := a.loadAttachedVaultsRaw()
-	if len(vaults) == 0 {
-		return 0, nil
-	}
-	content := a.buildActiveRulesMarkdown(ctx)
-	updated := 0
-	var lastErr error
-	for _, v := range vaults {
-		info, err := os.Stat(v.Path)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		if _, wErr := writeRulesMirrorBytes(v.Path, content); wErr != nil {
-			lastErr = wErr
-			continue
-		}
-		updated++
-	}
-	return updated, lastErr
-}
-
-func (a *App) writeVaultRulesMirror(ctx context.Context, vaultDir string) (string, error) {
-	content := a.buildActiveRulesMarkdown(ctx)
-	return writeRulesMirrorBytes(vaultDir, content)
-}
-
-func writeRulesMirrorBytes(vaultDir string, content []byte) (string, error) {
-	dir := filepath.Join(vaultDir, vaultMirrorDirName)
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // user-attached Obsidian vault mirror folder
-		return "", err
-	}
-	dst := filepath.Join(dir, vaultMirrorFileName)
-	if err := atomic.WriteFile(dst, bytes.NewReader(content)); err != nil {
-		return "", err
-	}
-	return dst, nil
-}
 
 func (a *App) buildActiveRulesMarkdown(ctx context.Context) []byte {
 	var b strings.Builder
@@ -76,7 +22,7 @@ func (a *App) buildActiveRulesMarkdown(ctx context.Context) []byte {
 	b.WriteString("# Nektar — Active Rules (Read-Only View)\n\n")
 	b.WriteString("> [!INFO] Read-Only Mirror from Nektar\n")
 	b.WriteString("> **Nektar is the single source of truth for your active rules.**\n")
-	b.WriteString("> This file is generated automatically for inspection in Obsidian (`_nektar/` is never imported back into memory).\n")
+	b.WriteString("> This file is generated automatically for inspection in any Markdown editor (`_nektar/` is never imported back into memory).\n")
 	b.WriteString("> To add, change, or check a rule with a verifiable receipt, simply ask in **Hermes**.\n")
 	b.WriteString("> *(Only public/standard Tier ≤ 25 rules are shown here; private Tier-80 secrets never touch disk.)*\n\n")
 

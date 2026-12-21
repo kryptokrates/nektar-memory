@@ -164,12 +164,11 @@ func cmdDown(args []string) error {
 // for every detected coding agent (Claude Code, Cursor, Codex, OpenBot, Hermes, Gemini, etc.).
 func cmdSetup(args []string) error {
 	var g globalFlags
-	var dryRun, noDaemon, linkObsidian, asJSON bool
+	var dryRun, noDaemon, asJSON bool
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview detected coding agents without modifying files")
 	fs.BoolVar(&noDaemon, "no-daemon", false, "Wire hooks and MCP configs without starting the background service")
-	fs.BoolVar(&linkObsidian, "link-obsidian", false, "Attach detected Obsidian vaults for live ACTIVE_RULES.md & > [!LOCK] sync")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -195,29 +194,13 @@ func cmdSetup(args []string) error {
 	}
 	results := dock.Apply(opts, fs.Args())
 
-	obsidianVaults := discoverObsidianVaults()
-	var linkedVaults []string
-	if linkObsidian && !dryRun && daemonRunning && len(obsidianVaults) > 0 {
-		for _, v := range obsidianVaults {
-			space := strings.ToLower(strings.TrimSpace(filepath.Base(v)))
-			if _, code, vErr := daemonDoJSON(ctx, g, http.MethodPost, "/v1/vaults/attach", map[string]any{
-				"path":  v,
-				"space": space,
-			}); vErr == nil && code == http.StatusOK {
-				linkedVaults = append(linkedVaults, v)
-			}
-		}
-	}
-
 	payload := map[string]any{
-		"ok":             true,
-		"dryRun":         dryRun,
-		"daemonUrl":      baseURL,
-		"daemonRunning":  daemonRunning,
-		"daemonStarted":  daemonStarted,
-		"clients":        results,
-		"obsidianVaults": obsidianVaults,
-		"linkedVaults":   linkedVaults,
+		"ok":            true,
+		"dryRun":        dryRun,
+		"daemonUrl":     baseURL,
+		"daemonRunning": daemonRunning,
+		"daemonStarted": daemonStarted,
+		"clients":       results,
 	}
 	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	if asJSON || !isTTY {
@@ -257,16 +240,6 @@ func cmdSetup(args []string) error {
 			fmt.Printf("    • %-16s (%s%s)\n", r.Label, state, extra)
 		}
 	}
-	if len(obsidianVaults) > 0 {
-		fmt.Printf("\n  Obsidian vaults    : %d detected\n", len(obsidianVaults))
-		for _, v := range obsidianVaults {
-			if len(linkedVaults) > 0 {
-				fmt.Printf("    • %s  (linked · _nektar/ACTIVE_RULES.md live)\n", v)
-			} else {
-				fmt.Printf("    • %s  →  nektar setup --link-obsidian\n", v)
-			}
-		}
-	}
 	fmt.Println()
 	fmt.Println("  Try the 60-second live demo      : nektar demo -open")
 	fmt.Println("  Share a secret-safe Proof Card   : nektar share -open")
@@ -303,13 +276,13 @@ Advanced & Plumbing Commands:
   serve          Run the local HTTP & MCP server in the foreground
   recall         Targeted Space/branch/time-travel search (-at commit, -graph, -sessions)
   sessions       Inspect or manage captured coding-session logs: list | search | show | promote | forget
-  sync | watch   Sync or watch a Markdown/Obsidian folder with > [!LOCK] vault encryption
+  materialize    Reconstruct read-only .md, .txt, llms.txt, or wikilink-preset views from fragments (-at commit, -unseal)
   brain          Structured Markdown brains: init | check | consolidate | boot | paste | handoff | sign-handoff | install-push-guard
   doors          Encrypted Secret Doors: harvest | add | unlock | otp | verify | status | enroll-device | revoke-device
   dock           Inspect or target specific AI clients (21 supported clients)
   repo           Git-DAG Spaces: list | log | diff | branch | merge | anchor | export | markdown
-  import|ingest  Import ChatGPT/Claude/DeepSeek .zip exports or ingest local folders
-  ground|unseal  Issue signed grounding receipts or operator-unseal [!LOCKED] blocks
+  import|ingest  Import ChatGPT/Claude/DeepSeek .zip exports or shatter local files/folders into fragments
+  ground         Issue signed grounding receipts against committed memory fragments
   ilang | judge  Offline iLang validator & optional Nektar safety rule engine bridge
   remote-install Install git-remote-nektar for encrypted nektar:// Git remotes
   wallet         Optional self-funding & signing identity details (not needed for default usage)

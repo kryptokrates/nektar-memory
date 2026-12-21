@@ -48,16 +48,24 @@ func TestBrainLifecycle_EncryptedLock_BootPacket_HandoffReview_GitExport(t *test
 	if err != nil {
 		t.Fatalf("InitAndSyncBrain: %v", err)
 	}
-	if syncRes.Sync == nil || syncRes.Sync.SiphonedOnlyMe != 1 {
-		t.Fatalf("expected 1 siphoned [!LOCK] secret, got %+v", syncRes.Sync)
+	if syncRes.Ingest == nil || syncRes.Ingest.SiphonedLocks != 1 {
+		t.Fatalf("expected 1 siphoned [!LOCK] secret, got %+v", syncRes.Ingest)
 	}
-	// Verify plaintext secret was scrubbed from disk and replaced with tamper-evident [!LOCKED] stub!
-	onDisk, err := os.ReadFile(secretPath)
+	// Verify materialized safe output replaces secret with tamper-evident [!LOCKED] stub (zero plaintext)!
+	matDir := filepath.Join(tmp, "mat-safe")
+	if _, err := app.MaterializeSafe(ctx, MaterializeInput{
+		Space:   "brain-pilot",
+		OutPath: matDir,
+		Format:  "auto",
+	}); err != nil {
+		t.Fatalf("MaterializeSafe: %v", err)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(matDir, "memory", "keys.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(onDisk), "PROD_SECRET_DO_NOT_LEAK") || !strings.Contains(string(onDisk), "[!LOCKED]") {
-		t.Fatalf("expected [!LOCK] secret siphoned to [!LOCKED] stub, got:\n%s", string(onDisk))
+		t.Fatalf("expected [!LOCK] secret redacted to [!LOCKED] stub in materialized file, got:\n%s", string(onDisk))
 	}
 
 	// 2. Build compact ~400-token Session Boot Packet -> includes ::PROGRESS, zero Locked plaintext!

@@ -1,6 +1,6 @@
 # nektar-memory
 
-**Automatic, verified memory for your AI coding agents — stored as plain Markdown on your computer.**
+**Automatic, verified fragment memory for your AI coding agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
 
 Works quietly behind **Claude Code, Cursor, Codex, OpenBot, Hermes, and Gemini** so you never have to say *"please remember this"* again.  
 No cloud database. No account. No wallet required.
@@ -36,7 +36,7 @@ CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 # 1. Watch the 60-second two-agent demo & open the offline .proof.html card
 nektar-memory demo -open
 
-# 2. Auto-connect Claude Code, Cursor, Codex, OpenBot & Obsidian
+# 2. Auto-connect Claude Code, Cursor, Codex & OpenBot
 nektar-memory setup
 
 # 3. Preview what is Shared vs. Private and export a .proof.html card
@@ -54,12 +54,12 @@ hermes plugins install kryptokrates/nektar-hermes --enable
 
 ## Everyday Commands
 
-Run bare `nektar-memory` for a live status overview, or `nektar-memory help --all` for advanced tools (daemon controls, Git sync, Secret Doors, Obsidian watch, ChatGPT/Claude imports).
+Run bare `nektar-memory` for a live status overview, or `nektar-memory help --all` for advanced tools (`ingest` & `materialize` for `.md`/`.txt`/`llms.txt` or optional wikilink preset, Git sync, Secret Doors, ChatGPT/Claude imports).
 
 | Command | What it does |
 |---|---|
 | `nektar-memory` | Shows live status (connected agents, today's verified fixes, active undo window). |
-| `nektar-memory setup` | Connects Claude Code, Cursor, Codex, OpenBot & Obsidian and starts the background service. |
+| `nektar-memory setup` | Connects Claude Code, Cursor, Codex & OpenBot and starts the background service. |
 | `nektar-memory demo` | Runs the 60-second two-agent demo (`-open` opens the offline `.proof.html` card). |
 | `nektar-memory ask` | Searches your verified memories in ~10 ms (`-include-discarded` also shows failed dead-ends). |
 | `nektar-memory remember` | Saves a private Markdown note manually. |
@@ -67,13 +67,14 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 | `nektar-memory share` | Shows a *Shared vs. Private* preview, strips secrets, and exports a `.proof.html` card (`-open`, `-copy`). |
 | `nektar-memory adopt <file>` | Verifies a `.proof.html` or `.zip` offline and imports it safely for your agents. |
 | `nektar-memory verify` | Audits your workspace for integrity & live code drift (`--strict` for CI), or verifies any `.proof.html`, PR `.md`, `.zip`, or `nektarr1.*` file offline. |
+| `nektar-memory materialize <dir>` | Reconstructs read-only `.md`, `.txt`, `llms.txt`, or original files deterministically from fragments (`-format`, `-at <commit>`, `-unseal`). |
 
 ---
 
 ## Privacy & Honesty Promise
 
 > [!IMPORTANT]
-> - **Local Markdown first:** Works directly with plain Markdown folders (including Obsidian vaults). Put `> [!LOCK]` on any paragraph to keep it encrypted on your device.
+> - **Fragments first, universal views on demand:** Encrypted local fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`); `> [!LOCK]` / `[LOCK]` secrets stay encrypted at Level 80 on your device.
 > - **What a Proof Card proves:** It proves that agent work and cited records were **saved, ran in order, and were not altered afterward** — never that an external statement is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
 
 ---

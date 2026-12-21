@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -61,22 +62,22 @@ func TestPerf01_LargeBrainScalingAndLatencyBudgets(t *testing.T) {
 		}
 	}
 
-	// 1. Cold full sync of 300 files (~900 sections + 20 L80 vaults).
+	// 1. Cold full ingest of 300 files (~900 slots + 20 L80 vaults).
 	t0 := time.Now()
-	rep, err := app.SyncWorkspace(ctx, brainDir, "scalebrain", "main")
+	rep, err := app.Ingest(ctx, ingest.Request{Source: brainDir, Repo: "scalebrain", Branch: "main"})
 	coldSyncDur := time.Since(t0)
 	if err != nil {
-		t.Fatalf("cold SyncWorkspace(300 files): %v", err)
+		t.Fatalf("cold Ingest(300 files): %v", err)
 	}
 
-	// 2. Incremental 1-file edit sync.
+	// 2. Incremental 1-file edit ingest.
 	editTarget := filepath.Join(memDir, "topic_142.md")
 	if err := os.WriteFile(editTarget, []byte("# Topic 142 — Updated\n\n## Architecture\n\nUpdated sentinel keyword quasar-mainnet-9942.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tInc := time.Now()
-	if _, err := app.SyncWorkspace(ctx, brainDir, "scalebrain", "main"); err != nil {
-		t.Fatalf("incremental SyncWorkspace: %v", err)
+	if _, err := app.Ingest(ctx, ingest.Request{Source: brainDir, Repo: "scalebrain", Branch: "main"}); err != nil {
+		t.Fatalf("incremental Ingest: %v", err)
 	}
 	incSyncDur := time.Since(tInc)
 
@@ -122,8 +123,8 @@ func TestPerf01_LargeBrainScalingAndLatencyBudgets(t *testing.T) {
 	bootP95 := percentile(bootDurs, 0.95)
 
 	t.Logf(
-		"PERF 300-file brain (files=%d updated_sections=%d siphoned_locked=%d): cold_sync=%v | inc_1file_sync=%v | recall p50=%v p95=%v p99=%v | boot p50=%v p95=%v bytes=%d",
-		rep.ScannedFiles, rep.UpdatedSections, rep.SiphonedOnlyMe, coldSyncDur.Round(time.Millisecond), incSyncDur.Round(time.Millisecond),
+		"PERF 300-file brain (files=%d frags=%d siphoned_locked=%d): cold_ingest=%v | inc_1file_ingest=%v | recall p50=%v p95=%v p99=%v | boot p50=%v p95=%v bytes=%d",
+		rep.ScannedFiles, rep.CreatedFragments, rep.SiphonedLocks, coldSyncDur.Round(time.Millisecond), incSyncDur.Round(time.Millisecond),
 		recP50.Round(time.Microsecond), recP95.Round(time.Microsecond), recP99.Round(time.Microsecond),
 		bootP50.Round(time.Microsecond), bootP95.Round(time.Microsecond), bootBytes,
 	)

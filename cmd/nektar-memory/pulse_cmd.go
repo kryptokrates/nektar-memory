@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -152,46 +150,4 @@ func copyToClipboard(text string) error {
 		return fmt.Errorf("no clipboard utility found")
 	}
 	return lastErr
-}
-
-// discoverObsidianVaults inspects Obsidian's local registry (read-only) and returns existing vault directories.
-func discoverObsidianVaults() []string {
-	var cfgPaths []string
-	if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
-		cfgPaths = append(cfgPaths, filepath.Join(appData, "obsidian", "obsidian.json"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		cfgPaths = append(cfgPaths,
-			filepath.Join(home, "Library", "Application Support", "obsidian", "obsidian.json"),
-			filepath.Join(home, ".config", "obsidian", "obsidian.json"),
-		)
-	}
-	seen := make(map[string]bool)
-	var vaults []string
-	for _, p := range cfgPaths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var reg struct {
-			Vaults map[string]struct {
-				Path string `json:"path"`
-			} `json:"vaults"`
-		}
-		if json.Unmarshal(raw, &reg) != nil {
-			continue
-		}
-		for _, v := range reg.Vaults {
-			vp := filepath.Clean(strings.TrimSpace(v.Path))
-			if vp == "" || seen[vp] {
-				continue
-			}
-			if st, statErr := os.Stat(vp); statErr == nil && st.IsDir() {
-				seen[vp] = true
-				vaults = append(vaults, vp)
-			}
-		}
-	}
-	sort.Strings(vaults)
-	return vaults
 }

@@ -17,15 +17,16 @@ import (
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
+	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 )
 
-// BrainSyncResult reports scaffolding + encrypted mdsync commit of a Mem-Forever compatible brain directory.
+// BrainSyncResult reports scaffolding + fragment-first ingest of a Mem-Forever compatible brain directory.
 type BrainSyncResult struct {
-	Space  string                  `json:"space"`
-	Init   *mdsync.BrainInitReport `json:"init,omitempty"`
-	Sync   *mdsync.SyncReport      `json:"sync,omitempty"`
+	Space  string                   `json:"space"`
+	Init   *mdsync.BrainInitReport  `json:"init,omitempty"`
+	Ingest *ingest.Result           `json:"ingest,omitempty"`
 	Check  *mdsync.BrainCheckReport `json:"check,omitempty"`
 }
 
@@ -55,8 +56,8 @@ type HandoffCommitResult struct {
 	Review        *mdsync.HandoffReviewResult `json:"review"`
 }
 
-// InitAndSyncBrain scaffolds a Mem-Forever compatible brain folder and immediately syncs it through mdsync
-// (atomically encrypting any > [!LOCK] blocks at CLKA Level 80 into nektar-core/memrepo).
+// InitAndSyncBrain scaffolds a Mem-Forever compatible brain folder and immediately ingests it into
+// ordered memory fragments (sealing any > [!LOCK] / [LOCK] blocks at CLKA Level 80 without mutating source files).
 func (a *App) InitAndSyncBrain(ctx context.Context, rootDir, space, branch string, opts mdsync.BrainInitOptions) (*BrainSyncResult, error) {
 	initRep, err := mdsync.InitBrainDir(rootDir, opts)
 	if err != nil {
@@ -66,7 +67,11 @@ func (a *App) InitAndSyncBrain(ctx context.Context, rootDir, space, branch strin
 	if targetSpace == "" {
 		targetSpace = mdsync.DeriveProjectMemoryName(rootDir)
 	}
-	syncRep, err := a.SyncWorkspace(ctx, rootDir, targetSpace, branch)
+	ingRep, err := a.Ingest(ctx, ingest.Request{
+		Source: rootDir,
+		Repo:   targetSpace,
+		Branch: branch,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -75,28 +80,32 @@ func (a *App) InitAndSyncBrain(ctx context.Context, rootDir, space, branch strin
 		return nil, err
 	}
 	return &BrainSyncResult{
-		Space: targetSpace,
-		Init:  initRep,
-		Sync:  syncRep,
-		Check: checkRep,
+		Space:  targetSpace,
+		Init:   initRep,
+		Ingest: ingRep,
+		Check:  checkRep,
 	}, nil
 }
 
-// ImportGitBrain imports an existing Mem-Forever directory into a nektar-memory Space (encrypting [!LOCK] blocks).
+// ImportGitBrain imports an existing Mem-Forever directory into a nektar-memory Space (sealing [!LOCK] blocks at L80).
 func (a *App) ImportGitBrain(ctx context.Context, brainDir, space, branch string) (*BrainSyncResult, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
 		targetSpace = mdsync.DeriveProjectMemoryName(brainDir)
 	}
-	syncRep, err := a.SyncWorkspace(ctx, brainDir, targetSpace, branch)
+	ingRep, err := a.Ingest(ctx, ingest.Request{
+		Source: brainDir,
+		Repo:   targetSpace,
+		Branch: branch,
+	})
 	if err != nil {
 		return nil, err
 	}
 	checkRep, _ := mdsync.CheckBrainDir(brainDir)
 	return &BrainSyncResult{
-		Space: targetSpace,
-		Sync:  syncRep,
-		Check: checkRep,
+		Space:  targetSpace,
+		Ingest: ingRep,
+		Check:  checkRep,
 	}, nil
 }
 

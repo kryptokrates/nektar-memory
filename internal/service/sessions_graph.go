@@ -404,7 +404,7 @@ func firstHeadingOrStem(relPath, body string) string {
 	return "Untitled Note"
 }
 
-// SpaceGraph builds the active Obsidian / Basic-Memory compatible Markdown link graph for space.
+// SpaceGraph builds the active portable Markdown link graph (`[[wikilinks]]` and standard links) for space.
 func (a *App) SpaceGraph(ctx context.Context, space, branch string) (*memindex.SpaceGraphReport, error) {
 	sp := strings.TrimSpace(space)
 	if sp == "" {

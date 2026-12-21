@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   fuzz-memory:
-    name: Native Go Fuzzers (mdsync, ingest)
+    name: Native Go Fuzzers (mdsync, materialize)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,4 +24,4 @@ jobs:
       - name: Run native Go fuzzers (10s each)
         run: |
           go test -run=^$ -fuzz=FuzzParseMarkdownPlanAndLockSiphon -fuzztime=10s ./internal/mdsync
-          go test -run=^$ -fuzz=FuzzChunkDocument -fuzztime=10s ./internal/ingest
+          go test -run=^$ -fuzz=FuzzShatterDocument -fuzztime=10s ./internal/materialize

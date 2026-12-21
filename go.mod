@@ -6,7 +6,6 @@ require (
 	github.com/baum-ai/goredact v0.5.0
 	github.com/bsv-blockchain/go-sdk v1.7.11
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
-	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gofrs/flock v0.13.2
 	github.com/kryptokrates/nektar-core v0.2.21-0.20261219170505-8a0218388233
 	github.com/lightwebinc/bcommon v0.40.0

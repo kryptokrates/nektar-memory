@@ -12,6 +12,7 @@ import (
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
 )
 
 var reNonRepoSlug = regexp.MustCompile(`[^a-z0-9._-]+`)
@@ -78,6 +79,8 @@ type Result struct {
 	CommittedFiles      int               `json:"committedFiles"`
 	CreatedFragments    int               `json:"createdFragments"`
 	SupersededFragments int               `json:"supersededFragments"`
+	SiphonedLocks       int               `json:"siphonedLocks,omitempty"`
+	LockedSeqs          []int64           `json:"lockedSeqs,omitempty"`
 	SkippedUnchanged    int               `json:"skippedUnchanged"`
 	SkippedIgnored      int               `json:"skippedIgnored,omitempty"`
 	SkippedUnsupported  int               `json:"skippedUnsupported,omitempty"`
@@ -224,8 +227,9 @@ func (s *Service) populateDryRunPreview(req Request, scanned []ScannedItem, stat
 		}
 		estChunks := 1
 		if item.Text != "" {
-			if chunks := ChunkDocument(normPath, item.MediaType, item.Text, req.TargetWords); len(chunks) > 0 {
-				estChunks = len(chunks)
+			sh := materialize.ShatterDocument(normPath, item.MediaType, item.Text)
+			if len(sh.Slots) > 0 {
+				estChunks = len(sh.Slots)
 			}
 		}
 		res.Previews = append(res.Previews, FilePreview{

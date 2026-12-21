@@ -43,21 +43,19 @@ type Config struct {
 
 // SyncReport summarizes one `.md` file or workspace synchronization pass.
 type SyncReport struct {
-	Repo                string   `json:"repo"`
-	Branch              string   `json:"branch"`
-	ScannedFiles        int      `json:"scannedFiles"`
-	UpdatedSections     int      `json:"updatedSections"`
-	SkippedSections     int      `json:"skippedSections"`
-	SiphonedOnlyMe      int      `json:"siphonedOnlyMe"`
-	MergedRemoteEdits   int      `json:"mergedRemoteEdits"`
-	ConflictEdgesLinked int      `json:"conflictEdgesLinked"`
-	CreatedSeqs         []int64  `json:"createdSeqs,omitempty"`
-	OnlyMeSeqs          []int64  `json:"onlyMeSeqs,omitempty"`
-	ScrubbedFiles       []string `json:"scrubbedFiles,omitempty"`
+	Repo            string   `json:"repo"`
+	Branch          string   `json:"branch"`
+	ScannedFiles    int      `json:"scannedFiles"`
+	UpdatedSections int      `json:"updatedSections"`
+	SkippedSections int      `json:"skippedSections"`
+	SiphonedOnlyMe  int      `json:"siphonedOnlyMe"`
+	CreatedSeqs     []int64  `json:"createdSeqs,omitempty"`
+	OnlyMeSeqs      []int64  `json:"onlyMeSeqs,omitempty"`
+	ScrubbedFiles   []string `json:"scrubbedFiles,omitempty"`
 }
 
-// Engine coordinates CommonMark AST section delta commits, 4-step pre-scrub Only Me vault siphoning,
-// cross-process advisory file locking, and 3-way concurrent multi-agent section merges.
+// Engine coordinates CommonMark AST section delta commits and 4-step pre-scrub Only Me vault siphoning
+// under cross-process advisory file locking.
 type Engine struct {
 	mem          *memory.Service
 	rootDir      string
@@ -68,10 +66,9 @@ type Engine struct {
 	settleDelay  time.Duration
 	journalHook  func(ctx context.Context, entry VaultJournalEntry) error
 
-	baseCtx    context.Context
-	mu         sync.Mutex
-	fileLocks  map[string]*sync.Mutex
-	echoHashes map[string]int64
+	baseCtx   context.Context
+	mu        sync.Mutex
+	fileLocks map[string]*sync.Mutex
 }
 
 // NewEngine constructs an Engine for a project workspace directory mapped to a single Memory (`cfg.Repo`).
@@ -120,7 +117,6 @@ func NewEngine(cfg Config) (*Engine, error) {
 		journalHook:  cfg.JournalHook,
 		baseCtx:      context.Background(),
 		fileLocks:    make(map[string]*sync.Mutex),
-		echoHashes:   make(map[string]int64),
 	}, nil
 }
 
@@ -188,8 +184,6 @@ func (e *Engine) SyncAll(ctx context.Context) (*SyncReport, error) {
 		agg.UpdatedSections += rep.UpdatedSections
 		agg.SkippedSections += rep.SkippedSections
 		agg.SiphonedOnlyMe += rep.SiphonedOnlyMe
-		agg.MergedRemoteEdits += rep.MergedRemoteEdits
-		agg.ConflictEdgesLinked += rep.ConflictEdgesLinked
 		agg.CreatedSeqs = append(agg.CreatedSeqs, rep.CreatedSeqs...)
 		agg.OnlyMeSeqs = append(agg.OnlyMeSeqs, rep.OnlyMeSeqs...)
 		agg.ScrubbedFiles = append(agg.ScrubbedFiles, rep.ScrubbedFiles...)

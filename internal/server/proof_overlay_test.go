@@ -11,13 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 func TestProofOverlayAndObsidianHeadlessAPI(t *testing.T) {
 	ctx := context.Background()
-	app, err := service.Open(ctx, service.Config{Network: "memory"})
+	app, err := service.Open(ctx, service.Config{Network: "memory", DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("open service: %v", err)
 	}
@@ -37,25 +38,34 @@ func TestProofOverlayAndObsidianHeadlessAPI(t *testing.T) {
 		}
 	}
 
-	// 2. Attach vault with a public section + a [!LOCK] secret -> 1-line clean stub (no http:// URL).
-	vaultDir := t.TempDir()
-	notePath := filepath.Join(vaultDir, "01_Projects", "AlpenSprint.md")
-	if err := os.MkdirAll(filepath.Dir(notePath), 0o755); err != nil {
+	// 2. Shatter note with a public section + a [!LOCK] secret into fragments, then materialize -> 1-line clean [!LOCKED] stub (no http:// URL).
+	srcDir := t.TempDir()
+	srcNote := filepath.Join(srcDir, "01_Projects", "AlpenSprint.md")
+	if err := os.MkdirAll(filepath.Dir(srcNote), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	origMD := "# AlpenSprint\n\nLaunch in Zurich Q2.\n\n> [!LOCK]\n> IBAN: CH93-SECRET-777\n"
-	if err := os.WriteFile(notePath, []byte(origMD), 0o644); err != nil {
+	if err := os.WriteFile(srcNote, []byte(origMD), 0o644); err != nil {
 		t.Fatalf("write note: %v", err)
 	}
-	att, err := app.AttachVault(ctx, vaultDir, "alpen-ov")
+	ingRes, err := app.Ingest(ctx, ingest.Request{Source: srcDir, Repo: "alpen-ov"})
 	if err != nil {
-		t.Fatalf("attach vault: %v", err)
+		t.Fatalf("ingest: %v", err)
 	}
-	defer func() { _, _ = app.DetachVault(vaultDir) }()
-	if att.Sync == nil || att.Sync.SiphonedOnlyMe != 1 {
-		t.Fatalf("expected 1 siphoned secret, got %+v", att.Sync)
+	if ingRes.SiphonedLocks != 1 || len(ingRes.LockedSeqs) != 1 {
+		t.Fatalf("expected 1 siphoned Level-80 lock, got %+v", ingRes)
 	}
-	seq := att.Sync.OnlyMeSeqs[0]
+	seq := ingRes.LockedSeqs[0]
+
+	vaultDir := t.TempDir()
+	notePath := filepath.Join(vaultDir, "01_Projects", "AlpenSprint.md")
+	if _, err := app.MaterializeSafe(ctx, service.MaterializeInput{
+		Space:   "alpen-ov",
+		OutPath: vaultDir,
+		Format:  "obsidian",
+	}); err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
 
 	diskBytes, err := os.ReadFile(notePath)
 	if err != nil {
@@ -70,7 +80,19 @@ func TestProofOverlayAndObsidianHeadlessAPI(t *testing.T) {
 		t.Fatalf("stub parse failed: %+v", plan.LockedStubs)
 	}
 
-	// 3. Unauthenticated request from Obsidian origin must still fail closed (401).
+	// 3a. Without NEKTAR_ALLOWED_ORIGINS opt-in, external app origins are rejected (zero hardcoded vendor trust).
+	reqDefaultDeny := httptest.NewRequest(http.MethodPost, "/v1/vault/items/list", strings.NewReader(`{}`))
+	reqDefaultDeny.Header.Set("Origin", "app://obsidian.md")
+	reqDefaultDeny.Header.Set("Sec-Fetch-Site", "cross-site")
+	reqDefaultDeny.Header.Set("Authorization", "Bearer "+srv.AuthToken)
+	recDefaultDeny := httptest.NewRecorder()
+	srv.ServeHTTP(recDefaultDeny, reqDefaultDeny)
+	if recDefaultDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unconfigured plugin origin, got %d", recDefaultDeny.Code)
+	}
+
+	// 3b. Unauthenticated request from an explicitly opted-in plugin origin must still fail closed (401).
+	t.Setenv("NEKTAR_ALLOWED_ORIGINS", "app://obsidian.md")
 	reqNoAuth := httptest.NewRequest(http.MethodPost, "/v1/vault/items/read", strings.NewReader(`{"space":"alpen-ov","seq":1}`))
 	reqNoAuth.Header.Set("Origin", "app://obsidian.md")
 	reqNoAuth.Header.Set("Sec-Fetch-Site", "cross-site")

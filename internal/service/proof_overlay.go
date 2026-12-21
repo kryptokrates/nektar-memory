@@ -11,13 +11,17 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 )
 
-var reInlineReceiptToken = regexp.MustCompile(`\b(nektarr1\.[A-Za-z0-9_-]{20,})\b`)
+var (
+	reInlineReceiptToken = regexp.MustCompile(`\b(nektarr1\.[A-Za-z0-9_-]{20,})\b`)
+	reSlotPathSlug       = regexp.MustCompile(`^#slot_[0-9]+_([a-z0-9_-]+)$`)
+)
 
 // SectionProofOverlay describes the cryptographic commitment and BSV anchoring state
-// of one Markdown section inside an Obsidian note.
+// of one Markdown section inside a note.
 type SectionProofOverlay struct {
 	Slug       string `json:"slug"`
 	Path       string `json:"path"`
@@ -73,7 +77,7 @@ type ReceiptProofOverlay struct {
 	TraceText           string `json:"traceText,omitempty"`
 }
 
-// NoteProofSummary aggregates file-level proof metrics for the Obsidian status bar and inspector.
+// NoteProofSummary aggregates file-level proof metrics for editor status bars and inspectors.
 type NoteProofSummary struct {
 	VerifiedSections int      `json:"verifiedSections"`
 	ModifiedSections int      `json:"modifiedSections"`
@@ -86,7 +90,7 @@ type NoteProofSummary struct {
 	Branches         []string `json:"branches,omitempty"`
 }
 
-// NoteProofOverlay is the complete per-note proof payload consumed by the native Obsidian plugin.
+// NoteProofOverlay is the complete per-note proof payload consumed by optional editor plugins.
 type NoteProofOverlay struct {
 	Space       string                `json:"space"`
 	Path        string                `json:"path"`
@@ -109,7 +113,7 @@ type committedSectionInfo struct {
 	finality   string
 }
 
-// ComputeNoteProofOverlay inspects live Obsidian Markdown against committed Nektar Merkle fragments,
+// ComputeNoteProofOverlay inspects live Markdown against committed Nektar Merkle fragments,
 // BSV anchor status, encrypted `[!LOCKED]` stubs, and inline `nektarr1.*` receipt tokens.
 func (a *App) ComputeNoteProofOverlay(ctx context.Context, space, relPath, content string) (*NoteProofOverlay, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {
@@ -160,7 +164,7 @@ func (a *App) loadCommittedSectionsMap(ctx context.Context, space, relPath strin
 	prefix := strings.ToLower(relPath) + "#"
 	exact := strings.ToLower(relPath)
 	for _, it := range items {
-		if it.Level >= memengine.LockedNoteLevel {
+		if it.Level >= memengine.LockedNoteLevel || it.Class == materialize.DocSpineClass {
 			continue
 		}
 		pLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(it.Path, "\\", "/"), "/"))
@@ -171,8 +175,28 @@ func (a *App) loadCommittedSectionsMap(ctx context.Context, space, relPath strin
 		if prev, exists := out[pLow]; !exists || info.seq > prev.seq {
 			out[pLow] = info
 		}
+		if aliasKey := slotSectionAliasKey(exact, prefix, pLow); aliasKey != "" {
+			if prev, exists := out[aliasKey]; !exists || info.seq > prev.seq {
+				out[aliasKey] = info
+			}
+		}
 	}
 	return out
+}
+
+func slotSectionAliasKey(exact, prefix, pLow string) string {
+	if !strings.HasPrefix(pLow, prefix) {
+		return ""
+	}
+	m := reSlotPathSlug.FindStringSubmatch(pLow[len(exact):])
+	if len(m) != 2 {
+		return ""
+	}
+	slug := m[1]
+	if slug == "body" {
+		slug = "document"
+	}
+	return prefix + slug
 }
 
 func (a *App) buildCommittedSectionInfo(space string, it memengine.RecalledFragment) committedSectionInfo {
@@ -226,7 +250,7 @@ func normalizedSectionSHA(text string) string {
 			}
 			inLocked = false
 		}
-		if strings.Contains(t, "Sealed in Nektar (`Only Me`") {
+		if strings.Contains(t, "Sealed in Nektar (`Only Me`") || strings.Contains(tr, "{{NEKTAR_LOCK:") {
 			continue
 		}
 		cleaned = append(cleaned, t)

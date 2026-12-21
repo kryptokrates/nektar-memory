@@ -7,14 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/gofrs/flock"
 	"github.com/natefinch/atomic"
 
@@ -23,6 +21,18 @@ import (
 	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 )
+
+type sectionSyncState struct {
+	Seq        int64  `json:"seq"`
+	SHA256Hex  string `json:"sha256"`
+	PublicText string `json:"publicText"`
+}
+
+type fileSyncState struct {
+	RelPath  string                      `json:"relPath"`
+	DiskSHA  string                      `json:"diskSha"`
+	Sections map[string]sectionSyncState `json:"sections"`
+}
 
 func (e *Engine) fileMutex(absPath string) *sync.Mutex {
 	e.mu.Lock()
@@ -33,34 +43,6 @@ func (e *Engine) fileMutex(absPath string) *sync.Mutex {
 		e.fileLocks[absPath] = m
 	}
 	return m
-}
-
-func (e *Engine) recordEchoHash(normBytes []byte) {
-	sum := sha256.Sum256(normBytes)
-	hx := hex.EncodeToString(sum[:])
-	e.mu.Lock()
-	e.echoHashes[hx] = time.Now().UnixNano()
-	if len(e.echoHashes) > 256 {
-		for k := range e.echoHashes {
-			delete(e.echoHashes, k)
-			if len(e.echoHashes) <= 128 {
-				break
-			}
-		}
-	}
-	e.mu.Unlock()
-}
-
-func (e *Engine) consumeEchoHash(normBytes []byte) bool {
-	sum := sha256.Sum256(normBytes)
-	hx := hex.EncodeToString(sum[:])
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, ok := e.echoHashes[hx]; ok {
-		delete(e.echoHashes, hx)
-		return true
-	}
-	return false
 }
 
 func (e *Engine) relPathFor(absPath string) string {
@@ -110,8 +92,8 @@ func (e *Engine) resolveVaultJournalPaths() []string {
 }
 
 // SyncFile synchronizes a single `.md` planning file under cross-process advisory locking:
-// (1) 3-way merges any concurrent MCP updates, (2) batch-commits only modified CommonMark sections,
-// and (3) siphons `[!ONLY-ME]` blocks into CLKA Level 80 behind the 4-step pre-scrub durability barrier.
+// (1) batch-commits only modified CommonMark sections and (2) siphons `[!ONLY-ME]` blocks into
+// CLKA Level 80 behind the 4-step pre-scrub durability barrier.
 func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, error) {
 	absPath, err := filepath.Abs(strings.TrimSpace(targetPath))
 	if err != nil {
@@ -138,9 +120,6 @@ func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, 
 	}
 	normBytes := normalizeMarkdownBytes(rawBytes)
 	rep := &SyncReport{Repo: e.repo, Branch: e.branch, ScannedFiles: 1}
-	if e.consumeEchoHash(normBytes) {
-		return rep, nil
-	}
 
 	relPath := e.relPathFor(absPath)
 	if isIgnoredRelPath(relPath) {
@@ -149,19 +128,12 @@ func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, 
 	state := e.loadFileState(relPath)
 	plan := ParseMarkdownPlan(relPath, normBytes)
 
-	mergedBytes, mergedRemote, conflicts := e.reconcileRemoteMemoryEdits(normBytes, plan, &state)
-	if mergedRemote {
-		rep.MergedRemoteEdits++
-		normBytes = mergedBytes
-		plan = ParseMarkdownPlan(relPath, normBytes)
-	}
-
-	secSeqBySlug, err := e.commitChangedSections(ctx, plan, conflicts, &state, rep)
+	secSeqBySlug, err := e.commitChangedSections(ctx, plan, &state, rep)
 	if err != nil {
 		return rep, err
 	}
 
-	diskNeedsWrite := mergedRemote
+	diskNeedsWrite := false
 	outBytes := normBytes
 	if len(plan.OnlyMeBlocks) > 0 {
 		scrubbed, sErr := e.siphonOnlyMeBlocks(ctx, siphonBatchReq{
@@ -204,7 +176,6 @@ func (e *Engine) isFragmentActive(seq int64) bool {
 func (e *Engine) commitChangedSections(
 	ctx context.Context,
 	plan ParsedPlan,
-	conflicts map[string]sectionConflict,
 	state *fileSyncState,
 	rep *SyncReport,
 ) (map[string]int64, error) {
@@ -231,15 +202,6 @@ func (e *Engine) commitChangedSections(
 				TargetSeq:   prev.Seq,
 				Reason:      "markdown-section-update",
 			})
-		}
-		if cf, hasConflict := conflicts[sec.Slug]; hasConflict && cf.remoteSeq > 0 && e.isFragmentActive(cf.remoteSeq) {
-			refines = append(refines, core.RefinementEdge{
-				Kind:        core.RefinementContradicts,
-				TargetShard: e.repo,
-				TargetSeq:   cf.remoteSeq,
-				Reason:      "concurrent-agent-edit-conflict",
-			})
-			rep.ConflictEdgesLinked++
 		}
 		inputs = append(inputs, memory.RememberInput{
 			Shard:         e.repo,
@@ -397,7 +359,6 @@ func (e *Engine) atomicSwapChecked(absPath string, expectedOrig, nextBytes []byt
 	if !bytes.Equal(curDisk, expectedOrig) {
 		return errors.New("mdsync: aborting atomic rewrite because file was modified concurrently on disk")
 	}
-	e.recordEchoHash(nextBytes)
 	return atomic.WriteFile(absPath, bytes.NewReader(nextBytes))
 }
 
@@ -464,40 +425,6 @@ func UnsealFile(ctx context.Context, mem *memory.Service, targetPath string, pri
 	return len(reps), nil
 }
 
-// StartWatcher runs an initial SyncAll pass and watches `.md` planning files via fsnotify with
-// per-path quiet-settle coalescing until ctx is cancelled.
-func (e *Engine) StartWatcher(ctx context.Context, onError func(error)) (func() error, error) {
-	if _, err := e.SyncAll(ctx); err != nil && onError != nil {
-		onError(err)
-	}
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return nil, err
-	}
-	if err := addWatchDirs(e.rootDir, watcher); err != nil {
-		_ = watcher.Close()
-		return nil, err
-	}
-
-	watchCtx, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		e.runWatchLoop(watchCtx, watcher, onError)
-	})
-
-	var once sync.Once
-	stopFn := func() error {
-		var closeErr error
-		once.Do(func() {
-			cancel()
-			closeErr = watcher.Close()
-			wg.Wait()
-		})
-		return closeErr
-	}
-	return stopFn, nil
-}
-
 func isIgnoredRelPath(relPath string) bool {
 	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./")
 	first, _, _ := strings.Cut(clean, "/")
@@ -506,86 +433,5 @@ func isIgnoredRelPath(relPath string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func addWatchDirs(rootDir string, w *fsnotify.Watcher) error {
-	skipDirs := map[string]bool{
-		".git": true, "node_modules": true, "vendor": true, ".nektar": true,
-		"_nektar": true, ".obsidian": true, ".trash": true,
-		"dist": true, "build": true, "ui_dist": true, ".backup-tmp": true,
-	}
-	return filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return nil //nolint:nilerr // skip unreadable subdirectories while watching workspace
-		}
-		if p != rootDir && skipDirs[strings.ToLower(d.Name())] {
-			return filepath.SkipDir
-		}
-		_ = w.Add(p)
-		return nil
-	})
-}
-
-func (e *Engine) scheduleDebouncedWatchSync(
-	ctx context.Context,
-	timerMu *sync.Mutex,
-	timers map[string]*time.Timer,
-	path string,
-	onError func(error),
-) {
-	ext := strings.ToLower(filepath.Ext(path))
-	if (ext != ".md" && ext != ".mdx") || strings.HasSuffix(path, ".nektar.lock") {
-		return
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return
-	}
-	timerMu.Lock()
-	defer timerMu.Unlock()
-	if old, ok := timers[absPath]; ok {
-		old.Stop()
-	}
-	timers[absPath] = time.AfterFunc(e.settleDelay, func() {
-		if ctx.Err() != nil {
-			return
-		}
-		if _, sErr := e.SyncFile(ctx, absPath); sErr != nil && !os.IsNotExist(sErr) && onError != nil {
-			onError(sErr)
-		}
-	})
-}
-
-func (e *Engine) runWatchLoop(ctx context.Context, watcher *fsnotify.Watcher, onError func(error)) {
-	var timerMu sync.Mutex
-	timers := make(map[string]*time.Timer)
-	defer func() {
-		timerMu.Lock()
-		for _, tm := range timers {
-			tm.Stop()
-		}
-		timerMu.Unlock()
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, ok := <-watcher.Events:
-			if !ok {
-				return
-			}
-			if ev.Has(fsnotify.Write) || ev.Has(fsnotify.Create) || ev.Has(fsnotify.Rename) {
-				e.scheduleDebouncedWatchSync(ctx, &timerMu, timers, ev.Name, onError)
-			}
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return
-			}
-			if onError != nil && err != nil {
-				onError(err)
-			}
-		}
 	}
 }

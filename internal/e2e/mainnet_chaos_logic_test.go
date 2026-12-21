@@ -20,6 +20,7 @@ import (
 
 	"github.com/kryptokrates/nektar-memory/internal/gitremote"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
+	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -147,13 +148,18 @@ func TestChaos02_DeadJudgeFailClosedAndCorruptedBrainRecovery(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte("# Ops\n\nNormal note.\n\n> [!LOCK]\n> DEAD-JUDGE-VAULT-SECRET-777\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SyncWorkspace(ctx, brainDir, "resilience", "main"); err != nil {
-		t.Fatalf("SyncWorkspace while judge dead: %v", err)
+	if _, err := app.Ingest(ctx, ingest.Request{Source: brainDir, Repo: "resilience", Branch: "main"}); err != nil {
+		t.Fatalf("Ingest while judge dead: %v", err)
 	}
 
-	// 2. Fail-closed gate MUST refuse UnsealFile & private ExportGitBrain when Judge is dead!
-	if _, _, err := app.UnsealFile(ctx, secretPath, "hermes", "resilience"); err == nil {
-		t.Fatal("SECURITY VIOLATION: UnsealFile succeeded with dead Judge under RequireJudgeGate=true")
+	// 2. Fail-closed gate MUST refuse MaterializeOperatorCLI(Unseal=true) & private ExportGitBrain when Judge is dead!
+	if _, err := app.MaterializeOperatorCLI(ctx, service.MaterializeInput{
+		Space:   "resilience",
+		OutPath: filepath.Join(t.TempDir(), "unsealed"),
+		Unseal:  true,
+		Actor:   "hermes",
+	}); err == nil {
+		t.Fatal("SECURITY VIOLATION: MaterializeOperatorCLI(Unseal=true) succeeded with dead Judge under RequireJudgeGate=true")
 	}
 	if _, err := app.ExportGitBrain(ctx, "resilience", "main", filepath.Join(t.TempDir(), "out"), "hermes", true); err == nil {
 		t.Fatal("SECURITY VIOLATION: private ExportGitBrain succeeded with dead Judge under RequireJudgeGate=true")
@@ -333,8 +339,8 @@ func TestLogic01_StrictL80PrivacyBoundaryAcrossAllSurfaces(t *testing.T) {
 	if err := os.WriteFile(vaultFile, []byte(md), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SyncWorkspace(ctx, brainDir, "privspace", "main"); err != nil {
-		t.Fatalf("SyncWorkspace: %v", err)
+	if _, err := app.Ingest(ctx, ingest.Request{Source: brainDir, Repo: "privspace", Branch: "main"}); err != nil {
+		t.Fatalf("Ingest: %v", err)
 	}
 	if _, err := app.Remember(ctx, "hermes", memengine.RememberInput{
 		Shard: "privspace",
@@ -346,10 +352,14 @@ func TestLogic01_StrictL80PrivacyBoundaryAcrossAllSurfaces(t *testing.T) {
 		t.Fatalf("Remember log L80: %v", err)
 	}
 
-	// 1. Disk must NOT contain plaintext vaultSecret.
-	disk, _ := os.ReadFile(vaultFile)
+	// 1. Safe materialized file must NOT contain plaintext vaultSecret.
+	matDir := filepath.Join(t.TempDir(), "priv-mat")
+	if _, err := app.MaterializeSafe(ctx, service.MaterializeInput{Space: "privspace", OutPath: matDir}); err != nil {
+		t.Fatalf("MaterializeSafe: %v", err)
+	}
+	disk, _ := os.ReadFile(filepath.Join(matDir, "memory", "finance.md"))
 	if strings.Contains(string(disk), vaultSecret) || !strings.Contains(string(disk), "[!LOCKED]") {
-		t.Fatalf("LEAK 1 (disk): vault secret still on disk or stub missing:\n%s", string(disk))
+		t.Fatalf("LEAK 1 (materialized disk): vault secret leaked or stub missing:\n%s", string(disk))
 	}
 
 	// 2. SQLite FTS5 index must NEVER index L80 secrets.

@@ -20,7 +20,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-// LockedVaultItem describes a Level-80 ("Only Me") encrypted note or siphoned Obsidian block.
+// LockedVaultItem describes a Level-80 ("Only Me") encrypted note or siphoned locked block.
 type LockedVaultItem struct {
 	Space           string `json:"space"`
 	Seq             int64  `json:"seq"`
@@ -139,7 +139,7 @@ func (a *App) fragmentEHAndTime(sp string, seq, fallbackTime int64) (string, int
 	return ehShort, fallbackTime
 }
 
-// ReadLockedItem decrypts a single Level-80 locked item for the local owner and locates any matching Obsidian stub.
+// ReadLockedItem decrypts a single Level-80 locked item for the local owner and locates any matching disk stub.
 func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*LockedVaultItem, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {
 		return nil, errors.New("vault: service unavailable")
@@ -202,7 +202,7 @@ func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*Loc
 }
 
 // UpdateLockedItem saves edited plaintext as a new Level-80 encrypted revision and updates any
-// matching `[!LOCKED]` stub in an attached Obsidian vault so the disk file never holds plaintext.
+// matching `[!LOCKED]` stub in a materialized directory so the disk file never holds plaintext.
 func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, newText string) (*LockedVaultItem, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {
 		return nil, errors.New("vault: service unavailable")
@@ -263,8 +263,8 @@ func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, new
 	return a.ReadLockedItem(ctx, sp, res.Seq)
 }
 
-// UnlockItemToDisk restores a single locked item as plain Markdown in the attached Obsidian vault
-// (without the `[!LOCK]` wrapper so the live watcher keeps it unlocked and editable in Obsidian).
+// UnlockItemToDisk restores a single locked item as plain Markdown in a materialized directory
+// (without the `[!LOCK]` wrapper so it stays unlocked and editable on disk).
 func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*UnlockVaultItemResult, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {
 		return nil, errors.New("vault: service unavailable")
@@ -291,7 +291,7 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 	}
 	plainBody := strings.TrimSpace(strings.ReplaceAll(plain, "\r\n", "\n")) + "\n"
 
-	// Case A: inline `[!LOCKED]` stub in an attached Obsidian vault file -> replace stub with plain Markdown.
+	// Case A: inline `[!LOCKED]` stub in a materialized directory file -> replace stub with plain Markdown.
 	if match := a.findDiskStubForItem(sp, seq); match != nil {
 		restored := mdsync.ApplyStubReplacements(match.rawBytes, []mdsync.StubReplacement{{
 			StartByte:   match.stub.StartByte,
@@ -322,10 +322,10 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 	// Case B: diskless whole-file locked note -> write to the attached vault's clean relative `.md` path.
 	vDir, cleanRel := a.findUnlockTargetVaultForPath(sp, rec.Path)
 	if vDir == "" || cleanRel == "" {
-		return nil, errors.New("vault: no attached Obsidian vault found for this space — connect one with `/nektar connect` first")
+		return nil, errors.New("vault: no materialized directory found for this space — run `nektar-memory materialize <dir>` first")
 	}
 	dstPath := filepath.Join(vDir, filepath.FromSlash(cleanRel))
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil { //nolint:gosec // user-attached obsidian vault dir
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil { //nolint:gosec // user-materialized directory
 		return nil, fmt.Errorf("vault: prepare folder for %s: %w", cleanRel, err)
 	}
 	if err := atomic.WriteFile(dstPath, bytes.NewReader([]byte(plainBody))); err != nil {
@@ -350,11 +350,8 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 }
 
 func (a *App) findDiskStubForItem(space string, seq int64) *diskStubMatch {
-	for _, v := range a.loadAttachedVaultsRaw() {
-		if !strings.EqualFold(v.Space, space) {
-			continue
-		}
-		if found := scanVaultDirForStub(v.Path, space, seq); found != nil {
+	for _, dirPath := range a.loadMaterializedDirs(space) {
+		if found := scanVaultDirForStub(dirPath, space, seq); found != nil {
 			return found
 		}
 	}
@@ -397,7 +394,7 @@ func shouldSkipVaultSubdir(root, dirPath, name string) bool {
 }
 
 func matchMarkdownFileForStub(vaultDir, filePath, space string, seq int64) *diskStubMatch {
-	raw, err := os.ReadFile(filePath) //nolint:gosec // attached obsidian vault markdown file
+	raw, err := os.ReadFile(filePath) //nolint:gosec // materialized markdown file
 	if err != nil {
 		return nil
 	}
@@ -426,15 +423,15 @@ func (a *App) findUnlockTargetVaultForPath(space, recPath string) (string, strin
 	if idx := strings.IndexByte(basePath, '#'); idx > 0 {
 		basePath = basePath[:idx]
 	}
-	cleanRel, ok := isProjectableVaultRelPath(basePath)
-	for _, v := range a.loadAttachedVaultsRaw() {
-		if !strings.EqualFold(v.Space, space) {
-			continue
-		}
-		if ok {
-			return v.Path, cleanRel
-		}
-		return v.Path, ""
+	cleanRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(basePath)), "./")
+	cleanRel = strings.TrimPrefix(cleanRel, "/")
+	validRel := cleanRel != "" && !strings.Contains(cleanRel, "..")
+	dirs := a.loadMaterializedDirs(space)
+	if len(dirs) == 0 {
+		return "", ""
 	}
-	return "", ""
+	if validRel {
+		return dirs[len(dirs)-1], cleanRel
+	}
+	return dirs[len(dirs)-1], ""
 }

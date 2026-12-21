@@ -147,7 +147,7 @@ func dockOpenBot(home, exePath, liveURL string, opts Options) ApplyResult {
 		"args":      mcpCommandArgs(opts.EnableMarket),
 		"httpUrl":   strings.TrimRight(liveURL, "/") + "/mcp",
 		"skillDir":  filepath.Dir(skillPath),
-		"note":      "Import this stdio MCP server in OpenBot Settings -> MCP (zero Bearer token needed; bridges both Robot Judge and nektar-memory Obsidian tools).",
+		"note":      "Import this stdio MCP server in OpenBot Settings -> MCP (zero Bearer token needed; bridges both Robot Judge and nektar-memory tools).",
 	}, "", "  ")
 	snippet = append(snippet, '\n')
 	if old, err := os.ReadFile(snippetPath); err != nil || !bytes.Equal(old, snippet) { //nolint:gosec // user snippet path

@@ -11,6 +11,7 @@ import (
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
 )
 
 type ingestedFileState struct {
@@ -32,7 +33,7 @@ type plannedFileOp struct {
 	storeRawTree  bool
 	preserveTree  bool
 	rawTreeBytes  []byte
-	chunks        []string
+	shattered     *materialize.ShatteredDoc
 	redactions    int
 	modelOverride string
 	sourceTag     string
@@ -106,45 +107,22 @@ func planScannedItem(
 		}, nil, false
 	}
 
-	fullText := item.Text
-	totalRedactions := 0
-	if mustScrub {
-		cleanText, redCount, blk := scrubIngestText(normPath, fullText)
-		if blk != nil {
-			return plannedFileOp{}, blk, false
-		}
-		if cleanText == "" {
-			return plannedFileOp{}, nil, true
-		}
-		fullText = cleanText
-		totalRedactions += redCount
-	}
-
-	chunks := ChunkDocument(normPath, item.MediaType, fullText, req.TargetWords)
-	if len(chunks) == 0 {
-		return plannedFileOp{}, nil, true
-	}
-	chunkTexts, extraRed, blk := finalizeChunks(normPath, chunks, mustScrub)
+	shPlan, blk := planShatteredScannedItem(normPath, item, mustScrub)
 	if blk != nil {
 		return plannedFileOp{}, blk, false
 	}
-	if len(chunkTexts) == 0 {
+	if shPlan.skip || shPlan.doc == nil {
 		return plannedFileOp{}, nil, true
-	}
-
-	treeBytes := item.RawBytes
-	if mustScrub || item.Kind == KindStaticHTML {
-		treeBytes = []byte(fullText)
 	}
 	return plannedFileOp{
 		normPath:     normPath,
 		sourceURI:    item.SourceURI,
-		mediaType:    item.MediaType,
+		mediaType:    shPlan.doc.MediaType,
 		size:         item.Size,
 		sourceSHA256: item.ContentSHA256,
-		rawTreeBytes: treeBytes,
-		chunks:       chunkTexts,
-		redactions:   totalRedactions + extraRed,
+		rawTreeBytes: shPlan.treeBytes,
+		shattered:    shPlan.doc,
+		redactions:   shPlan.redactions,
 		sourceTag:    "ingest:utf8:" + shortSHA(item.ContentSHA256),
 	}, nil, false
 }
@@ -190,12 +168,8 @@ func planExtractedDoc(
 	if mt == "" {
 		mt = "text/markdown"
 	}
-	chunks := ChunkDocument(normPath, "text/markdown", md, req.TargetWords)
-	chunkTexts, extraRed, blk := finalizeChunks(normPath, chunks, mustScrub)
-	if blk != nil {
-		return plannedFileOp{}, blk, false
-	}
-	if len(chunkTexts) == 0 {
+	shattered := materialize.ShatterDocument(normPath, "text/markdown", md)
+	if len(shattered.Slots) == 0 {
 		return plannedFileOp{}, nil, true
 	}
 
@@ -215,8 +189,8 @@ func planExtractedDoc(
 		sourceSHA256:  srcSHA,
 		preserveTree:  preserveExistingRawBlob,
 		rawTreeBytes:  treeBytes,
-		chunks:        chunkTexts,
-		redactions:    totalRedactions + extraRed,
+		shattered:     &shattered,
+		redactions:    totalRedactions,
 		modelOverride: modelID,
 		sourceTag:     "ingest:ai:" + shortSHA(srcSHA),
 	}, nil, false
@@ -238,27 +212,6 @@ func scrubIngestText(normPath, text string) (string, int, *BlockedFile) {
 	}
 }
 
-func finalizeChunks(normPath string, chunks []Chunk, mustScrub bool) ([]string, int, *BlockedFile) {
-	out := make([]string, 0, len(chunks))
-	extraRed := 0
-	for _, c := range chunks {
-		txt := c.Text
-		if mustScrub {
-			sr := policy.Scrub(txt)
-			if sr.Verdict == policy.ScrubBlocked {
-				return nil, 0, &BlockedFile{Path: normPath, BlockedRules: sr.BlockedRules, Reason: sr.Reason}
-			}
-			if sr.Verdict == policy.ScrubDroppedLowSignal {
-				continue
-			}
-			txt = sr.SanitizedText
-			extraRed += len(sr.Redactions)
-		}
-		out = append(out, txt)
-	}
-	return out, extraRed, nil
-}
-
 func (s *Service) executeIngestPlan(
 	ctx context.Context,
 	req Request,
@@ -276,10 +229,11 @@ func (s *Service) executeIngestPlan(
 
 	const ingestBatchTarget = 64
 	type queuedFileSpan struct {
-		op      plannedFileOp
-		refines []core.RefinementEdge
-		start   int
-		count   int
+		op       plannedFileOp
+		refines  []core.RefinementEdge
+		lockSeqs []int64
+		start    int
+		count    int
 	}
 	var pendingInputs []memory.RememberInput
 	var pendingSpans []queuedFileSpan
@@ -293,7 +247,8 @@ func (s *Service) executeIngestPlan(
 			return err
 		}
 		for _, sp := range pendingSpans {
-			newSeqs := make([]int64, 0, sp.count)
+			newSeqs := make([]int64, 0, len(sp.lockSeqs)+sp.count)
+			newSeqs = append(newSeqs, sp.lockSeqs...)
 			for j := sp.start; j < sp.start+sp.count && j < len(results); j++ {
 				if results[j] == nil {
 					continue
@@ -322,7 +277,7 @@ func (s *Service) executeIngestPlan(
 
 	for _, op := range ops {
 		prev, hasPrev := stateMap[op.normPath]
-		if !op.isRichPending && len(op.chunks) == 0 && hasPrev && prev.SourceSHA256 == op.sourceSHA256 && !prev.PendingRich {
+		if !op.isRichPending && op.shattered == nil && hasPrev && prev.SourceSHA256 == op.sourceSHA256 && !prev.PendingRich {
 			res.SkippedUnchanged++
 			continue
 		}
@@ -377,15 +332,12 @@ func (s *Service) executeIngestPlan(
 
 		oldSeqs := collectPriorSeqs(op.normPath, prev, activeByPath)
 		refines := buildSupersedesEdges(repo, oldSeqs)
-		fileInputs := buildFileChunkInputs(commitFileChunksSpec{
-			req:     req,
-			repo:    repo,
-			branch:  branch,
-			class:   cls,
-			distill: distilled,
-			op:      op,
-			refines: refines,
-		})
+		fileInputs, lockSeqs, prepErr := s.prepareOpInputs(ctx, commitFileChunksSpec{
+			req: req, repo: repo, branch: branch, class: cls, distill: distilled, op: op, refines: refines,
+		}, flushTextBatch, res)
+		if prepErr != nil {
+			return prepErr
+		}
 		if len(pendingInputs) > 0 && len(pendingInputs)+len(fileInputs) > ingestBatchTarget {
 			if err := flushTextBatch(); err != nil {
 				return err
@@ -394,10 +346,11 @@ func (s *Service) executeIngestPlan(
 		startIdx := len(pendingInputs)
 		pendingInputs = append(pendingInputs, fileInputs...)
 		pendingSpans = append(pendingSpans, queuedFileSpan{
-			op:      op,
-			refines: refines,
-			start:   startIdx,
-			count:   len(fileInputs),
+			op:       op,
+			refines:  refines,
+			lockSeqs: lockSeqs,
+			start:    startIdx,
+			count:    len(fileInputs),
 		})
 		if len(pendingInputs) >= ingestBatchTarget {
 			if err := flushTextBatch(); err != nil {
@@ -408,6 +361,33 @@ func (s *Service) executeIngestPlan(
 	return flushTextBatch()
 }
 
+func (s *Service) prepareOpInputs(
+	ctx context.Context,
+	spec commitFileChunksSpec,
+	flushFn func() error,
+	res *Result,
+) ([]memory.RememberInput, []int64, error) {
+	var (
+		lockRefs []boundLockRef
+		lockSeqs []int64
+	)
+	if len(spec.op.shattered.Locks) > 0 {
+		if err := flushFn(); err != nil {
+			return nil, nil, err
+		}
+		var err error
+		lockRefs, lockSeqs, err = s.commitLocksForShatteredDoc(ctx, spec.req, spec.repo, spec.branch, spec.op.shattered, res)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	fileInputs, err := buildShatteredFileInputs(spec, lockRefs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return fileInputs, lockSeqs, nil
+}
+
 type commitFileChunksSpec struct {
 	req     Request
 	repo    string
@@ -416,43 +396,6 @@ type commitFileChunksSpec struct {
 	distill bool
 	op      plannedFileOp
 	refines []core.RefinementEdge
-}
-
-func buildFileChunkInputs(spec commitFileChunksSpec) []memory.RememberInput {
-	inputs := make([]memory.RememberInput, 0, len(spec.op.chunks))
-	for idx, chunkText := range spec.op.chunks {
-		in := memory.RememberInput{
-			Shard:           spec.repo,
-			Branch:          spec.branch,
-			Path:            spec.op.normPath,
-			MediaType:       "text/markdown",
-			Text:            chunkText,
-			Source:          spec.op.sourceTag,
-			Level:           spec.req.Level,
-			Class:           spec.class,
-			Public:          spec.req.Public,
-			BorgGroup:       spec.req.BorgGroup,
-			Distilled:       spec.distill,
-			Principal:       spec.req.Principal,
-			AutoAnchor:      false,
-			ModelIDOverride: spec.op.modelOverride,
-		}
-		if idx == 0 {
-			in.Refines = spec.refines
-			in.CommitMessage = fmt.Sprintf("ingest: %s (%d section(s))", spec.op.normPath, len(spec.op.chunks))
-			if spec.op.preserveTree {
-				in.PreserveTree = true
-			} else if len(spec.op.chunks) > 1 || string(spec.op.rawTreeBytes) != chunkText {
-				in.TreeFileBytes = spec.op.rawTreeBytes
-				in.TreeFileMediaType = spec.op.mediaType
-			}
-		} else {
-			in.PreserveTree = true
-			in.CommitMessage = fmt.Sprintf("ingest: %s [section %d/%d]", spec.op.normPath, idx+1, len(spec.op.chunks))
-		}
-		inputs = append(inputs, in)
-	}
-	return inputs
 }
 
 func (s *Service) collectActiveSeqsByPath(repo string) map[string][]int64 {

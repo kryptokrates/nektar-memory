@@ -23,7 +23,6 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
-	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/server"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -163,12 +162,8 @@ func run(args []string) error {
 		return cmdServe(rest)
 	case "mcp":
 		return cmdMCP(rest)
-	case "sync":
-		return cmdSync(rest)
-	case "watch":
-		return cmdWatch(rest)
-	case "unseal":
-		return cmdUnseal(rest)
+	case "materialize":
+		return cmdMaterialize(rest)
 	case "remember":
 		return cmdRemember(rest)
 	case "recall":
@@ -282,102 +277,6 @@ func cmdMCP(args []string) error {
 
 	mcpSrv := server.NewMCPServerForClient(app, version, clientID)
 	return mcpSrv.Run(ctx, &mcp.StdioTransport{})
-}
-
-func cmdSync(args []string) error {
-	var g globalFlags
-	var space, branch string
-	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	bindGlobalFlags(fs, &g)
-	fs.StringVar(&space, "space", "", "Target Space name (auto-derived from git repo/folder if omitted)")
-	fs.StringVar(&branch, "branch", "main", "Target Git branch")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	dir := "."
-	if fs.NArg() > 0 {
-		dir = fs.Arg(0)
-	}
-	ctx := context.Background()
-	app, err := openApp(ctx, g)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = app.Close() }()
-	rep, err := app.SyncWorkspace(ctx, dir, space, branch)
-	if err != nil {
-		return err
-	}
-	return printJSON(rep)
-}
-
-func cmdWatch(args []string) error {
-	var g globalFlags
-	var space, branch string
-	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
-	bindGlobalFlags(fs, &g)
-	fs.StringVar(&space, "space", "", "Target Space name")
-	fs.StringVar(&branch, "branch", "main", "Target Git branch")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	dir := "."
-	if fs.NArg() > 0 {
-		dir = fs.Arg(0)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	app, err := openApp(ctx, g)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = app.Close() }()
-	eng, err := mdsync.NewEngine(mdsync.Config{
-		Memory:  app.Engine,
-		RootDir: dir,
-		Repo:    space,
-		Branch:  branch,
-		DataDir: app.DataDir,
-	})
-	if err != nil {
-		return err
-	}
-	stopWatch, err := eng.StartWatcher(ctx, func(wErr error) {
-		fmt.Fprintf(os.Stderr, "nektar-memory watch error: %v\n", wErr)
-	})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stopWatch() }()
-	fmt.Fprintf(os.Stderr, "nektar-memory watching %s (space=%s branch=%s)...\n", dir, eng.Repo(), branch)
-	<-ctx.Done()
-	return nil
-}
-
-func cmdUnseal(args []string) error {
-	var g globalFlags
-	var space, actor string
-	fs := flag.NewFlagSet("unseal", flag.ContinueOnError)
-	bindGlobalFlags(fs, &g)
-	fs.StringVar(&space, "space", "", "Space name for optional Judge policy gate")
-	fs.StringVar(&actor, "actor", "owner", "Operator actor identity")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() == 0 {
-		return errors.New("usage: nektar-memory unseal [flags] <file.md>")
-	}
-	ctx := context.Background()
-	app, err := openApp(ctx, g)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = app.Close() }()
-	n, gate, err := app.UnsealFile(ctx, fs.Arg(0), actor, space)
-	if err != nil {
-		return err
-	}
-	return printJSON(map[string]any{"ok": true, "unsealedBlocks": n, "judgeGate": gate})
 }
 
 func cmdRemember(args []string) error {

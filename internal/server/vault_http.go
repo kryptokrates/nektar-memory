@@ -4,27 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-func (s *Server) handleListVaults(w http.ResponseWriter, _ *http.Request) {
-	vaults := s.App.ListAttachedVaults()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"count":  len(vaults),
-		"vaults": vaults,
-	})
-}
-
-func (s *Server) handleAttachVault(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Path  string `json:"path"`
-		Space string `json:"space,omitempty"`
-	}
+func (s *Server) handleMaterialize(w http.ResponseWriter, r *http.Request) {
+	var body service.MaterializeInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	res, err := s.App.AttachVault(r.Context(), body.Path, body.Space)
+	res, err := s.App.MaterializeSafe(r.Context(), body)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -32,41 +22,6 @@ func (s *Server) handleAttachVault(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"result": res,
-	})
-}
-
-func (s *Server) handleDetachVault(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Target string `json:"target"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	removed, err := s.App.DetachVault(body.Target)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"removed": removed,
-	})
-}
-
-func (s *Server) handleRefreshVaultRules(w http.ResponseWriter, r *http.Request) {
-	updated, err := s.App.RefreshVaultRuleMirrors(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"updated": updated,
-			"warning": err.Error(),
-		})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"updated": updated,
 	})
 }
 

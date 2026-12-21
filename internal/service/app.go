@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/backup"
@@ -29,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/importer"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
-	"github.com/kryptokrates/nektar-memory/internal/mdsync"
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -63,9 +62,6 @@ type App struct {
 	Discovery *discovery.Service
 	Bus       *eventbus.Bus
 	Objects   bstack.ObjectStore
-
-	mu      sync.Mutex
-	watches map[string]context.CancelFunc
 }
 
 // Open initializes a complete standalone nektar-memory App backed by nektar-core.
@@ -137,7 +133,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		Grace:   grace,
 		Bus:     bus,
 		Objects: objStore,
-		watches: make(map[string]context.CancelFunc),
 	}
 
 	verifyBase := strings.TrimSpace(cfg.VerifyBaseURL)
@@ -155,6 +150,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 				return app.checkAndNormalizeBrainWrite(hctx, &cp)
 			},
 			AfterRemember: func(hctx context.Context, rec store.FragmentRecord, plaintext []byte) {
+				if rec.Class == materialize.DocSpineClass {
+					return
+				}
 				_ = idx.IndexFragment(hctx, rec.Shard, rec.Seq, rec.Level, rec.Path, string(plaintext))
 			},
 		},
@@ -224,9 +222,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Judge = judge
 	app.Backup = bakMgr
 	app.Discovery = disc
-	if !cfg.InMemory {
-		app.resumeAttachedVaults(ctx)
-	}
 	return app, nil
 }
 
@@ -248,17 +243,11 @@ func (a *App) SetJudgePolicyGate(ctx context.Context, enabled bool, policyShard 
 	return a.Judge.Health(ctx), nil
 }
 
-// Close cleanly shuts down watchers, backup manager, engine, chain port, and SQLite DB.
+// Close cleanly shuts down backup manager, engine, chain port, and SQLite DB.
 func (a *App) Close() error {
 	if a == nil {
 		return nil
 	}
-	a.mu.Lock()
-	for k, cancel := range a.watches {
-		cancel()
-		delete(a.watches, k)
-	}
-	a.mu.Unlock()
 	if a.Backup != nil {
 		a.Backup.Stop()
 	}
@@ -427,6 +416,9 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 			return nil, err
 		}
 	}
+	if err := a.siphonInlineLocksOnRemember(ctx, &in); err != nil {
+		return nil, err
+	}
 	res, err := a.Engine.Remember(ctx, in)
 	if err != nil {
 		return nil, err
@@ -440,57 +432,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 			Tool:   "remember",
 		})
 	}
-	a.projectNoteToAttachedVault(ctx, res.Shard, in.Branch, res.Path, in.Text, in.Level)
 	return res, nil
-}
-
-// SyncWorkspace runs CommonMark AST section delta sync and [!LOCK] vault siphoning over rootDir.
-func (a *App) SyncWorkspace(ctx context.Context, rootDir, space, branch string) (*mdsync.SyncReport, error) {
-	eng, err := mdsync.NewEngine(mdsync.Config{
-		Memory:  a.Engine,
-		RootDir: rootDir,
-		Repo:    space,
-		Branch:  branch,
-		DataDir: a.DataDir,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if a.Index != nil {
-		_ = a.Index.BindSpaceRepoRoot(ctx, eng.Repo(), rootDir)
-	}
-	return eng.SyncAll(ctx)
-}
-
-// UnsealFile unseals [!LOCKED] stubs back onto disk for an operator, enforcing an optional Nektar Judge Policy Gate.
-func (a *App) UnsealFile(ctx context.Context, targetPath, actor, space string) (int, *judgebridge.AdjudicateResponse, error) {
-	if actor == "" {
-		actor = "owner"
-	}
-	var gateResp *judgebridge.AdjudicateResponse
-	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
-		var err error
-		gateResp, err = a.Judge.CheckPolicyGate(ctx, "unseal", actor, space, targetPath)
-		if err != nil {
-			return 0, gateResp, err
-		}
-	}
-	n, err := mdsync.UnsealFile(ctx, a.Engine, targetPath, memengine.OwnerPrincipal())
-	if err != nil {
-		return 0, gateResp, err
-	}
-	rcp := ""
-	if gateResp != nil {
-		rcp = gateResp.ReceiptToken
-	}
-	_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
-		Client:  actor,
-		Op:      "unseal",
-		Shard:   space,
-		Tool:    "unseal",
-		Receipt: rcp,
-	})
-	return n, gateResp, nil
 }
 
 // SyncMarkdownFactsToJudge extracts structured YAML frontmatter, ```nektar-facts blocks, AND canonical
@@ -640,7 +582,6 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 			}
 		}
 	}
-	_, _ = a.RefreshVaultRuleMirrors(ctx)
 	return summary, &extracted, nil
 }
 

@@ -81,12 +81,31 @@ func resolveOrCreateAuthToken(app *service.App) string {
 	return tok
 }
 
+// isExplicitlyAllowedOrigin reports whether origin is opted in via NEKTAR_ALLOWED_ORIGINS
+// (comma-separated, e.g. for optional local desktop/editor plugins). Empty by default.
+func isExplicitlyAllowedOrigin(origin string) bool {
+	orig := strings.TrimSpace(origin)
+	if orig == "" {
+		return false
+	}
+	raw := strings.TrimSpace(os.Getenv("NEKTAR_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		if cand := strings.TrimSpace(entry); cand != "" && strings.EqualFold(orig, cand) {
+			return true
+		}
+	}
+	return false
+}
+
 func isAllowedLocalClientOrigin(origin, reqHost string) bool {
 	orig := strings.TrimSpace(origin)
 	if orig == "" {
 		return true
 	}
-	if strings.EqualFold(orig, "app://obsidian.md") || strings.EqualFold(orig, "capacitor://localhost") {
+	if isExplicitlyAllowedOrigin(orig) {
 		return true
 	}
 	u, err := url.Parse(orig)
@@ -127,10 +146,10 @@ func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// 1. Browser cross-origin / CSRF defense on state-mutating requests.
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	obsidianOrigin := strings.EqualFold(origin, "app://obsidian.md") || strings.EqualFold(origin, "capacitor://localhost")
+	explicitOrigin := isExplicitlyAllowedOrigin(origin)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		if (sfs == "cross-site" || sfs == "same-site") && !obsidianOrigin {
+		if (sfs == "cross-site" || sfs == "same-site") && !explicitOrigin {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site request blocked"})
 			return false
 		}
@@ -190,7 +209,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/remember", s.handleRemember)
 	s.mux.HandleFunc("POST /v1/recall", s.handleRecall)
 	s.mux.HandleFunc("POST /v1/ground", s.handleGround)
-	s.mux.HandleFunc("POST /v1/sync", s.handleSync)
 	s.mux.HandleFunc("POST /v1/import", s.handleImport)
 	s.mux.HandleFunc("POST /v1/ingest", s.handleIngest)
 
@@ -227,12 +245,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/judge/sync-facts", s.handleJudgeSyncFacts)
 	s.mux.HandleFunc("POST /v1/judge/adjudicate", s.handleJudgeAdjudicate)
 
-	s.mux.HandleFunc("GET /v1/vaults", s.handleListVaults)
-	s.mux.HandleFunc("POST /v1/vaults/attach", s.handleAttachVault)
-	s.mux.HandleFunc("POST /v1/vaults/detach", s.handleDetachVault)
-	s.mux.HandleFunc("POST /v1/vaults/refresh-rules", s.handleRefreshVaultRules)
+	s.mux.HandleFunc("POST /v1/materialize", s.handleMaterialize)
 
-	// Authenticated JSON APIs consumed natively inside Obsidian (zero standalone browser UI)
+	// Authenticated JSON APIs consumed by optional local desktop/editor plugins (zero standalone browser UI)
 	s.mux.HandleFunc("POST /v1/vault/items/list", s.handleVaultItemsList)
 	s.mux.HandleFunc("POST /v1/vault/items/read", s.handleVaultItemsRead)
 	s.mux.HandleFunc("POST /v1/vault/items/save", s.handleVaultItemsSave)
@@ -520,27 +535,6 @@ func (s *Server) handleGround(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Dir    string `json:"dir"`
-		Space  string `json:"space"`
-		Branch string `json:"branch"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if strings.TrimSpace(in.Dir) == "" {
-		in.Dir = "."
-	}
-	rep, err := s.App.SyncWorkspace(r.Context(), in.Dir, in.Space, in.Branch)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rep)
 }
 
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {

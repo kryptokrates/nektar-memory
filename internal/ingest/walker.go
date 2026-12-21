@@ -92,12 +92,13 @@ var defaultIgnoredDirs = map[string]bool{
 	".venv": true, "venv": true, "__pycache__": true, "dist": true, "build": true,
 	"target": true, ".next": true, ".nuxt": true, ".cache": true, ".idea": true,
 	".vscode": true, ".obsidian": true, ".trash": true, "coverage": true,
+	"_nektar": true, ".nektar": true, ".nektar-local": true,
 }
 
 var defaultIgnoredFiles = map[string]bool{
 	"package-lock.json": true, "pnpm-lock.yaml": true, "yarn.lock": true,
 	"bun.lockb": true, "go.sum": true, "cargo.lock": true, "poetry.lock": true,
-	".ds_store": true, "thumbs.db": true,
+	".ds_store": true, "thumbs.db": true, ".nektar-materialize.json": true,
 }
 
 var richBinaryExts = map[string]string{

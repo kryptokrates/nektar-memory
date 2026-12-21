@@ -16,6 +16,7 @@ import (
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
+	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/server"
@@ -114,17 +115,21 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatal(err)
 	}
 
-	syncRep, err := app.SyncWorkspace(ctx, ws, "project/treasury", "main")
+	ingRep, err := app.Ingest(ctx, ingest.Request{Source: ws, Repo: "project/treasury", Branch: "main"})
 	if err != nil {
-		t.Fatalf("SyncWorkspace: %v", err)
+		t.Fatalf("Ingest: %v", err)
 	}
-	if syncRep.UpdatedSections == 0 || syncRep.SiphonedOnlyMe != 1 {
-		t.Fatalf("expected sections synced and 1 [!LOCK] siphoned, got %+v", syncRep)
+	if ingRep.CreatedFragments == 0 || ingRep.SiphonedLocks != 1 {
+		t.Fatalf("expected fragments created and 1 [!LOCK] siphoned, got %+v", ingRep)
 	}
-	// Verify secret was scrubbed from disk and replaced with [!LOCKED] stub.
-	onDisk, _ := os.ReadFile(mdPath)
+	// Verify materialized safe output replaces secret with [!LOCKED] stub.
+	matSafe := filepath.Join(t.TempDir(), "safe")
+	if _, err := app.MaterializeSafe(ctx, service.MaterializeInput{Space: "project/treasury", OutPath: matSafe}); err != nil {
+		t.Fatalf("MaterializeSafe: %v", err)
+	}
+	onDisk, _ := os.ReadFile(filepath.Join(matSafe, filepath.Base(mdPath)))
 	if bytes.Contains(onDisk, []byte("DE89-SECRET-VAULT-42")) || !bytes.Contains(onDisk, []byte("[!LOCKED]")) {
-		t.Fatalf("expected [!LOCK] block to be siphoned to [!LOCKED] stub on disk:\n%s", string(onDisk))
+		t.Fatalf("expected [!LOCK] block to be redacted to [!LOCKED] stub:\n%s", string(onDisk))
 	}
 
 	// 2. FTS5 recall returns public section and NEVER leaks Locked L80 secret.
@@ -191,23 +196,34 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatalf("SyncMarkdownFactsToJudge failed: res=%+v ex=%+v body=%+v err=%v", syncRes, ex, syncedFacts, err)
 	}
 
-	// 7. Policy-gated Unseal fails closed on DENIED and succeeds on PROVEN!
+	// 7. Policy-gated Materialize --unseal fails closed on DENIED and succeeds on PROVEN!
 	app.Judge = judgebridge.New(judgebridge.Config{
 		BaseURL:           judgeSrv.URL,
 		RequirePolicyGate: true,
 		PolicyShard:       "governance",
 	})
-	if _, _, err := app.UnsealFile(ctx, mdPath, "owner", "project/treasury"); err == nil {
-		t.Fatal("expected policy-gated UnsealFile to fail closed on DENIED verdict")
+	unsealDir := filepath.Join(t.TempDir(), "unsealed")
+	if _, err := app.MaterializeOperatorCLI(ctx, service.MaterializeInput{
+		Space:   "project/treasury",
+		OutPath: unsealDir,
+		Unseal:  true,
+		Actor:   "owner",
+	}); err == nil {
+		t.Fatal("expected policy-gated materialize --unseal to fail closed on DENIED verdict")
 	}
 	gateVerdict = "PROVEN"
-	nUnsealed, gateResp, err := app.UnsealFile(ctx, mdPath, "owner", "project/treasury")
-	if err != nil || nUnsealed != 1 || gateResp == nil || gateResp.Verdict != "PROVEN" {
-		t.Fatalf("expected PROVEN policy-gated UnsealFile to unseal 1 block, got n=%d gate=%+v err=%v", nUnsealed, gateResp, err)
+	matOut, err := app.MaterializeOperatorCLI(ctx, service.MaterializeInput{
+		Space:   "project/treasury",
+		OutPath: unsealDir,
+		Unseal:  true,
+		Actor:   "owner",
+	})
+	if err != nil || matOut.UnsealedLocks != 1 || matOut.JudgeGate == nil || matOut.JudgeGate.Verdict != "PROVEN" {
+		t.Fatalf("expected PROVEN policy-gated materialize --unseal to unseal 1 block, got out=%+v err=%v", matOut, err)
 	}
-	restored, _ := os.ReadFile(mdPath)
+	restored, _ := os.ReadFile(filepath.Join(unsealDir, filepath.Base(mdPath)))
 	if !bytes.Contains(restored, []byte("DE89-SECRET-VAULT-42")) {
-		t.Fatalf("expected unsealed secret back in %s", mdPath)
+		t.Fatalf("expected unsealed secret back in materialized %s", filepath.Base(mdPath))
 	}
 
 	// 8. Smoke-test headless HTTP server endpoints (/v1/health, /readyz, /v1/spaces, /v1/judge/status, /v1/doors, / redirect).

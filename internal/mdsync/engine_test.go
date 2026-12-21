@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -332,98 +331,6 @@ func TestSectionGranularityVaultSiphonCapsulesProofsAndCrashRecovery(t *testing.
 		!strings.Contains(string(restoredBytes), "Enterprise gross margin floor is 68%.") ||
 		!strings.Contains(string(restoredBytes), "Secret buyout walkaway price is 19 million USD.") {
 		t.Fatalf("UnsealFile did not restore full Only Me block:\n%s", string(restoredBytes))
-	}
-}
-
-func TestEightConcurrentAgentsAndThreeWaySectionMerge(t *testing.T) {
-	ctx := context.Background()
-	node := openMDSyncTestNode(t, filepath.Join(t.TempDir(), "nodeConc"))
-	workDir := filepath.Join(t.TempDir(), "concWork")
-	if err := os.MkdirAll(workDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	planPath := filepath.Join(workDir, "PLAN.md")
-	initialMD := "## Auth\nAuth uses BRC-104 mutual signatures.\n\n## Database\nDatabase uses SQLite WAL single writer.\n"
-	if err := os.WriteFile(planPath, []byte(initialMD), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	eng, err := NewEngine(Config{
-		Memory:  node.mem,
-		RootDir: workDir,
-		Repo:    "multi-agent",
-		DataDir: node.dir,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := eng.SyncFile(ctx, planPath); err != nil {
-		t.Fatal(err)
-	}
-
-	// Simulate 8 concurrent AI agents hammering the group-commit coalescer on the same Memory shard simultaneously,
-	// while Agent 1 updates PLAN.md#database via MCP Remember and Agent 2 updates ## Auth on disk!
-	var wg sync.WaitGroup
-	errs := make(chan error, 32)
-	for g := range 8 {
-		agentIdx := g
-		wg.Go(func() {
-			for step := range 4 {
-				_, rErr := node.mem.Remember(ctx, memory.RememberInput{
-					Shard:  "multi-agent",
-					Text:   fmt.Sprintf("Agent %d verified invariant %d holds under load.", agentIdx, step),
-					Source: fmt.Sprintf("agent-%d", agentIdx),
-					Level:  25,
-				})
-				if rErr != nil {
-					errs <- rErr
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
-	close(errs)
-	for e := range errs {
-		t.Fatalf("concurrent group-commit Remember error: %v", e)
-	}
-
-	// Agent A updates `PLAN.md#database` via MCP `Remember` (superseding initial Database section),
-	// while Agent B simultaneously edits `## Auth` on disk!
-	st := eng.loadFileState("PLAN.md")
-	dbPrevSeq := st.Sections["database"].Seq
-	if _, err := node.mem.Remember(ctx, memory.RememberInput{
-		Shard:      "multi-agent",
-		Path:       "PLAN.md#database",
-		MediaType:  "text/markdown",
-		Text:       "## Database\nDatabase uses SQLite WAL single writer plus 4 concurrent readers.",
-		Level:      25,
-		Supersedes: dbPrevSeq,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	diskEditByAgentB := "## Auth\nAuth uses BRC-104 mutual signatures and per-client HMAC dock tokens.\n\n## Database\nDatabase uses SQLite WAL single writer.\n"
-	if err := os.WriteFile(planPath, []byte(diskEditByAgentB), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	mergeRep, err := eng.SyncFile(ctx, planPath)
-	if err != nil {
-		t.Fatalf("3-way merge SyncFile: %v", err)
-	}
-	if mergeRep.MergedRemoteEdits == 0 {
-		t.Fatalf("expected MergedRemoteEdits >= 1, got %+v", mergeRep)
-	}
-
-	mergedOnDisk, _ := os.ReadFile(planPath)
-	mergedStr := string(mergedOnDisk)
-	if !strings.Contains(mergedStr, "per-client HMAC dock tokens") || !strings.Contains(mergedStr, "4 concurrent readers") {
-		t.Fatalf("3-way section merge lost either disk edit or MCP edit:\n%s", mergedStr)
-	}
-	if err := node.mem.FlushAsyncWorkers(ctx); err != nil {
-		t.Fatalf("FlushAsyncWorkers: %v", err)
 	}
 }
 
