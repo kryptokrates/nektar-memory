@@ -12,6 +12,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -225,3 +227,90 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 		t.Fatalf("expected 1 Judge verify hop without loop-breaker header, got %d", judgeVerifyHits.Load())
 	}
 }
+
+func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
+	ctx := context.Background()
+	app, err := service.Open(ctx, service.Config{
+		Network: "memory",
+		DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("open service: %v", err)
+	}
+	defer func() { _ = app.Close() }()
+
+	// Seed a Secret Door with BOTH a secret value AND an operator-only VerifyCmd.
+	dm := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
+	if _, err := dm.AddDoor(ctx, doors.AddDoorInput{
+		Vault:     "brain",
+		Name:      "stripe_webhook_key",
+		Value:     []byte("SUPER-SECRET-DOOR-VALUE-NEVER-LEAK"),
+		Kind:      "api_key",
+		Scope:     []string{"curl https://api.stripe.com/*"},
+		GrantMode: "standing",
+		VerifyCmd: "curl -H 'Authorization: Bearer INTERNAL_OP_ONLY'",
+		Why:       "Webhook signature check",
+	}); err != nil {
+		t.Fatalf("AddDoor: %v", err)
+	}
+
+	mcpSrv := NewMCPServer(app, "1.3.0-test")
+	tClient, tServer := mcp.NewInMemoryTransports()
+	srvSess, err := mcpSrv.Connect(ctx, tServer, nil)
+	if err != nil {
+		t.Fatalf("mcp server connect: %v", err)
+	}
+	defer srvSess.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "mece-audit", Version: "1.0"}, nil)
+	cliSess, err := client.Connect(ctx, tClient, nil)
+	if err != nil {
+		t.Fatalf("mcp client connect: %v", err)
+	}
+	defer cliSess.Close()
+
+	// 1. Default standalone nektar-memory surface has 5 tools (remember, recall, groundedAnswer, verify, memory) — NO ilang clutter!
+	listRes, err := cliSess.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	names := make(map[string]*mcp.Tool, len(listRes.Tools))
+	for _, tool := range listRes.Tools {
+		names[tool.Name] = tool
+	}
+	if len(listRes.Tools) != 5 || names["ilang"] != nil {
+		t.Fatalf("expected 5 default MECE tools without ilang, got %d: %+v", len(listRes.Tools), names)
+	}
+	memSchemaJSON, _ := json.Marshal(names["memory"].InputSchema)
+	for _, redundant := range []string{"judge_status", "verify_zip", "share_preview", "|supersede|"} {
+		if strings.Contains(string(memSchemaJSON), redundant) {
+			t.Fatalf("expected redundant overlapping action %q stripped from advertised memory schema: %s", redundant, string(memSchemaJSON))
+		}
+	}
+
+	// 2. memory(action="hygiene") returns Space hygiene digest.
+	callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{
+		"memory": "mece-space",
+		"path":   "notes.md",
+		"text":   "Clean active note for hygiene check.",
+	})
+	hygOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+		"action": "hygiene",
+	})
+	if int(hygOut["workingMemoryNotes"].(float64)) < 1 {
+		t.Fatalf("expected workingMemoryNotes >= 1 in memory(action=hygiene), got: %+v", hygOut)
+	}
+
+	// 3. memory(action="doors") lists bsecret:// handles while stripping BOTH secret values AND operator-only verifyCmd!
+	doorsOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+		"action": "doors",
+		"memory": "brain",
+	})
+	rawDoors, _ := json.Marshal(doorsOut)
+	if !strings.Contains(string(rawDoors), "STRIPE_WEBHOOK_KEY") && !strings.Contains(strings.ToLower(string(rawDoors)), "stripe_webhook_key") {
+		t.Fatalf("expected stripe_webhook_key handle in memory(action=doors), got: %s", string(rawDoors))
+	}
+	if strings.Contains(string(rawDoors), "SUPER-SECRET-DOOR-VALUE-NEVER-LEAK") || strings.Contains(string(rawDoors), "INTERNAL_OP_ONLY") || strings.Contains(string(rawDoors), "verifyCmd") {
+		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in memory(action=doors): %s", string(rawDoors))
+	}
+}
+

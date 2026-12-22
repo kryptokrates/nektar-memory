@@ -5,20 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// NewMCPServer builds the universal 6-tool MCP server (remember, recall, groundedAnswer, verify, memory, ilang)
+// NewMCPServer builds the MECE Shared Brain MCP server (`remember`, `recall`, `groundedAnswer`, `memory`, plus `verify`
+// when run standalone; `ilang` v5.0 spec validator is opt-in via NEKTAR_MCP_ENABLE_ILANG=1)
 // compatible with both stdio (`nektar-memory mcp`) and Streamable HTTP (`/mcp`).
 func NewMCPServer(app *service.App, version string) *mcp.Server {
 	return NewMCPServerForClient(app, version, "mcp")
@@ -33,7 +38,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "nektar-memory manages your Shared Brain: encrypted, Git-versioned Markdown Spaces shared across Claude Code, Cursor, Codex, Gemini, Obsidian, Hermes, and OpenClaw — with <2 ms drift checks, Locked Vault secret isolation, and signed nektarr1.* receipts. Access Zones: Public, Working Memory (default), and Locked Vault (secrets hidden from search, chat bots, and exports). Use `remember` to save a note (branch-aware), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|status|judge_status`). For deterministic Immune System rules (`PROVEN`/`DENIED`/`UNPROVABLE`), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Immune System (:18420)."
+	instructions := "nektar-memory manages your Shared Brain: encrypted, Git-versioned Markdown Spaces shared across Claude Code, Cursor, Codex, Gemini, Obsidian, Hermes, and OpenClaw — with <2 ms drift checks, Locked Vault secret isolation, and signed nektarr1.* receipts. Access Zones: Public, Working Memory (default), and Locked Vault (secrets hidden from search, chat bots, and exports). Use `remember` to save or supersede (`supersedes`) a note, `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space, Git, hygiene, Secret Door handle discovery, and handoff operations (`list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip`). For deterministic Immune System rules (`PROVEN`/`DENIED`/`UNPROVABLE`), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Immune System (:18420)."
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -180,9 +185,9 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(res)
 	})
 
-	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, ingest, materialize, anchor, promote_to_judge, sessions, graph, consolidate)
+	// 5. memory (MECE Space, Git, hygiene, Secret Door handles, and session handoffs)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|supersede|refute|confirm|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"`
+		Action      string            `json:"action" jsonschema:"list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
 		Branch      string            `json:"branch,omitempty"`
 		Path        string            `json:"path,omitempty"`
@@ -195,18 +200,22 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Resolutions map[string]string `json:"resolutions,omitempty"`
 		Tag         string            `json:"tag,omitempty"`
 		Message     string            `json:"message,omitempty"`
+		Text        string            `json:"text,omitempty"`
+		Query       string            `json:"query,omitempty"`
 		TargetShard string            `json:"targetShard,omitempty"`
 		MinEpoch    uint64            `json:"minEpoch,omitempty"`
 		MaxEpoch    uint64            `json:"maxEpoch,omitempty"`
 		PublicOnly  bool              `json:"publicOnly,omitempty"`
 		ZipBase64   string            `json:"zipBase64,omitempty"`
 		Seq         int64             `json:"seq,omitempty"`
+		DryRun      bool              `json:"dryRun,omitempty"`
 		Force       bool              `json:"force,omitempty"`
 		Unseal      bool              `json:"unseal,omitempty"`
+		AutoAnchor  bool              `json:"autoAnchor,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
-		Description: "Manage Git-versioned Memory Spaces (list, log, branches, read, diff, merge, ingest, materialize, sessions, graph, consolidate, status).",
+		Description: "Manage Git-versioned Memory Spaces, branches/merges, hygiene diagnostics, secret-free Secret Door (`bsecret://`) handle discovery, and session handoff packets.",
 		InputSchema: compactMemoryToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
@@ -235,7 +244,15 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			out, err = app.ReadSpaceFile(ctx, args.Memory, args.Branch, args.AtCommit, args.Path, false)
 		case "status":
 			repos, _ := app.Engine.ListRepos(ctx)
-			out = map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
+			statusMap := map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
+			if hyg, hErr := app.HygieneSummary(ctx); hErr == nil && hyg != nil {
+				statusMap["hygiene"] = hyg
+			}
+			out = statusMap
+		case "hygiene":
+			out, err = app.HygieneSummary(ctx)
+		case "doors":
+			out = listSecretFreeDoorHandles(app, args.Memory)
 		case "diff":
 			entries, dErr := app.DiffSpaceWithText(ctx, args.Memory, args.From, args.To, false)
 			err = dErr
@@ -346,9 +363,10 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			}
 			out = map[string]any{"ok": err == nil, "space": args.Memory, "seq": args.Seq}
 		case "supersede":
-			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, args.Message, args.Source)
+			body := firstNonEmptyMCP(args.Text, args.Message)
+			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, body, args.Source)
 		case "refute":
-			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, "", args.Message)
+			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, "", firstNonEmptyMCP(args.Message, args.Text))
 		case "confirm":
 			err = app.ConfirmNote(ctx, clientID, args.Memory, args.Seq)
 			if err == nil {
@@ -374,8 +392,8 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				Branch:    args.Branch,
 				SessionID: args.Source,
 				Seq:       args.Seq,
-				Text:      args.Message,
-				DryRun:    args.Action == "share_preview",
+				Text:      firstNonEmptyMCP(args.Text, args.Message),
+				DryRun:    args.DryRun || act == "share_preview",
 			})
 		case "adopt":
 			out, err = app.AdoptProofCard(ctx, service.AdoptRequest{
@@ -434,6 +452,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			} else {
 				out, err = app.ImportScopedBrainZip(ctx, raw, args.Memory, args.Source)
 			}
+		case "boot_packet":
+			out, err = app.BuildSessionBootPacket(ctx, args.Memory, 1800)
+		case "paste_packet":
+			out, err = app.BuildBrainPastePacket(ctx, args.Memory, args.Branch, "", firstNonEmptyMCP(args.Query, args.Message))
+		case "handoff_review":
+			out, err = app.ReviewAndCommitHandoff(ctx, clientID, args.Memory, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
 		default:
 			return nil, nil, fmt.Errorf("memory: unsupported action %q", args.Action)
 		}
@@ -443,7 +467,16 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		return jsonToolResult(out)
 	})
 
-	// 6. ilang (100% offline MIT canon, validators, deterministic f_v5, and Mem-Forever brain boot/paste/handoff tools)
+	// 6. ilang (opt-in specialist iLang v5.0 validator/canon tool via NEKTAR_MCP_ENABLE_ILANG=1 so
+	// everyday agents keep a clean 4-tool Shared Brain + 5-tool Immune System MECE surface)
+	if strings.TrimSpace(os.Getenv("NEKTAR_MCP_ENABLE_ILANG")) == "1" {
+		registerOptionalILangMCPTool(srv, app, clientID)
+	}
+
+	return srv
+}
+
+func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	type ilangArgs struct {
 		Action         string             `json:"action" jsonschema:"manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"`
 		Text           string             `json:"text,omitempty"`
@@ -458,7 +491,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
-		Description: "Offline iLang v5.0 validator, lookup, f_v5 evaluator, and boot/paste/handoff packets.",
+		Description: "Offline iLang v5.0 validator, lookup, and deterministic f_v5 evaluator.",
 		InputSchema: compactILangToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
@@ -489,7 +522,6 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		case "paste_packet":
 			out, err = app.BuildBrainPastePacket(ctx, args.Space, args.Branch, "", args.Query)
 		case "handoff_review":
-			// MCP agents may submit candidate handoffs, never self-approve owner-gated changes.
 			out, err = app.ReviewAndCommitHandoff(ctx, clientID, args.Space, args.Branch, args.Text, false, args.AutoAnchor)
 		case "confirm_exclude":
 			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
@@ -501,8 +533,54 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		}
 		return jsonToolResult(out)
 	})
+}
 
-	return srv
+func firstNonEmptyMCP(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+type mcpDoorHandleSummary struct {
+	Name      string   `json:"name"`
+	URI       string   `json:"uri"`
+	Kind      string   `json:"kind,omitempty"`
+	Scope     []string `json:"scope,omitempty"`
+	GrantMode string   `json:"grantMode,omitempty"`
+	Stale     bool     `json:"stale"`
+	Why       string   `json:"why,omitempty"`
+}
+
+func listSecretFreeDoorHandles(app *service.App, rawVault string) map[string]any {
+	vault := strings.TrimSpace(rawVault)
+	if vault == "" {
+		vault = "brain"
+	}
+	if app == nil || app.DB == nil || app.Port == nil {
+		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
+	}
+	st := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry()).Status(vault)
+	if st == nil || len(st.Doors) == 0 {
+		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
+	}
+	out := make([]mcpDoorHandleSummary, 0, len(st.Doors))
+	for _, d := range st.Doors {
+		// Strictly omit VerifyCmd (operator terminal only) and never touch sealed secret values.
+		out = append(out, mcpDoorHandleSummary{
+			Name:      d.Name,
+			URI:       d.URI,
+			Kind:      d.Kind,
+			Scope:     d.Scope,
+			GrantMode: d.GrantMode,
+			Stale:     d.Stale,
+			Why:       d.Why,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return map[string]any{"vault": vault, "epoch": st.Epoch, "count": len(out), "handles": out}
 }
 
 func normalizeMergeStrategy(raw string) string {
@@ -521,7 +599,7 @@ func compactMemoryToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|supersede|refute|confirm|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"},
+			"action":      map[string]any{"type": "string", "description": "list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip"},
 			"memory":      map[string]any{"type": "string", "description": "Space name"},
 			"branch":      map[string]any{"type": "string"},
 			"path":        map[string]any{"type": "string"},
@@ -534,14 +612,18 @@ func compactMemoryToolSchema() map[string]any {
 			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
 			"tag":         map[string]any{"type": "string"},
 			"message":     map[string]any{"type": "string"},
+			"text":        map[string]any{"type": "string"},
+			"query":       map[string]any{"type": "string"},
 			"targetShard": map[string]any{"type": "string"},
 			"minEpoch":    map[string]any{"type": "integer"},
 			"maxEpoch":    map[string]any{"type": "integer"},
 			"publicOnly":  map[string]any{"type": "boolean"},
 			"zipBase64":   map[string]any{"type": "string"},
 			"seq":         map[string]any{"type": "integer"},
+			"dryRun":      map[string]any{"type": "boolean"},
 			"force":       map[string]any{"type": "boolean"},
 			"unseal":      map[string]any{"type": "boolean"},
+			"autoAnchor":  map[string]any{"type": "boolean"},
 		},
 	}
 }
