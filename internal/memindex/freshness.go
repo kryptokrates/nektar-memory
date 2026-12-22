@@ -32,6 +32,7 @@ const (
 // NoteFreshness summarizes deterministic 3-stage code-drift verification for one note.
 type NoteFreshness struct {
 	Status         FreshnessStatus `json:"status"`
+	FreshnessBasis string          `json:"freshnessBasis,omitempty"` // exact_file_hash | symbol_match_file_changed | file_missing | drifted
 	CheckedFiles   int             `json:"checkedFiles"`
 	DriftedFiles   []string        `json:"driftedFiles,omitempty"`
 	MissingFiles   []string        `json:"missingFiles,omitempty"`
@@ -351,18 +352,19 @@ func (idx *Index) EvaluateNoteFreshness(ctx context.Context, shard string, seq i
 		return NoteFreshness{Status: FreshnessTimeless}
 	}
 	if scan.existingFiles == 0 && len(scan.missingFiles) > 0 {
-		return NoteFreshness{Status: FreshnessStale, CheckedFiles: scan.checkedFiles, MissingFiles: scan.missingFiles}
+		return NoteFreshness{Status: FreshnessStale, FreshnessBasis: "file_missing", CheckedFiles: scan.checkedFiles, MissingFiles: scan.missingFiles}
 	}
 	if len(scan.modifiedFiles) == 0 && len(scan.missingFiles) == 0 {
-		return NoteFreshness{Status: FreshnessFresh, CheckedFiles: scan.checkedFiles}
+		return NoteFreshness{Status: FreshnessFresh, FreshnessBasis: "exact_file_hash", CheckedFiles: scan.checkedFiles}
 	}
 
 	missingSyms := findMissingSymbols(scan.lowerCorpus, checkSymbols)
 	if len(scan.missingFiles) == 0 && len(checkSymbols) > 0 && len(missingSyms) == 0 {
-		return NoteFreshness{Status: FreshnessFresh, CheckedFiles: scan.checkedFiles}
+		return NoteFreshness{Status: FreshnessFresh, FreshnessBasis: "symbol_match_file_changed", CheckedFiles: scan.checkedFiles, DriftedFiles: scan.modifiedFiles}
 	}
 	return NoteFreshness{
 		Status:         FreshnessDrifted,
+		FreshnessBasis: "drifted",
 		CheckedFiles:   scan.checkedFiles,
 		DriftedFiles:   scan.modifiedFiles,
 		MissingFiles:   scan.missingFiles,

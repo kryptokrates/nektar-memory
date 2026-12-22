@@ -61,6 +61,9 @@ type SessionCapsule struct {
 	LastEditStep       int                     `json:"lastEditStep,omitempty"`
 	LastVerifyPassStep int                     `json:"lastVerifyPassStep,omitempty"`
 	NoOpVerifyCount    int                     `json:"noOpVerifyCount,omitempty"`
+	SessionClosed      bool                    `json:"sessionClosed,omitempty"`
+	ExpectedStepCount  int                     `json:"expectedStepCount,omitempty"`
+	InterruptionCount  int                     `json:"interruptionCount,omitempty"`
 	Trajectory         []CapsuleTrajectoryStep `json:"trajectory,omitempty"`
 	IncomingSteps      []CapsuleTrajectoryStep `json:"incomingSteps,omitempty"`
 	PromotedSeq        int64                   `json:"promotedSeq,omitempty"`

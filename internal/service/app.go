@@ -639,8 +639,9 @@ type VerifyResult struct {
 	Kind             string                            `json:"kind"` // archive | receipt | markdown
 	Verdict          string                            `json:"verdict"`
 	Reason           string                            `json:"reason,omitempty"`
-	ArchiveReport    *archive.ArchiveVerifyReport      `json:"archiveReport,omitempty"`
-	ReceiptVerify    *memengine.ReceiptVerification    `json:"receiptVerify,omitempty"`
+	ArchiveReport          *archive.ArchiveVerifyReport      `json:"archiveReport,omitempty"`
+	TrajectoryCompleteness *TrajectoryCompletenessReport     `json:"trajectoryCompleteness,omitempty"`
+	ReceiptVerify          *memengine.ReceiptVerification    `json:"receiptVerify,omitempty"`
 	EmbeddedReceipts []judgebridge.EmbeddedReceiptRef  `json:"embeddedReceipts,omitempty"`
 	TruthNote        string                            `json:"truthNote"`
 }
@@ -661,23 +662,30 @@ func (a *App) VerifyArchiveBytes(ctx context.Context, zipBytes []byte) (*VerifyR
 	}
 	verdict := "red"
 	reason := ""
+	var comp *TrajectoryCompletenessReport
 	if rep.OK {
-		if fErr := VerifyProofArchiveFaithfulness(zipBytes, rep); fErr != nil {
+		cRep, fErr := VerifyProofArchiveFaithfulnessDetailed(zipBytes, rep, false)
+		if fErr != nil {
 			rep.OK = false
 			rep.Verdict = "red"
 			rep.Reason = fErr.Error()
 			reason = fErr.Error()
 		} else {
-			verdict = "green"
+			comp = &cRep
+			verdict = rep.Verdict
+			if verdict == "" {
+				verdict = "green"
+			}
 		}
 	}
 	return &VerifyResult{
-		OK:            rep.OK,
-		Kind:          "archive",
-		Verdict:       verdict,
-		Reason:        reason,
-		ArchiveReport: rep,
-		TruthNote:     receipt.TruthNote,
+		OK:                     rep.OK,
+		Kind:                   "archive",
+		Verdict:                verdict,
+		Reason:                 reason,
+		ArchiveReport:          rep,
+		TrajectoryCompleteness: comp,
+		TruthNote:              receipt.TruthNote,
 	}, nil
 }
 

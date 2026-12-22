@@ -70,10 +70,16 @@ func TestGitHubPRProofBlock_SecretScrubIdempotentMergeAndOfflineTamperRejection(
 		t.Fatalf("expected exactly 1 PRProofMarkerStart, got %d", strings.Count(merged2, PRProofMarkerStart))
 	}
 
-	// 3. 100% offline verification succeeds on valid PR body.
+	// 3. 100% offline verification succeeds on valid PR body with honest finality (local_signed -> amber, never falsely green before BSV settlement).
 	verOK, err := VerifyGitHubPRProofOffline(ctx, merged2)
-	if err != nil || verOK == nil || !verOK.OK || verOK.Verdict != "green" {
-		t.Fatalf("expected offline PR proof verification to pass, got res=%+v err=%v", verOK, err)
+	if err != nil || verOK == nil || !verOK.OK || verOK.Verdict != "amber" {
+		t.Fatalf("expected honest local_signed amber offline PR proof verification, got res=%+v err=%v", verOK, err)
+	}
+	if verOK.ArchiveReport == nil || verOK.ArchiveReport.Finality != "local_signed" || verOK.ArchiveReport.LatencyNote == "" {
+		t.Fatalf("expected local_signed finality + LatencyNote on unanchored PR proof, got %+v", verOK.ArchiveReport)
+	}
+	if verOK.TrajectoryCompleteness == nil || verOK.TrajectoryCompleteness.Completeness != "sealed_complete" {
+		t.Fatalf("expected sealed_complete trajectory on PR proof, got %+v", verOK.TrajectoryCompleteness)
 	}
 
 	// 4. Tamper Test A: 1-char edit inside the visible Markdown table MUST fail closed!

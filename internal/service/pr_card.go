@@ -131,7 +131,7 @@ func formatPRVisibleSummaryMarkdown(preview *ShareResult) string {
 	if signerShort == "" {
 		signerShort = "local-device-key"
 	}
-	privacyCell := fmt.Sprintf("0 secrets exposed (%d scrubbed · %d `[!LOCK]` kept local) · key `%s`",
+	privacyCell := fmt.Sprintf("0 secrets exposed (%d scrubbed · %d `[!LOCK]` kept local) · sealed trace (local_signed) · key `%s`",
 		preview.SecretsScrubbed, preview.LockedBlocksKept, signerShort)
 
 	var sb strings.Builder
@@ -222,6 +222,7 @@ func (a *App) BuildGitHubPRProofBlock(ctx context.Context, req ShareRequest) (*P
 		fmt.Fprintf(&blk, "- **Archive SHA-256:** `%s`\n", archiveHashHex)
 	}
 	fmt.Fprintf(&blk, "- **Truth boundary:** %s\n", receipt.TruthNote)
+	fmt.Fprintf(&blk, "- **Event scope:** %s\n", receipt.EventHonestyNote)
 	blk.WriteString("</details>\n")
 	if archiveEmbedded {
 		blk.WriteString("<!-- nektar-proof-archive:" + archiveB64URL + " -->\n")
@@ -363,7 +364,8 @@ func evaluatePRProofArchivePayload(ctx context.Context, block, archiveB64URL str
 		}
 	}
 
-	if fErr := VerifyProofArchiveFaithfulness(zipBytes, rep); fErr != nil {
+	comp, fErr := VerifyProofArchiveFaithfulnessDetailed(zipBytes, rep, false)
+	if fErr != nil {
 		return &VerifyResult{
 			OK:            false,
 			Kind:          "pr_proof",
@@ -397,13 +399,28 @@ func evaluatePRProofArchivePayload(ctx context.Context, block, archiveB64URL str
 		}
 	}
 
+	verdict := rep.Verdict
+	if verdict == "" {
+		verdict = "green"
+	}
+	reason := "Verified secp256k1 signature, archive integrity, trajectory completeness, and visible PR summary table binding"
+	if comp.Completeness == "unsealed_prefix" {
+		if verdict == "green" {
+			verdict = "amber"
+		}
+		reason = "Verified signature and table binding · legacy trajectory has no signed session_end closure"
+	} else if rep.Finality == "local_signed" || rep.Finality == "mempool_accepted" {
+		reason = "Verified signature, trajectory completeness, and table binding · " + rep.Reason
+	}
+
 	return &VerifyResult{
-		OK:            true,
-		Kind:          "pr_proof",
-		Verdict:       "green",
-		Reason:        "Verified secp256k1 signature, archive integrity, and visible PR summary table binding",
-		ArchiveReport: rep,
-		TruthNote:     receipt.TruthNote,
+		OK:                     true,
+		Kind:                   "pr_proof",
+		Verdict:                verdict,
+		Reason:                 reason,
+		ArchiveReport:          rep,
+		TrajectoryCompleteness: &comp,
+		TruthNote:              receipt.TruthNote,
 	}
 }
 
