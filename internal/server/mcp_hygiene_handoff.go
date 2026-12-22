@@ -55,8 +55,7 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 		}
 		return map[string]any{"ok": true, "count": len(items), "items": items}, nil
 	case "undo":
-		cid := firstNonEmptyMCP(args.CaptureID, args.Source)
-		return app.UndoPendingCapture(ctx, cid)
+		return app.UndoPendingCapture(ctx, args.CaptureID)
 	case "confirm":
 		if err := app.ConfirmNote(ctx, clientID, sp, args.Seq); err != nil {
 			return nil, err
@@ -97,7 +96,7 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
-		Description: "Generate GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys. Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `pr_verify` (markdown), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (source, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetShard?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, source?).",
+		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, ledger?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
 		InputSchema: compactHandoffToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		out, err := execHandoffAction(ctx, app, clientID, args)
@@ -116,26 +115,23 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 		return app.BuildGitHubPRProofBlock(ctx, service.ShareRequest{
 			Space:     sp,
 			Branch:    args.Branch,
-			SessionID: firstNonEmptyMCP(args.SessionID, args.Source),
+			SessionID: args.SessionID,
 			Seq:       args.Seq,
 			Text:      firstNonEmptyMCP(args.Text, args.Message),
 			DryRun:    args.DryRun,
 		})
-	case "pr_verify":
-		md := firstNonEmptyMCP(args.Markdown, args.Text, args.Message)
-		return app.VerifyGitHubPRProofMarkdown(ctx, md)
 	case "share", "share_preview":
 		return app.Share(ctx, service.ShareRequest{
 			Space:     sp,
 			Branch:    args.Branch,
-			SessionID: firstNonEmptyMCP(args.SessionID, args.Source),
+			SessionID: args.SessionID,
 			Seq:       args.Seq,
 			Text:      firstNonEmptyMCP(args.Text, args.Message),
 			DryRun:    args.DryRun || act == "share_preview",
 		})
 	case "adopt":
 		return app.AdoptProofCard(ctx, service.AdoptRequest{
-			Source: args.Source,
+			Source: args.CardSource,
 			Space:  sp,
 			Branch: args.Branch,
 		})
@@ -146,11 +142,11 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 	case "handoff_review":
 		return app.ReviewAndCommitHandoff(ctx, clientID, sp, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
 	case "promote_to_judge":
-		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, args.TargetShard, false)
+		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, args.Ledger, false)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "space": sp, "extracted": extracted, "result": res}, nil
+		return map[string]any{"ok": true, "space": sp, "ledger": args.Ledger, "extracted": extracted, "result": res}, nil
 	case "issue_keyring":
 		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
 		if err != nil {
@@ -192,7 +188,7 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 		if err != nil {
 			return nil, err
 		}
-		return app.ImportScopedBrainZip(ctx, raw, sp, args.Source)
+		return app.ImportScopedBrainZip(ctx, raw, sp, args.ExpectedIssuerPubHex)
 	default:
 		return nil, fmt.Errorf("unsupported handoff action %q", args.Action)
 	}
@@ -350,7 +346,7 @@ func compactRememberToolSchema() map[string]any {
 		"properties": map[string]any{
 			"text":          map[string]any{"type": "string", "description": "Markdown note text to save"},
 			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
-			"zone":          map[string]any{"type": "string", "description": "Access Zone: public | working_memory (default) | locked_vault"},
+			"zone":          map[string]any{"type": "string", "enum": []string{"public", "working_memory", "locked_vault"}, "description": "Access Zone (default: working_memory)"},
 			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
 			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
 			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier note to supersede append-only"},
@@ -383,15 +379,15 @@ func compactSpacesToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "description": "list|read|log|branches|branch|diff|merge|tag|tags|graph|backlinks|sessions|promote_session|ingest|materialize"},
+			"action":      map[string]any{"type": "string", "enum": []string{"list", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
 			"space":       map[string]any{"type": "string", "description": "Space name"},
 			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
 			"path":        map[string]any{"type": "string", "description": "File path in Space (for read/backlinks/promote_session)"},
-			"from":        map[string]any{"type": "string", "description": "Base branch/commit (for branch/diff)"},
-			"to":          map[string]any{"type": "string", "description": "Target branch/commit (for diff)"},
-			"source":      map[string]any{"type": "string", "description": "Source branch (for merge) or local folder path (for ingest)"},
+			"from":        map[string]any{"type": "string", "description": "Base or incoming Git branch/commit (for branch/diff/merge)"},
+			"to":          map[string]any{"type": "string", "description": "Target Git branch/commit (for diff)"},
+			"folderPath":  map[string]any{"type": "string", "description": "Local folder path to import (for ingest)"},
 			"outPath":     map[string]any{"type": "string", "description": "Destination folder path (for materialize)"},
-			"format":      map[string]any{"type": "string", "description": "auto|md|obsidian|txt|llms-txt (for materialize)"},
+			"format":      map[string]any{"type": "string", "enum": []string{"auto", "md", "obsidian", "txt", "llms-txt"}, "description": "Output format (for materialize)"},
 			"atCommit":    map[string]any{"type": "string", "description": "Commit hash or tag (for read/tag/materialize)"},
 			"strategy":    map[string]any{"type": "string", "description": "Conflict resolution: ours|theirs (for merge)"},
 			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
@@ -410,7 +406,7 @@ func compactHygieneToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":    map[string]any{"type": "string", "description": "summary|verify_workspace|undo|list_undo|confirm|refute|forget|consolidate|audit|doors|clients|sync"},
+			"action":    map[string]any{"type": "string", "enum": []string{"summary", "status", "hygiene", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
 			"space":     map[string]any{"type": "string", "description": "Optional Space or Secret Door vault name"},
 			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
 			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},
@@ -428,22 +424,22 @@ func compactHandoffToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "description": "pr_proof|pr_verify|share|adopt|boot_packet|paste_packet|handoff_review|promote_to_judge|issue_keyring|rotate_epoch|export_zip|import_zip"},
-			"space":       map[string]any{"type": "string", "description": "Space name"},
-			"zone":        map[string]any{"type": "string", "description": "Max zone for Handoff Key / .zip export: public | working_memory"},
-			"branch":      map[string]any{"type": "string"},
-			"seq":         map[string]any{"type": "integer", "description": "Note seq (for pr_proof/share)"},
-			"sessionId":   map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
-			"text":        map[string]any{"type": "string", "description": "Summary or handoff packet text"},
-			"markdown":    map[string]any{"type": "string", "description": "GitHub PR body Markdown containing a Nektar proof block (for pr_verify)"},
-			"source":      map[string]any{"type": "string", "description": "Proof Card path/URL (for adopt) or expected issuer pubkey (for import_zip)"},
-			"path":        map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
-			"targetShard": map[string]any{"type": "string", "description": "Destination Law Book name (for promote_to_judge)"},
-			"query":       map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
-			"minEpoch":    map[string]any{"type": "integer"},
-			"maxEpoch":    map[string]any{"type": "integer"},
-			"zipBase64":   map[string]any{"type": "string", "description": "Base64 Brain-Pack .zip (for import_zip)"},
-			"dryRun":      map[string]any{"type": "boolean"},
+			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "rotate_epoch", "export_zip", "import_zip"}},
+			"space":                map[string]any{"type": "string", "description": "Space name"},
+			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key / .zip export"},
+			"branch":               map[string]any{"type": "string"},
+			"seq":                  map[string]any{"type": "integer", "description": "Note seq (for pr_proof/share)"},
+			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
+			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},
+			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},
+			"expectedIssuerPubHex": map[string]any{"type": "string", "description": "Optional pinned issuer pubkey hex (for import_zip)"},
+			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
+			"ledger":               map[string]any{"type": "string", "description": "Destination Law Book name (for promote_to_judge)"},
+			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
+			"minEpoch":             map[string]any{"type": "integer"},
+			"maxEpoch":             map[string]any{"type": "integer"},
+			"zipBase64":            map[string]any{"type": "string", "description": "Base64 Brain-Pack .zip (for import_zip)"},
+			"dryRun":               map[string]any{"type": "boolean"},
 		},
 	}
 }
@@ -453,7 +449,7 @@ func compactILangToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":     map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"},
+			"action":     map[string]any{"type": "string", "enum": []string{"manifest", "runtime", "full", "validate", "lookup", "soul", "source_book", "fv5", "confirm_exclude"}},
 			"text":       map[string]any{"type": "string"},
 			"query":      map[string]any{"type": "string"},
 			"space":      map[string]any{"type": "string"},

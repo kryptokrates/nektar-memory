@@ -100,12 +100,12 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	})
 	seq1 := int64(r1["seq"].(float64))
 
-	// 2. Branch using `source` alias (not only `from`!).
+	// 2. Branch using `from`!
 	brRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "branch",
 		"memory": space,
 		"branch": "luxury-draft",
-		"source": "main",
+		"from":   "main",
 	})
 	if brRes["ok"] != true || brRes["branch"] != "luxury-draft" {
 		t.Fatalf("unexpected branch result: %+v", brRes)
@@ -159,7 +159,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	conflictRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "merge",
 		"memory": space,
-		"source": "splurge-plan",
+		"from":   "splurge-plan",
 		"branch": "budget-plan",
 	})
 	if conflictRes["conflict"] != true || conflictRes["ok"] != false {
@@ -168,7 +168,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	resolvedRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action":   "merge",
 		"memory":   space,
-		"source":   "splurge-plan",
+		"from":     "splurge-plan",
 		"branch":   "budget-plan",
 		"strategy": "theirs",
 	})
@@ -335,7 +335,7 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in hygiene(action=doors): %s", string(rawDoors))
 	}
 
-	// 4. handoff(action="pr_proof") -> handoff(action="pr_verify") + handoff(action="boot_packet") + Locked Vault export rejection!
+	// 4. handoff(action="pr_proof") + handoff(action="boot_packet") + Locked Vault export rejection!
 	prOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
 		"action": "pr_proof",
 		"space":  "mece-space",

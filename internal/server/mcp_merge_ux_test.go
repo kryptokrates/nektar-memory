@@ -66,7 +66,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 	clash := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "merge",
 		"memory": "merge-ux",
-		"source": "draft",
+		"from":   "draft",
 		"branch": "main",
 	})
 	if clash["conflict"] != true {
@@ -77,7 +77,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 		t.Fatalf("expected resolveWith map in conflict payload, got %+v", clash)
 	}
 	oursCall, ok := rw["ours"].(map[string]any)
-	if !ok || oursCall["strategy"] != "ours" || oursCall["source"] != "draft" || oursCall["branch"] != "main" {
+	if !ok || oursCall["strategy"] != "ours" || oursCall["from"] != "draft" || oursCall["branch"] != "main" {
 		t.Fatalf("unexpected resolveWith.ours: %+v", rw["ours"])
 	}
 	theirsCall, ok := rw["theirs"].(map[string]any)
@@ -89,7 +89,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 	resolved := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action":   "merge",
 		"memory":   "merge-ux",
-		"source":   "draft",
+		"from":     "draft",
 		"branch":   "main",
 		"strategy": "keep_ours",
 	})

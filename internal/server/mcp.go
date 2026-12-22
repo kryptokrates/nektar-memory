@@ -233,40 +233,41 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 }
 
 type brainActionArgs struct {
-	Action      string            `json:"action"`
-	Space       string            `json:"space,omitempty"`
-	Memory      string            `json:"memory,omitempty"`
-	Zone        string            `json:"zone,omitempty"`
-	Branch      string            `json:"branch,omitempty"`
-	Path        string            `json:"path,omitempty"`
-	OutPath     string            `json:"outPath,omitempty"`
-	Format      string            `json:"format,omitempty"`
-	AtCommit    string            `json:"atCommit,omitempty"`
-	Source      string            `json:"source,omitempty"`
-	SessionID   string            `json:"sessionId,omitempty"`
-	CaptureID   string            `json:"captureId,omitempty"`
-	CWD         string            `json:"cwd,omitempty"`
-	From        string            `json:"from,omitempty"`
-	To          string            `json:"to,omitempty"`
-	Strategy    string            `json:"strategy,omitempty"`
-	Resolutions map[string]string `json:"resolutions,omitempty"`
-	Tag         string            `json:"tag,omitempty"`
-	Message     string            `json:"message,omitempty"`
-	Text        string            `json:"text,omitempty"`
-	Markdown    string            `json:"markdown,omitempty"`
-	Query       string            `json:"query,omitempty"`
-	TargetShard string            `json:"targetShard,omitempty"`
-	MinEpoch    uint64            `json:"minEpoch,omitempty"`
-	MaxEpoch    uint64            `json:"maxEpoch,omitempty"`
-	PublicOnly  bool              `json:"publicOnly,omitempty"`
-	ZipBase64   string            `json:"zipBase64,omitempty"`
-	Seq         int64             `json:"seq,omitempty"`
-	Limit       int               `json:"limit,omitempty"`
-	DryRun      bool              `json:"dryRun,omitempty"`
-	Trigger     bool              `json:"trigger,omitempty"`
-	Force       bool              `json:"force,omitempty"`
-	Unseal      bool              `json:"unseal,omitempty"`
-	AutoAnchor  bool              `json:"autoAnchor,omitempty"`
+	Action               string            `json:"action"`
+	Space                string            `json:"space,omitempty"`
+	Memory               string            `json:"memory,omitempty"`
+	Zone                 string            `json:"zone,omitempty"`
+	Branch               string            `json:"branch,omitempty"`
+	Path                 string            `json:"path,omitempty"`
+	FolderPath           string            `json:"folderPath,omitempty"`
+	OutPath              string            `json:"outPath,omitempty"`
+	Format               string            `json:"format,omitempty"`
+	AtCommit             string            `json:"atCommit,omitempty"`
+	CardSource           string            `json:"cardSource,omitempty"`
+	ExpectedIssuerPubHex string            `json:"expectedIssuerPubHex,omitempty"`
+	SessionID            string            `json:"sessionId,omitempty"`
+	CaptureID            string            `json:"captureId,omitempty"`
+	CWD                  string            `json:"cwd,omitempty"`
+	From                 string            `json:"from,omitempty"`
+	To                   string            `json:"to,omitempty"`
+	Strategy             string            `json:"strategy,omitempty"`
+	Resolutions          map[string]string `json:"resolutions,omitempty"`
+	Tag                  string            `json:"tag,omitempty"`
+	Message              string            `json:"message,omitempty"`
+	Text                 string            `json:"text,omitempty"`
+	Query                string            `json:"query,omitempty"`
+	Ledger               string            `json:"ledger,omitempty"`
+	MinEpoch             uint64            `json:"minEpoch,omitempty"`
+	MaxEpoch             uint64            `json:"maxEpoch,omitempty"`
+	PublicOnly           bool              `json:"publicOnly,omitempty"`
+	ZipBase64            string            `json:"zipBase64,omitempty"`
+	Seq                  int64             `json:"seq,omitempty"`
+	Limit                int               `json:"limit,omitempty"`
+	DryRun               bool              `json:"dryRun,omitempty"`
+	Trigger              bool              `json:"trigger,omitempty"`
+	Force                bool              `json:"force,omitempty"`
+	Unseal               bool              `json:"unseal,omitempty"`
+	AutoAnchor           bool              `json:"autoAnchor,omitempty"`
 }
 
 func (a brainActionArgs) effectiveSpace() string {
@@ -276,7 +277,7 @@ func (a brainActionArgs) effectiveSpace() string {
 func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spaces",
-		Description: "Manage Git-versioned Memory Spaces & files. Actions: `list` (), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, source, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (source, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
+		Description: "Manage Git-versioned Memory Spaces & files. Actions: `list` (), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, from, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (folderPath, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
 		InputSchema: compactSpacesToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		out, err := execSpacesAction(ctx, app, clientID, args)
@@ -318,7 +319,7 @@ func execSpacesAction(ctx context.Context, app *service.App, clientID string, ar
 		}
 		return map[string]any{"space": sp, "from": args.From, "to": args.To, "count": len(entries), "changes": entries}, nil
 	case "branch":
-		baseRef := firstNonEmptyMCP(args.From, args.Source)
+		baseRef := strings.TrimSpace(args.From)
 		ref, err := app.Engine.CreateBranch(ctx, sp, args.Branch, baseRef)
 		if err != nil {
 			return nil, err
@@ -345,14 +346,13 @@ func execSpacesAction(ctx context.Context, app *service.App, clientID string, ar
 func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, clientID, act, sp string, args brainActionArgs) (any, error) {
 	switch act {
 	case "ingest":
-		src := firstNonEmptyMCP(args.Source, args.OutPath, args.Path)
+		src := firstNonEmptyMCP(args.FolderPath, args.Path)
 		return app.Ingest(ctx, ingest.Request{Source: src, Repo: sp, Branch: args.Branch})
 	case "materialize":
-		dest := firstNonEmptyMCP(args.OutPath, args.Source)
 		return app.MaterializeSafe(ctx, service.MaterializeInput{
 			Space:      sp,
 			Branch:     args.Branch,
-			OutPath:    dest,
+			OutPath:    args.OutPath,
 			FilterPath: args.Path,
 			Format:     args.Format,
 			AtRef:      args.AtCommit,
@@ -364,14 +364,13 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 	case "backlinks":
 		return app.NoteConnections(ctx, sp, args.Seq, args.Path)
 	case "sessions":
-		caps, err := app.Index.SearchSessions(ctx, firstNonEmptyMCP(args.Query, args.Source), sp, 25)
+		caps, err := app.Index.SearchSessions(ctx, args.Query, sp, 25)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"count": len(caps), "sessions": caps}, nil
 	case "promote_session":
-		sid := firstNonEmptyMCP(args.SessionID, args.Source)
-		return app.PromoteSessionToNote(ctx, clientID, sid, sp, args.Path)
+		return app.PromoteSessionToNote(ctx, clientID, args.SessionID, sp, args.Path)
 	default:
 		return nil, fmt.Errorf("unsupported spaces action %q", args.Action)
 	}
@@ -380,7 +379,7 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 func execSpaceMergeAction(ctx context.Context, app *service.App, clientID, sp string, args brainActionArgs) (any, error) {
 	strategy := normalizeMergeStrategy(args.Strategy)
 	targetBranch := firstNonEmptyMCP(args.Branch, "main")
-	srcBranch := firstNonEmptyMCP(args.Source, args.From)
+	srcBranch := strings.TrimSpace(args.From)
 	if app.Judge != nil && app.Judge.PolicyGateEnabled() {
 		if _, gErr := app.Judge.CheckPolicyGate(ctx, "write", clientID, sp, "merge:"+srcBranch+"->"+targetBranch); gErr != nil {
 			return nil, gErr
@@ -404,10 +403,10 @@ func execSpaceMergeAction(ctx context.Context, app *service.App, clientID, sp st
 			"targetBranch":   targetBranch,
 			"baseCommitHash": mRes.BaseCommitHash,
 			"conflicts":      mRes.Conflicts,
-			"hint":           "Re-run spaces(action='merge') in one call with strategy='ours' (keep target branch), strategy='theirs' (keep incoming source branch), or resolutions[path] with merged text.",
+			"hint":           "Re-run spaces(action='merge') in one call with strategy='ours' (keep target branch), strategy='theirs' (keep incoming `from` branch), or resolutions[path] with merged text.",
 			"resolveWith": map[string]any{
-				"ours":   map[string]any{"action": "merge", "space": sp, "source": srcBranch, "branch": targetBranch, "strategy": "ours"},
-				"theirs": map[string]any{"action": "merge", "space": sp, "source": srcBranch, "branch": targetBranch, "strategy": "theirs"},
+				"ours":   map[string]any{"action": "merge", "space": sp, "from": srcBranch, "branch": targetBranch, "strategy": "ours"},
+				"theirs": map[string]any{"action": "merge", "space": sp, "from": srcBranch, "branch": targetBranch, "strategy": "theirs"},
 			},
 		}, nil
 	}
@@ -454,12 +453,6 @@ func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID st
 			out, err = ilang.SourceBook()
 		case "fv5":
 			out = ilang.EvalFV5Traced(args.Vector)
-		case "boot_packet":
-			out, err = app.BuildSessionBootPacket(ctx, args.Space, 1800)
-		case "paste_packet":
-			out, err = app.BuildBrainPastePacket(ctx, args.Space, args.Branch, "", args.Query)
-		case "handoff_review":
-			out, err = app.ReviewAndCommitHandoff(ctx, clientID, args.Space, args.Branch, args.Text, false, args.AutoAnchor)
 		case "confirm_exclude":
 			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
 		default:
