@@ -313,3 +313,16 @@ func (s *Server) handleWorkImpactStats(w http.ResponseWriter, r *http.Request) {
 		"stats": stats,
 	})
 }
+
+func (s *Server) handleFailureMatrix(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.URL.Query().Get("space"))
+	mat, err := s.App.Index.TransitionFailureMatrix(r.Context(), space)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"matrix": mat,
+	})
+}

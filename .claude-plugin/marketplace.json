@@ -10,7 +10,7 @@
       "name": "nektar",
       "source": ".",
       "description": "Provable, encrypted, Git-versioned agent memory anchored on BSV with checkable nektarr1.* receipts and offline .receipt.json bundles.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "category": "memory"
     }
   ]

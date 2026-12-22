@@ -27,7 +27,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "1.2.1"
+var version = "1.2.2"
 
 type globalFlags struct {
 	dataDir          string

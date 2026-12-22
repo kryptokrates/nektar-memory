@@ -137,6 +137,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/grace", s.handleListGraceUndo)
 	s.mux.HandleFunc("POST /v1/grace/undo", s.handleGraceUndo)
 	s.mux.HandleFunc("GET /v1/stats/impact", s.handleWorkImpactStats)
+	s.mux.HandleFunc("GET /v1/stats/failures", s.handleFailureMatrix)
 
 	s.mux.HandleFunc("GET /v1/judge/status", s.handleJudgeStatus)
 	s.mux.HandleFunc("GET /v1/judge/rules", s.handleJudgeRules)
