@@ -94,6 +94,10 @@ func maxRequestBodyBytesForPath(p string) int64 {
 	switch p {
 	case "/v1/verify/archive", "/v1/import", "/v1/adopt", "/v1/ingest":
 		return 68 << 20 // 68 MiB for 64 MiB archives and chat export bundles
+	case "/v1/spaces/verify-zip", "/v1/spaces/import-zip":
+		return 48 << 20 // 48 MiB cap for base64-encoded scoped Brain-Pack ZIPs
+	case "/mcp":
+		return 16 << 20 // 16 MiB cap on MCP JSON-RPC calls
 	default:
 		return 8 << 20 // 8 MiB default hard ceiling
 	}
@@ -107,7 +111,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "forbidden host header"})
 		return
 	}
-	if r.Body != nil && r.Body != http.NoBody && r.URL.Path != "/mcp" {
+	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytesForPath(r.URL.Path))
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))

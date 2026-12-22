@@ -343,14 +343,29 @@ func mcpCommandArgsForClient(enableMarket bool, clientID string) []string {
 
 func resolveMCPBridgeCommand(home, exePath string, pinExe bool) string {
 	if over := strings.TrimSpace(os.Getenv("NEKTAR_MCP_BRIDGE_EXE")); over != "" && fileExists(over) {
-		if !pinExe && isRealUserHome(home) {
-			if looked, err := exec.LookPath("nektar"); err == nil && pathsEqual(looked, over) {
-				return "nektar"
-			}
-		}
-		return over
+		return preferNektarOnPath(home, over, pinExe)
 	}
-	return exePath
+	if strings.TrimSpace(exePath) == "" || !filepath.IsAbs(exePath) {
+		return exePath
+	}
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(exePath), filepath.Ext(exePath)))
+	if base != "nektar-memory" {
+		return exePath
+	}
+	sib := filepath.Join(filepath.Dir(exePath), "nektar"+filepath.Ext(exePath))
+	if !fileExists(sib) {
+		return exePath
+	}
+	return preferNektarOnPath(home, sib, pinExe)
+}
+
+func preferNektarOnPath(home, candidate string, pinExe bool) string {
+	if !pinExe && isRealUserHome(home) {
+		if looked, err := exec.LookPath("nektar"); err == nil && pathsEqual(looked, candidate) {
+			return "nektar"
+		}
+	}
+	return candidate
 }
 
 func entryPayload(home string, t TargetSpec, exePath, mcpURL string, opts Options) any {
@@ -504,15 +519,15 @@ func applySpec(home, exePath, liveURL, mcpURL string, t TargetSpec, opts Options
 	case "json":
 		return applyJSONTarget(home, exePath, mcpURL, t, opts)
 	case "continue":
-		return applyContinueTarget(filepath.Join(home, ".continue"), exePath, opts)
+		return applyContinueTarget(home, filepath.Join(home, ".continue"), exePath, opts)
 	case "codex":
 		return applyCodexTarget(filepath.Join(home, ".codex"), exePath, opts)
 	case "hermes":
-		return dockHermes(filepath.Dir(t.Path), exePath, liveURL, opts)
+		return dockHermes(home, filepath.Dir(t.Path), exePath, liveURL, opts)
 	case "openclaw":
-		return dockOpenClaw(filepath.Dir(t.Path), exePath, liveURL, opts)
+		return dockOpenClaw(home, filepath.Dir(t.Path), exePath, liveURL, opts)
 	case "goose":
-		return applyGooseTarget(filepath.Dir(t.Path), exePath, opts)
+		return applyGooseTarget(home, filepath.Dir(t.Path), exePath, opts)
 	case "openbot":
 		return dockOpenBot(home, exePath, liveURL, opts)
 	case "openai":
@@ -652,10 +667,11 @@ func applyClaudeExtras(home, exePath string, opts Options, res *ApplyResult) {
 	}
 }
 
-func applyContinueTarget(continueDir, exePath string, opts Options) ApplyResult {
+func applyContinueTarget(home, continueDir, exePath string, opts Options) ApplyResult {
 	cfg := filepath.Join(continueDir, "mcpServers", "nektar.yaml")
 	legacy := filepath.Join(continueDir, "mcpServers", "nektar.json")
-	changed, cErr := wireContinueYaml(cfg, legacy, exePath, opts.EnableMarket, opts.Dry, opts.Uninstall)
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
+	changed, cErr := wireContinueYaml(cfg, legacy, mcpExe, opts.EnableMarket, opts.Dry, opts.Uninstall)
 	r := ApplyResult{Client: "continue", Label: "Continue", Level: "L1", Changed: changed, Files: []string{cfg}}
 	if cErr != nil {
 		r.Error = cErr.Error()
@@ -705,9 +721,10 @@ func applyCodexTarget(codexDir, exePath string, opts Options) ApplyResult {
 	return r
 }
 
-func applyGooseTarget(gooseDir, exePath string, opts Options) ApplyResult {
+func applyGooseTarget(home, gooseDir, exePath string, opts Options) ApplyResult {
 	cfg := filepath.Join(gooseDir, "config.yaml")
-	changed, gErr := wireGooseYaml(cfg, exePath, opts.EnableMarket, opts.Dry, opts.Uninstall)
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
+	changed, gErr := wireGooseYaml(cfg, mcpExe, opts.EnableMarket, opts.Dry, opts.Uninstall)
 	r := ApplyResult{Client: "goose", Label: "Goose", Level: "L1", Changed: changed, Files: []string{cfg}}
 	if gErr != nil {
 		r.Error = gErr.Error()

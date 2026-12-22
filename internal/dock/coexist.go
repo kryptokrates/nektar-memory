@@ -22,7 +22,7 @@ func ApplyProjectMemory(projectDir string, opts Options) ApplyResult {
 	}
 	cmd := "nektar-memory"
 	if opts.PinExe && strings.TrimSpace(opts.ExePath) != "" {
-		cmd = strings.TrimSpace(opts.ExePath)
+		cmd = resolveMCPBridgeCommand(opts.Home, strings.TrimSpace(opts.ExePath), opts.PinExe)
 	}
 	mcpPath := filepath.Join(dir, ".mcp.json")
 	skillPath := filepath.Join(dir, ".agents", "skills", "nektar-memory", "SKILL.md")

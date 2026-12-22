@@ -144,6 +144,11 @@ func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*Loc
 	if rec.Level < memengine.LockedNoteLevel {
 		return nil, fmt.Errorf("vault: item %s#%d is not a locked vault secret", sp, seq)
 	}
+	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
+		if _, gErr := a.Judge.CheckPolicyGate(ctx, "unseal", "owner", sp, rec.Path); gErr != nil {
+			return nil, gErr
+		}
+	}
 	plain, ok := a.Engine.OpenLocalFragmentPreview(ctx, rec)
 	if !ok {
 		return nil, fmt.Errorf("vault: failed to decrypt %s#%d", sp, seq)
@@ -207,6 +212,11 @@ func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, new
 	}
 	if oldRec.Level < memengine.LockedNoteLevel {
 		return nil, fmt.Errorf("vault: item %s#%d is not a locked vault secret", sp, seq)
+	}
+	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
+		if _, gErr := a.Judge.CheckPolicyGate(ctx, "write", "owner", sp, oldRec.Path); gErr != nil {
+			return nil, gErr
+		}
 	}
 
 	match := a.findDiskStubForItem(sp, seq)

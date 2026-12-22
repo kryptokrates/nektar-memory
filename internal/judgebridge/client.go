@@ -64,24 +64,7 @@ type SyncFactsRequest struct {
 	Anchor     bool                      `json:"anchor,omitempty"`
 }
 
-// SyncRulesRequest submits stratified Mangle Horn clauses (e.g. compiled from ::RULE / ::EXCLUDE / ::BOUNDARY) into a nektar Law Book.
-type SyncRulesRequest struct {
-	Shard  string   `json:"shard"`
-	Domain string   `json:"domain,omitempty"`
-	Tier   int      `json:"tier,omitempty"`
-	Path   string   `json:"path,omitempty"`
-	Rules  []string `json:"rules,omitempty"`
-	Anchor bool     `json:"anchor,omitempty"`
-}
-
-// SyncPolicyRequest merges L0 PolicyDAG clauses (e.g. compiled from ::BOUNDARY) into nektar's active PolicyDAG.
-type SyncPolicyRequest struct {
-	Name  string   `json:"name,omitempty"`
-	Merge bool     `json:"merge"`
-	Rules []string `json:"rules"`
-}
-
-// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Robot Judge's
+// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Immune System's
 // zero-trust POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself verifies BRC-100 ECDSA signatures
 // on every L0 ::BOUNDARY / ::EXCLUDE / ::RULE block (Trap 3 — never pre-verified over HTTP).
 type SyncVerifiedILangRequest struct {
@@ -181,6 +164,7 @@ type Client struct {
 	wallet                sdkwallet.Interface
 	keyRing               *lattice.KeyRing
 	requirePolicyGate     bool
+	cliEnforcedGate       bool
 	policyShard           string
 	httpClient            *http.Client
 	authClient            *authhttp.AuthFetch
@@ -225,6 +209,7 @@ func New(cfg Config) *Client {
 		wallet:                cfg.Wallet,
 		keyRing:               cfg.KeyRing,
 		requirePolicyGate:     cfg.RequirePolicyGate,
+		cliEnforcedGate:       cfg.RequirePolicyGate,
 		policyShard:           polShard,
 		httpClient:            hc,
 	}
@@ -262,18 +247,32 @@ func (c *Client) PolicyShard() string {
 	return c.policyShard
 }
 
-// SetPolicyGate updates the fail-closed Robot Judge gate state and optional policy shard at runtime.
+// SetPolicyGate updates the fail-closed Immune System gate state and optional policy shard at runtime.
+// When the daemon was launched with CLI/env -require-judge-gate, runtime HTTP toggles cannot disarm it.
 func (c *Client) SetPolicyGate(enabled bool, policyShard string) (bool, string) {
 	if c == nil {
 		return false, ""
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !enabled && c.cliEnforcedGate {
+		enabled = true
+	}
 	c.requirePolicyGate = enabled
 	if sh := strings.TrimSpace(policyShard); sh != "" {
 		c.policyShard = sh
 	}
 	return c.requirePolicyGate, c.policyShard
+}
+
+// CLIEnforcedGate reports whether the policy gate was locked on via CLI/env startup flags.
+func (c *Client) CLIEnforcedGate() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cliEnforcedGate
 }
 
 // Health probes the configured nektar Robot Judge endpoint without failing normal standalone workflows.
@@ -421,23 +420,6 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 	return &res, nil
 }
 
-// SyncRules commits stratified Mangle Horn clauses (e.g. compiled from iLang ::RULE / ::EXCLUDE) into nektar's Law Book.
-func (c *Client) SyncRules(ctx context.Context, req SyncRulesRequest) (*SyncFactsResult, error) {
-	sh := strings.TrimSpace(req.Shard)
-	if sh == "" {
-		return nil, errors.New("judgebridge: target Law Book shard is required")
-	}
-	if len(req.Rules) == 0 {
-		return nil, errors.New("judgebridge: at least one Mangle rule is required")
-	}
-	req.Shard = sh
-	var res SyncFactsResult
-	if err := c.doJSON(ctx, http.MethodPost, "/v1/lawbook/"+url.PathEscape(sh)+"/rules", req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
 // SyncVerifiedILang sends raw Working Brain iLang declarations + OwnerPubHex to nektar's
 // POST /v1/lawbook/{shard}/sync-ilang so the Robot Judge verifies BRC-100 ECDSA signatures directly (Trap 3).
 func (c *Client) SyncVerifiedILang(ctx context.Context, req SyncVerifiedILangRequest) (*SyncFactsResult, error) {
@@ -536,42 +518,7 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 	return out, nil
 }
 
-// StepAutomaton invokes nektar's opt-in L1 Rúnar NektarAutomaton step endpoint (POST /v1/automaton/step)
-// when an operator binds handoff/CURRENT.md milestones to a funded on-chain DFA covenant.
-func (c *Client) StepAutomaton(ctx context.Context, automatonID, symbol, commitHash string) (string, error) {
-	base, _, _, _, polShard, _ := c.snapshotTransport()
-	if c == nil || base == "" {
-		return "", errors.New("judgebridge: nektar Judge URL not configured")
-	}
-	cleanSym := strings.TrimSpace(symbol)
-	if !strings.HasPrefix(cleanSym, "PROVEN:") && !strings.HasPrefix(cleanSym, "DENIED:") {
-		cleanSym = "PROVEN:" + cleanSym
-	}
-	var res struct {
-		TxID  string `json:"txid"`
-		Steps []struct {
-			TxID string `json:"txid"`
-		} `json:"steps"`
-	}
-	body := map[string]any{
-		"id":         strings.TrimSpace(automatonID),
-		"symbol":     cleanSym,
-		"shard":      polShard,
-		"commitHash": strings.TrimSpace(commitHash),
-	}
-	if err := c.doJSON(ctx, http.MethodPost, "/v1/automaton/step", body, &res); err != nil {
-		return "", err
-	}
-	if res.TxID != "" {
-		return res.TxID, nil
-	}
-	if len(res.Steps) > 0 {
-		return res.Steps[len(res.Steps)-1].TxID, nil
-	}
-	return "", nil
-}
-
-// DoorAdjudicateRequest carries raw, zero-trusted-boolean evidence to the Robot Judge's
+// DoorAdjudicateRequest carries raw, zero-trusted-boolean evidence to the Immune System's
 // POST /v1/doors/adjudicate gate (Fix #1 + Fix #2). The Judge recomputes `Top || IsTopDoorKind`,
 // `NextNamesDoor`, `DoorScopeSatisfied`, ECDSA signature validity against its pinned Owner key,
 // and the monotonic `handoff_seq` floor server-side.

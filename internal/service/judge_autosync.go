@@ -25,6 +25,12 @@ var (
 		"untrusted",
 		"external",
 		"import",
+		"adopt",
+		"handoff",
+		"hub",
+		"capsule",
+		"git-remote-nektar:clone",
+		"git-remote-nektar:pull",
 	}
 
 	promptInjectionPatterns = []string{

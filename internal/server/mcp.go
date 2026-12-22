@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
@@ -154,7 +155,8 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
 		res, err := app.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
 			Claims:               args.Claims,
-			AllowUnanchoredDraft: args.AllowUnanchoredDraft || true,
+			Principal:            guard.Principal{Type: "Agent", ID: "mcp:" + clientID, Level: memengine.DefaultPrivateNoteLevel},
+			AllowUnanchoredDraft: args.AllowUnanchoredDraft,
 			AutoAnchor:           args.AutoAnchor,
 		})
 		if err != nil {
@@ -256,6 +258,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			if targetBranch == "" {
 				targetBranch = "main"
 			}
+			if app.Judge != nil && app.Judge.PolicyGateEnabled() {
+				if _, gErr := app.Judge.CheckPolicyGate(ctx, "write", clientID, args.Memory, "merge:"+args.Source+"->"+targetBranch); gErr != nil {
+					err = gErr
+					break
+				}
+			}
 			mRes, mErr := app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
 				Repo:         args.Memory,
 				SourceBranch: args.Source,
@@ -326,6 +334,12 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				Unseal:     args.Unseal,
 			})
 		case "forget":
+			if app.Judge != nil && app.Judge.PolicyGateEnabled() {
+				if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, args.Memory, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
+					err = gErr
+					break
+				}
+			}
 			err = app.Engine.Forget(ctx, args.Memory, args.Seq)
 			if err == nil {
 				_ = app.Index.DeleteFragment(ctx, args.Memory, args.Seq)
@@ -466,7 +480,8 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		case "paste_packet":
 			out, err = app.BuildBrainPastePacket(ctx, args.Space, args.Branch, "", args.Query)
 		case "handoff_review":
-			out, err = app.ReviewAndCommitHandoff(ctx, "mcp", args.Space, args.Branch, args.Text, args.AcceptForOwner, args.AutoAnchor)
+			// MCP agents may submit candidate handoffs, never self-approve owner-gated changes.
+			out, err = app.ReviewAndCommitHandoff(ctx, clientID, args.Space, args.Branch, args.Text, false, args.AutoAnchor)
 		case "confirm_exclude":
 			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
 		default:
@@ -497,16 +512,27 @@ func compactMemoryToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":   map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|share|adopt|graph|consolidate|status|judge_status"},
-			"memory":   map[string]any{"type": "string", "description": "Space name"},
-			"branch":   map[string]any{"type": "string"},
-			"path":     map[string]any{"type": "string"},
-			"format":   map[string]any{"type": "string"},
-			"atCommit": map[string]any{"type": "string"},
-			"source":   map[string]any{"type": "string"},
-			"from":     map[string]any{"type": "string"},
-			"to":       map[string]any{"type": "string"},
-			"strategy": map[string]any{"type": "string"},
+			"action":      map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"},
+			"memory":      map[string]any{"type": "string", "description": "Space name"},
+			"branch":      map[string]any{"type": "string"},
+			"path":        map[string]any{"type": "string"},
+			"format":      map[string]any{"type": "string"},
+			"atCommit":    map[string]any{"type": "string"},
+			"source":      map[string]any{"type": "string"},
+			"from":        map[string]any{"type": "string"},
+			"to":          map[string]any{"type": "string"},
+			"strategy":    map[string]any{"type": "string"},
+			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+			"tag":         map[string]any{"type": "string"},
+			"message":     map[string]any{"type": "string"},
+			"targetShard": map[string]any{"type": "string"},
+			"minEpoch":    map[string]any{"type": "integer"},
+			"maxEpoch":    map[string]any{"type": "integer"},
+			"publicOnly":  map[string]any{"type": "boolean"},
+			"zipBase64":   map[string]any{"type": "string"},
+			"seq":         map[string]any{"type": "integer"},
+			"force":       map[string]any{"type": "boolean"},
+			"unseal":      map[string]any{"type": "boolean"},
 		},
 	}
 }
@@ -516,11 +542,15 @@ func compactILangToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action": map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|fv5|boot_packet|paste_packet|handoff_review"},
-			"text":   map[string]any{"type": "string"},
-			"query":  map[string]any{"type": "string"},
-			"space":  map[string]any{"type": "string"},
-			"strict": map[string]any{"type": "boolean"},
+			"action":     map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"},
+			"text":       map[string]any{"type": "string"},
+			"query":      map[string]any{"type": "string"},
+			"space":      map[string]any{"type": "string"},
+			"branch":     map[string]any{"type": "string"},
+			"strict":     map[string]any{"type": "boolean"},
+			"limit":      map[string]any{"type": "integer"},
+			"autoAnchor": map[string]any{"type": "boolean"},
+			"vector":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}},
 		},
 	}
 }

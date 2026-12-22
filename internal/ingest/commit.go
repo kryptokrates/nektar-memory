@@ -248,9 +248,23 @@ func (s *Service) executeIngestPlan(
 		if len(pendingInputs) == 0 {
 			return nil
 		}
+		if s.beforeWrite != nil {
+			for i := range pendingInputs {
+				if err := s.beforeWrite(ctx, &pendingInputs[i]); err != nil {
+					return err
+				}
+			}
+		}
 		results, err := s.mem.RememberBatch(ctx, pendingInputs)
 		if err != nil {
 			return err
+		}
+		if s.afterWrite != nil {
+			for i := range results {
+				if i < len(pendingInputs) && results[i] != nil {
+					s.afterWrite(ctx, pendingInputs[i], results[i])
+				}
+			}
 		}
 		for _, sp := range pendingSpans {
 			newSeqs := make([]int64, 0, len(sp.lockSeqs)+sp.count)
@@ -294,7 +308,7 @@ func (s *Service) executeIngestPlan(
 			}
 			treeCommitted := prev.TreeCommitted && prev.SourceSHA256 == op.sourceSHA256
 			if op.storeRawTree && !treeCommitted {
-				remRes, err := s.mem.Remember(ctx, memory.RememberInput{
+				rawIn := memory.RememberInput{
 					Shard:         repo,
 					Branch:        branch,
 					Path:          op.normPath,
@@ -309,9 +323,18 @@ func (s *Service) executeIngestPlan(
 					UseGGM:        !req.Public && req.BorgGroup == "",
 					Principal:     req.Principal,
 					AutoAnchor:    false,
-				})
+				}
+				if s.beforeWrite != nil {
+					if err := s.beforeWrite(ctx, &rawIn); err != nil {
+						return err
+					}
+				}
+				remRes, err := s.mem.Remember(ctx, rawIn)
 				if err != nil {
 					return err
+				}
+				if s.afterWrite != nil {
+					s.afterWrite(ctx, rawIn, remRes)
 				}
 				res.HeadCommit = remRes.CommitHash
 				res.CommittedFiles++

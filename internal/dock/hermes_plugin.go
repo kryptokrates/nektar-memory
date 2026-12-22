@@ -49,6 +49,7 @@ import logging
 import os
 import re
 import threading
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
@@ -65,27 +66,40 @@ _LAST_RECALL: dict[str, list[dict[str, str]]] = {}
 _RE_STRAY_CITE = re.compile(r"\s*(?:\*\*)?\[N\d+(?:\s*·\s*Nektar)?\](?:\*\*)?")
 
 
+def _is_loopback_url(raw: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
 def _resolve_base_url() -> str:
-    return (os.environ.get("NEKTAR_MEMORY_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    cand = (os.environ.get("NEKTAR_MEMORY_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    if not _is_loopback_url(cand):
+        return ""
+    return cand
 
 
-def _resolve_token() -> str:
+def _resolve_token(base_url: str) -> str:
     for key in ("NEKTAR_MEMORY_TOKEN", "NEKTAR_HTTP_TOKEN"):
         val = (os.environ.get(key) or "").strip()
         if val:
             return val
-    candidates = [
-        Path.home() / ".nektar-memory" / "main" / "http-token",
-        Path.home() / ".nektar-memory" / "test" / "http-token",
-    ]
-    for p in candidates:
-        try:
-            if p.is_file():
-                tok = p.read_text(encoding="utf-8").strip()
-                if tok:
-                    return tok
-        except OSError:
-            continue
+    try:
+        port = urllib.parse.urlparse(base_url).port
+    except Exception:
+        port = None
+    net = "test" if port in (18432, 18430) else "main"
+    p = Path.home() / ".nektar-memory" / net / "http-token"
+    try:
+        if p.is_file():
+            return p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
     return ""
 
 
@@ -115,12 +129,15 @@ def _should_keep_note(note: dict[str, Any], active_project_space: str) -> bool:
 
 
 def _recall_local(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    base_url = _resolve_base_url()
+    if not base_url:
+        return []
     try:
         cwd = os.getcwd()
     except OSError:
         cwd = ""
     active_project = _detect_project_space(cwd)
-    url = _resolve_base_url() + "/v1/recall"
+    url = base_url + "/v1/recall"
     payload: dict[str, Any] = {
         "query": query,
         "limit": max(limit * 2, 6),
@@ -132,7 +149,7 @@ def _recall_local(query: str, limit: int = 4) -> list[dict[str, Any]]:
         payload["cwd"] = cwd
     body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    tok = _resolve_token()
+    tok = _resolve_token(base_url)
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")

@@ -19,7 +19,7 @@ func TestDockHermesInstallsAndUninstallsNativeMemoryPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := dockHermes(hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
+	res := dockHermes(home, hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
 		Home:    home,
 		ExePath: "/usr/local/bin/nektar-memory",
 		LiveURL: "http://127.0.0.1:18422",
@@ -69,7 +69,7 @@ func TestDockHermesInstallsAndUninstallsNativeMemoryPlugin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hermesDir, "plugins", "nektar", "plugin.yaml"), []byte("name: nektar\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resWithJudge := dockHermes(hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
+	resWithJudge := dockHermes(home, hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
 		Home:    home,
 		ExePath: "/usr/local/bin/nektar-memory",
 		LiveURL: "http://127.0.0.1:18422",
@@ -89,7 +89,7 @@ func TestDockHermesInstallsAndUninstallsNativeMemoryPlugin(t *testing.T) {
 	}
 
 	// Uninstall must cleanly remove plugins/nektar-memory and remove nektar-memory from plugins.enabled while keeping nektar.
-	unRes := dockHermes(hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
+	unRes := dockHermes(home, hermesDir, "/usr/local/bin/nektar-memory", "http://127.0.0.1:18422", Options{
 		Home:      home,
 		Uninstall: true,
 	})

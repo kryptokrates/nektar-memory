@@ -158,7 +158,7 @@ func handleImport(ctx context.Context, app *service.App, target *RemoteTarget, r
 		if branch == ref {
 			branch = "main"
 		}
-		files, err := collectShareableFilesForBranch(ctx, app, target.Space, branch)
+		files, err := collectShareableFilesForBranch(ctx, app, target.Space, branch, false)
 		if err != nil {
 			return err
 		}
@@ -190,7 +190,7 @@ func handleImport(ctx context.Context, app *service.App, target *RemoteTarget, r
 	return nil
 }
 
-func collectShareableFilesForBranch(ctx context.Context, app *service.App, space, branch string) (map[string][]byte, error) {
+func collectShareableFilesForBranch(ctx context.Context, app *service.App, space, branch string, publicOnly bool) (map[string][]byte, error) {
 	recalled, err := app.Engine.Recall(ctx, memengine.RecallInput{
 		Shard:                space,
 		Branch:               branch,
@@ -203,8 +203,12 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 	}
 	latestByPath := make(map[string]memengine.RecalledFragment)
 	for _, r := range recalled {
-		// Strictly withhold Locked L80 notes (including verbatim log/** & siphoned [!LOCK] secrets)!
+		// Strictly withhold Locked Vault notes (Level >= 80, including log/** and siphoned [!LOCK] secrets).
 		if r.Level >= memengine.LockedNoteLevel {
+			continue
+		}
+		// Public Hub archive replication MUST ONLY disclose Public (Zone 0) notes — never private Working Memory!
+		if publicOnly && (r.Level != 0 || !r.Public) {
 			continue
 		}
 		p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(r.Path)), "./")
@@ -311,13 +315,18 @@ func handleExport(ctx context.Context, app *service.App, target *RemoteTarget, r
 			}
 			filePath := unquoteFastExportPath(rawPath)
 			if dataRef == "inline" {
+				const maxFastExportBlobBytes = 32 << 20 // 32 MiB cap preventing OOM DoS
 				dl, dErr := r.ReadString('\n')
 				if dErr != nil {
 					return dErr
 				}
 				dTrim := strings.TrimRight(dl, "\r\n")
-				n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(dTrim, "data ")))
-				buf := make([]byte, max(0, n))
+				nStr := strings.TrimSpace(strings.TrimPrefix(dTrim, "data "))
+				n, pErr := strconv.Atoi(nStr)
+				if pErr != nil || n < 0 || n > maxFastExportBlobBytes {
+					return fmt.Errorf("gitremote: invalid or oversized inline fast-export data length %q (max %d)", nStr, maxFastExportBlobBytes)
+				}
+				buf := make([]byte, n)
 				if _, rErr := io.ReadFull(r, buf); rErr != nil {
 					return rErr
 				}

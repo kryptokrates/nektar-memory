@@ -21,8 +21,8 @@ func TestEmbeddedAdaptersPresent(t *testing.T) {
 	for _, f := range oc {
 		if f.Path == "index.mjs" {
 			hasIndex = true
-			if !strings.Contains(f.Content, "active-daemon.json") {
-				t.Fatalf("expected embedded openclaw index.mjs to include active-daemon.json discovery")
+			if !strings.Contains(f.Content, "isLoopbackUrl") || !strings.Contains(f.Content, "18422") {
+				t.Fatalf("expected embedded openclaw index.mjs to enforce loopback-only discovery on :18422")
 			}
 		}
 	}

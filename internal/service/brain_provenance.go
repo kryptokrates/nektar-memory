@@ -180,7 +180,21 @@ func (a *App) checkAndNormalizeBrainWrite(ctx context.Context, in *memengine.Rem
 	if space == "" {
 		space = memengine.PersonalSpace
 	}
-	baseText, soulBounds, knownIDs := a.loadSpaceContextForProvenance(ctx, space, in.Branch, in.Path)
+	pLower := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(in.Path)), "./"))
+	needFullCtx := pLower == "handoff/current.md" || strings.Contains(strings.ToUpper(in.Text), "::EXCLUDE")
+	var (
+		baseText   string
+		soulBounds []string
+		knownIDs   map[string]bool
+	)
+	if needFullCtx {
+		baseText, soulBounds, knownIDs = a.loadSpaceContextForProvenance(ctx, space, in.Branch, in.Path)
+	} else {
+		baseText = a.loadExactPathTextForProvenance(ctx, space, in.Branch, in.Path)
+		if !strings.Contains(in.Text, "::") && !strings.Contains(baseText, "::") {
+			return nil
+		}
+	}
 	rev, err := ilang.ReviewBrainMutation(ilang.BrainMutationReviewOpts{
 		Space:              space,
 		RelPath:            in.Path,

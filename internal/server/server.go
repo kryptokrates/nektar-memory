@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
@@ -457,7 +458,8 @@ func (s *Server) handleGround(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.App.Engine.GroundedAnswer(r.Context(), memengine.GroundedAnswerInput{
 		Claims:               in.Claims,
-		AllowUnanchoredDraft: in.AllowUnanchoredDraft || true,
+		Principal:            guard.Principal{Type: "Agent", ID: "http", Level: memengine.DefaultPrivateNoteLevel},
+		AllowUnanchoredDraft: in.AllowUnanchoredDraft,
 		AutoAnchor:           in.AutoAnchor,
 	})
 	if err != nil {
@@ -637,7 +639,11 @@ func (s *Server) handleJudgePolicyGate(w http.ResponseWriter, r *http.Request) {
 	}
 	health, err := s.App.SetJudgePolicyGate(r.Context(), in.Enabled, in.PolicyShard)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		status := http.StatusInternalServerError
+		if strings.Contains(strings.ToLower(err.Error()), "cannot be disabled") {
+			status = http.StatusForbidden
+		}
+		writeErr(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

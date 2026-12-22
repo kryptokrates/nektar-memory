@@ -77,11 +77,13 @@ type SpaceGraphReport struct {
 }
 
 var (
-	reWikiLink   = regexp.MustCompile(`(!?)\[\[([^\[\]\r\n]+)\]\]`)
-	reMDLink     = regexp.MustCompile(`(!?)\[([^\[\]\r\n]*)\]\(([^()\r\n]+)\)`)
-	reInlineTag  = regexp.MustCompile(`(?:^|[\s(])#([A-Za-z][A-Za-z0-9_/-]{1,48})\b`)
-	reEdgeTokens = regexp.MustCompile(`[\s,;]+`)
-	reSlugNonAln = regexp.MustCompile(`[^a-z0-9/]+`)
+	reWikiLink     = regexp.MustCompile(`(!?)\[\[([^\[\]\r\n]+)\]\]`)
+	reMDLink       = regexp.MustCompile(`(!?)\[([^\[\]\r\n]*)\]\(([^()\r\n]+)\)`)
+	reInlineTag    = regexp.MustCompile(`(?:^|[\s(])#([A-Za-z][A-Za-z0-9_/-]{1,48})\b`)
+	reEdgeTokens   = regexp.MustCompile(`[\s,;]+`)
+	reSlugNonAln   = regexp.MustCompile(`[^a-z0-9/]+`)
+	reHTMLLockSpan = regexp.MustCompile(`(?is)<!--\s*nektar:lock\b[^>]*-->.*?<!--\s*/nektar:lock\s*-->`)
+	reTagLockSpan  = regexp.MustCompile(`(?is)\[\s*(?:LOCK|ONLY-ME)\s*\].*?\[\s*/(?:LOCK|ONLY-ME)\s*\]`)
 )
 
 var binaryAssetExts = map[string]bool{
@@ -194,10 +196,13 @@ func stripFrontmatterAndCollectMeta(raw string) (body string, tags []string, ali
 	return strings.Join(lines[endIdx+1:], "\n"), tags, aliases
 }
 
-// stripFencesAndLockedCallouts removes fenced code blocks and `> [!LOCK]` / `> [!LOCKED]` callout blocks
-// so code literals and encrypted private blocks never leak into graph edges or tags.
+// stripFencesAndLockedCallouts removes fenced code blocks, HTML `<!-- nektar:lock -->` spans,
+// inline `[LOCK]...[/LOCK]` spans, and `> [!LOCK]` / `> [!LOCKED]` / `> [!ONLY-ME]` callout blocks
+// so code literals and encrypted private blocks never leak into graph edges, tags, or session summaries.
 func stripFencesAndLockedCallouts(body string) []string {
-	lines := strings.Split(body, "\n")
+	cleaned := reHTMLLockSpan.ReplaceAllString(body, "")
+	cleaned = reTagLockSpan.ReplaceAllString(cleaned, "")
+	lines := strings.Split(cleaned, "\n")
 	out := make([]string, 0, len(lines))
 	inFence := false
 	fenceMarker := ""
@@ -223,7 +228,8 @@ func stripFencesAndLockedCallouts(body string) []string {
 			inner := strings.TrimSpace(after)
 			up := strings.ToUpper(inner)
 			if strings.HasPrefix(up, "[!LOCK]") || strings.HasPrefix(up, "[!LOCK ") ||
-				strings.HasPrefix(up, "[!LOCKED]") || strings.HasPrefix(up, "[!LOCKED ") {
+				strings.HasPrefix(up, "[!LOCKED]") || strings.HasPrefix(up, "[!LOCKED ") ||
+				strings.HasPrefix(up, "[!ONLY-ME]") || strings.HasPrefix(up, "[!ONLY-ME ") {
 				inLockCallout = true
 				continue
 			}

@@ -331,6 +331,7 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 	if cap.CreatedUnix <= 0 {
 		cap.CreatedUnix = cap.UpdatedUnix
 	}
+	sanitizeSessionCapsule(&cap)
 
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		if strings.TrimSpace(cap.CWD) != "" {

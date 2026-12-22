@@ -173,6 +173,13 @@ func (s *Service) commitLocksForShatteredDoc(
 			CommitMessage: fmt.Sprintf("ingest: seal lock #%d (%s)", lk.Index, sh.RelPath),
 		})
 	}
+	if s.beforeWrite != nil {
+		for i := range lockInputs {
+			if err := s.beforeWrite(ctx, &lockInputs[i]); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	lockRes, err := s.mem.RememberBatch(ctx, lockInputs)
 	if err != nil {
 		return nil, nil, err

@@ -144,7 +144,7 @@ func dockOpenBot(home, exePath, liveURL string, opts Options) ApplyResult {
 	snippet, _ := json.MarshalIndent(map[string]any{
 		"name":      "nektar",
 		"transport": "stdio",
-		"command":   exePath,
+		"command":   mcpExe,
 		"args":      mcpCommandArgs(opts.EnableMarket),
 		"httpUrl":   strings.TrimRight(liveURL, "/") + "/mcp",
 		"skillDir":  filepath.Dir(skillPath),

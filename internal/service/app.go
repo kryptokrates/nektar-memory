@@ -147,9 +147,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
 		EventBus:      bus,
 		Hooks: memengine.Hooks{
-			CheckRememberConsistency: func(hctx context.Context, in memengine.RememberInput, _ []core.RefinementEdge) error {
-				cp := in
-				return app.checkAndNormalizeBrainWrite(hctx, &cp)
+			TransformRememberInput: func(hctx context.Context, in *memengine.RememberInput, _ []core.RefinementEdge) error {
+				return app.checkAndNormalizeBrainWrite(hctx, in)
 			},
 			AfterRemember: func(hctx context.Context, rec store.FragmentRecord, plaintext []byte) {
 				if rec.Class == materialize.DocSpineClass {
@@ -165,27 +164,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, fmt.Errorf("service: open memengine: %w", err)
 	}
 	eng.SetAnchorHoldCheck(grace.IsNoteHeldFromAnchor)
-	if netName != "memory" {
-		sponsorEnv := strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL"))
-		if sponsorEnv == "" {
-			sponsorEnv = strings.TrimSpace(os.Getenv("NEKTAR_SPONSOR_NOTARIZE_URL"))
-		}
-		var sponsorRelays []string
-		if strings.EqualFold(sponsorEnv, "off") || strings.EqualFold(sponsorEnv, "none") {
-			sponsorRelays = nil
-		} else if sponsorEnv != "" {
-			sponsorRelays = []string{sponsorEnv}
-		} else if len(cfg.HubURLs) > 0 {
-			sponsorRelays = append(sponsorRelays, cfg.HubURLs...)
-		} else if seeds := discovery.DefaultSeedHosts(netName); len(seeds) > 0 {
-			sponsorRelays = append(sponsorRelays, seeds...)
-		}
-		if len(sponsorRelays) > 0 {
-			eng.SetSponsorNotarizeRelays(sponsorRelays, nil)
-		}
+	offlineMode := netName != "memory" && core.IsOfflineMode(dataDir)
+	if relays := resolveSponsorNotarizeRelays(netName, offlineMode, cfg.HubURLs); len(relays) > 0 {
+		eng.SetSponsorNotarizeRelays(relays, nil)
 	}
 	app.Engine = eng
-	if netName != "memory" {
+	if netName != "memory" && !offlineMode {
 		app.stopAnchor = eng.StartBackgroundAnchoring(ctx, 20*time.Second)
 	}
 
@@ -230,11 +214,15 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	return app, nil
 }
 
-// SetJudgePolicyGate toggles the fail-closed Robot Judge write/unseal/export gate at runtime
+// SetJudgePolicyGate toggles the fail-closed Immune System write/unseal/export gate at runtime
 // and persists the setting in SQLite so it survives daemon restarts.
+// Returns an error if the gate was locked on via CLI/env -require-judge-gate and caller attempts to disable it.
 func (a *App) SetJudgePolicyGate(ctx context.Context, enabled bool, policyShard string) (judgebridge.HealthStatus, error) {
 	if a == nil || a.Judge == nil {
 		return judgebridge.HealthStatus{}, errors.New("service: judge client unavailable")
+	}
+	if !enabled && a.Judge.CLIEnforcedGate() {
+		return a.Judge.Health(ctx), errors.New("service: policy gate is locked on by CLI/env -require-judge-gate and cannot be disabled over HTTP")
 	}
 	en, sh := a.Judge.SetPolicyGate(enabled, policyShard)
 	if a.DB != nil {
@@ -789,7 +777,8 @@ func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyRe
 	}, nil
 }
 
-// Ingest runs universal folder/file ingestion via internal/ingest gated by the Immune System write policy.
+// Ingest runs universal folder/file ingestion via internal/ingest gated by the Immune System write policy,
+// Secret Door harvesting, and Judge auto-sync on every committed fragment.
 func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, error) {
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 		repo := strings.TrimSpace(req.Repo)
@@ -800,7 +789,27 @@ func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, e
 			return nil, err
 		}
 	}
-	return ingest.NewService(a.Engine).Run(ctx, req)
+	svc := ingest.NewService(a.Engine).WithWriteHooks(
+		func(hctx context.Context, in *memengine.RememberInput) error {
+			if a.Judge != nil && a.Judge.PolicyGateEnabled() {
+				if _, gErr := a.Judge.CheckPolicyGate(hctx, "write", "ingest", in.Shard, in.Path); gErr != nil {
+					return gErr
+				}
+			}
+			if in.Class != materialize.LockVaultClass && in.Class != materialize.DocSpineClass {
+				if err := a.harvestInlineDoorsOnRemember(hctx, in); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		func(hctx context.Context, in memengine.RememberInput, res *memengine.RememberResult) {
+			if in.Class != materialize.LockVaultClass && in.Class != materialize.DocSpineClass && res != nil {
+				a.autoSyncRememberedNoteToJudge(hctx, in, res)
+			}
+		},
+	)
+	return svc.Run(ctx, req)
 }
 
 // ImportSource imports a ChatGPT .zip, Claude .zip, Markdown, or text file into a Space.

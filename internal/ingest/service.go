@@ -99,12 +99,27 @@ const ingestTruthNote = "Proofs establish that raw source SHA-256 hashes and der
 
 // Service executes SingularGrit-compliant two-layer ingestion into a NektarMemory service.
 type Service struct {
-	mem *memory.Service
+	mem         *memory.Service
+	beforeWrite func(ctx context.Context, in *memory.RememberInput) error
+	afterWrite  func(ctx context.Context, in memory.RememberInput, res *memory.RememberResult)
 }
 
 // NewService constructs an ingestion Service backed by mem.
 func NewService(mem *memory.Service) *Service {
 	return &Service{mem: mem}
+}
+
+// WithWriteHooks registers optional App-level pre/post hooks (policy gate, untrusted shield,
+// inline lock/door harvesting, and Judge auto-sync) invoked for every ingested fragment.
+func (s *Service) WithWriteHooks(
+	before func(ctx context.Context, in *memory.RememberInput) error,
+	after func(ctx context.Context, in memory.RememberInput, res *memory.RememberResult),
+) *Service {
+	if s != nil {
+		s.beforeWrite = before
+		s.afterWrite = after
+	}
+	return s
 }
 
 // Run executes (or previews when req.DryRun is true) universal file, folder, URL, and Docked-AI ingestion.

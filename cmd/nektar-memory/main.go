@@ -34,6 +34,7 @@ type globalFlags struct {
 	dataDir          string
 	testnet          bool
 	memoryNet        bool
+	offline          bool
 	walletMode       string
 	addr             string
 	judgeURL         string
@@ -106,6 +107,7 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.StringVar(&g.dataDir, "data-dir", os.Getenv("NEKTAR_MEMORY_DATA_DIR"), "Data directory (default ~/.nektar-memory/main or /test)")
 	fs.BoolVar(&g.testnet, "testnet", false, "Use BSV Testnet (:18432, ~/.nektar-memory/test)")
 	fs.BoolVar(&g.memoryNet, "memory-net", false, "Use ephemeral in-memory chain for offline/local testing")
+	fs.BoolVar(&g.offline, "offline", false, "Run strictly offline (no Hub discovery, background anchoring, or external network I/O)")
 	fs.StringVar(&g.walletMode, "wallet", os.Getenv("NEKTAR_WALLET"), "Wallet custody mode: embedded (default) | client (BSV Desktop)")
 	fs.StringVar(&g.addr, "addr", "", "HTTP listen address (default 127.0.0.1:18422 main / :18432 testnet)")
 	fs.StringVar(&g.addr, "listen", "", "Alias for -addr")
@@ -259,6 +261,9 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if g.offline {
+		_ = os.Setenv("NEKTAR_OFFLINE", "1")
+	}
 
 	cfg := g.appConfig()
 	unlockInst, err := acquireDaemonInstanceLock(cfg, g.testnet)
@@ -311,8 +316,18 @@ func cmdMCP(args []string) error {
 	_ = enableMarket
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if !g.memoryNet && os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" && !probeDaemonHealth(ctx, "http://"+g.listenAddr(), 50*time.Millisecond) {
-		_, _ = spawnMemoryDaemonBackground(g)
+	if g.offline {
+		_ = os.Setenv("NEKTAR_OFFLINE", "1")
+	}
+	if bridged, bErr := tryBridgeMCPToLiveDaemon(ctx, g); bridged || bErr != nil {
+		return bErr
+	}
+	if !g.memoryNet {
+		unlockInst, lErr := acquireDaemonInstanceLock(g.appConfig(), g.testnet)
+		if lErr != nil {
+			return lErr
+		}
+		defer unlockInst()
 	}
 
 	app, err := openApp(ctx, g)
@@ -323,6 +338,24 @@ func cmdMCP(args []string) error {
 
 	mcpSrv := server.NewMCPServerForClient(app, version, clientID)
 	return mcpSrv.Run(ctx, &mcp.StdioTransport{})
+}
+
+func tryBridgeMCPToLiveDaemon(ctx context.Context, g globalFlags) (bool, error) {
+	if g.memoryNet {
+		return false, nil
+	}
+	baseURL := "http://" + g.listenAddr()
+	live := probeDaemonHealth(ctx, baseURL, 100*time.Millisecond)
+	if !live && os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" {
+		if _, _, _, sErr := ensureMemoryDaemonRunning(ctx, g); sErr == nil {
+			live = probeDaemonHealth(ctx, baseURL, 250*time.Millisecond)
+		}
+	}
+	if !live {
+		return false, nil
+	}
+	tok := server.ReadLocalMemoryHTTPToken(resolveDefaultDataDir(g))
+	return true, server.BridgeStdioToHTTP(ctx, os.Stdin, os.Stdout, baseURL, tok)
 }
 
 func cmdRemember(args []string) error {

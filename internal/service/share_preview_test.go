@@ -46,7 +46,9 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 
 	// 2. Capture a completed coding session whose raw notes accidentally include a live Stripe key,
 	//    a local username path, and an inline > [!LOCK] block.
+	//    UpsertSessionCapsule must scrub the secret and [!LOCK] block BEFORE storing in unencrypted SQLite.
 	fakeStripe := "sk_live_" + strings.Repeat("9aBcDeFg", 3)
+	rawOutcomeWithSecret := "Deduplicated Stripe event.id before charging. Tested with STRIPE_LIVE_KEY=" + fakeStripe + "\n\n> [!LOCK]\n> Customer VIP merchant ID: merch_secret_999\n"
 	err = app.Index.UpsertSessionCapsule(ctx, memindex.SessionCapsule{
 		SessionID:        "sess-pay-fix",
 		Client:           "claude",
@@ -56,18 +58,28 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 		ResearchSteps:    []string{"webhook.go", "idempotency.go"},
 		FilesModified:    []string{"webhook.go"},
 		VerificationRuns: []string{"go test ./webhook/... (pass)"},
-		OutcomeSummary: "Deduplicated Stripe event.id before charging. Tested with STRIPE_LIVE_KEY=" + fakeStripe + "\n\n> [!LOCK]\n> Customer VIP merchant ID: merch_secret_999\n",
-		ToolCount:      5,
-		SavedStepsEst:  4,
+		OutcomeSummary:   rawOutcomeWithSecret,
+		ToolCount:        5,
+		SavedStepsEst:    4,
 	})
 	if err != nil {
 		t.Fatalf("UpsertSessionCapsule: %v", err)
 	}
+	storedCap, err := app.Index.GetSessionCapsule(ctx, "sess-pay-fix")
+	if err != nil {
+		t.Fatalf("GetSessionCapsule: %v", err)
+	}
+	if strings.Contains(storedCap.OutcomeSummary, fakeStripe) || strings.Contains(storedCap.OutcomeSummary, "merch_secret_999") {
+		t.Fatalf("CRITICAL: unencrypted session_capsules stored raw secret or [!LOCK]: %q", storedCap.OutcomeSummary)
+	}
 
-	// 3. Dry-run Share Preview: verifies "Shared" vs "KeptPrivate" without leaking plaintext secret.
+	// 3. Dry-run Share Preview on raw text (with inline [!LOCK], live key, and home path) + Space session:
+	//    verifies "Shared" vs "KeptPrivate" without leaking plaintext secret.
+	rawShareDoc := "# Fix duplicate webhook retry charge in /Users/alice/payments/webhook.go\n\n" + rawOutcomeWithSecret
 	preview, err := app.Share(ctx, ShareRequest{
 		Space:     "project/payments",
 		SessionID: "sess-pay-fix",
+		Text:      rawShareDoc,
 		CWD:       "/Users/alice/payments",
 		DryRun:    true,
 	})

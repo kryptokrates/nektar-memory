@@ -47,6 +47,7 @@ func (s *Server) handleHookAutoCapture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backend := hooks.NewInProcessBackendWithIndex(s.App.Engine, s.App.Index, s.App.Grace)
+	backend.RememberNote = s.App.Remember
 	saved, err := backend.SaveDirectives(r.Context(), in.ClientID, in.SessionID, in.Directives, in.DerivedFromTraceID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)

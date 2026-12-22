@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,7 +26,6 @@ type IngestCommitReport struct {
 	LockedSiphoned   int      `json:"lockedSiphoned"`
 	LogsStreamed     int      `json:"logsStreamed"`
 	HandoffReceipt   string   `json:"handoffReceipt,omitempty"`
-	AutomatonTxID    string   `json:"automatonTxid,omitempty"`
 	HubSynced        bool     `json:"hubSynced,omitempty"`
 	ChirpRootHex     string   `json:"chirpRootHex,omitempty"`
 	SyncedFactsCount int      `json:"syncedFactsCount,omitempty"`
@@ -101,7 +99,7 @@ func IngestPushedTree(
 			continue
 		}
 
-		// 2. handoff/CURRENT.md -> HandoffReview + hash-chained TransitionRecord + nektarr1.* receipt + opt-in L1 NektarAutomaton!
+		// 2. handoff/CURRENT.md -> HandoffReview + hash-chained TransitionRecord + nektarr1.* receipt.
 		if strings.EqualFold(cleanPath, mdsync.BrainHandoffPath) {
 			hc, err := app.ReviewAndCommitHandoff(ctx, "git-remote-nektar", target.Space, branch, string(data), true, false)
 			if err != nil {
@@ -110,13 +108,6 @@ func IngestPushedTree(
 			if hc.Committed {
 				rep.HandoffReceipt = hc.ReceiptToken
 				rep.FilesCommitted++
-				if autoID := strings.TrimSpace(os.Getenv("NEKTAR_HANDOFF_AUTOMATON_ID")); autoID != "" && app.Judge != nil && app.Judge.Configured() {
-					if txid, aErr := app.Judge.StepAutomaton(ctx, autoID, "HANDOFF:"+target.Space, hc.CommitHash); aErr == nil {
-						rep.AutomatonTxID = txid
-					} else {
-						rep.Warnings = append(rep.Warnings, fmt.Sprintf("opt-in NektarAutomaton step skipped: %v", aErr))
-					}
-				}
 			} else {
 				// Only fall back to plain Remember if the file simply had no ::PROGRESS block at all (non-Mem-Forever repo)
 				// AND there was no existing ::PROGRESS in HEAD; any actual provenance/boundary/replay rejection MUST fail closed!
@@ -202,13 +193,23 @@ func IngestPushedTree(
 			}
 		}
 
+		noteLevel := memengine.DefaultPrivateNoteLevel
+		notePublic := false
+		// Only mark explicitly pushed non-log files Public when pushing directly to a remote Hub URL
+		// (after inline [!LOCK] blocks were siphoned to Locked Vault and CheckPushSecretSafety passed).
+		// Local-only pushes (`nektar://local/<space>`) remain private Working Memory (Level 25).
+		if strings.TrimSpace(target.HubURL) != "" {
+			noteLevel = 0
+			notePublic = true
+		}
 		if _, err := app.Remember(ctx, "git-remote-nektar", memengine.RememberInput{
 			Shard:         target.Space,
 			Branch:        branch,
 			Path:          cleanPath,
 			Text:          storeText,
 			CommitMessage: msg,
-			Level:         memengine.DefaultPrivateNoteLevel,
+			Level:         noteLevel,
+			Public:        notePublic,
 		}); err != nil {
 			return nil, err
 		}
@@ -231,24 +232,15 @@ func IngestPushedTree(
 		}
 	}
 
-	// Step C: Optional LightBSV Hub replication (zero-GitHub sync via encrypted .zip -> bstore)!
-	hubURL := strings.TrimSpace(target.HubURL)
-	explicitHub := hubURL != ""
-	if hubURL == "" {
-		if envHubs := strings.TrimSpace(os.Getenv("NEKTAR_HUB_URLS")); envHubs != "" {
-			hubURL = strings.TrimSpace(strings.Split(envHubs, ",")[0])
+	// Step C: Optional LightBSV Hub replication ONLY when the caller explicitly targeted a remote Hub URL
+	// (`nektar://<hub>/<space>`) — never silently exfiltrate local-only pushes via NEKTAR_HUB_URLS.
+	if hubURL := strings.TrimSpace(target.HubURL); hubURL != "" {
+		chirpRoot, err := replicateArchiveToHub(ctx, app, target.Space, branch, hubURL)
+		if err != nil {
+			return nil, fmt.Errorf("gitremote: replicate to explicit Hub %s: %w", hubURL, err)
 		}
-	}
-	if hubURL != "" {
-		if chirpRoot, err := replicateArchiveToHub(ctx, app, target.Space, branch, hubURL); err != nil {
-			if explicitHub {
-				return nil, fmt.Errorf("gitremote: replicate to explicit Hub %s: %w", hubURL, err)
-			}
-			rep.Warnings = append(rep.Warnings, fmt.Sprintf("background Hub sync skipped (%s): %v", hubURL, err))
-		} else {
-			rep.HubSynced = true
-			rep.ChirpRootHex = chirpRoot
-		}
+		rep.HubSynced = true
+		rep.ChirpRootHex = chirpRoot
 	}
 
 	return rep, nil

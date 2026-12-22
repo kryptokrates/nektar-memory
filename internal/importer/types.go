@@ -58,8 +58,8 @@ func NormalizeCandidate(c CandidateNote) (CandidateNote, bool) {
 	if len(txt) < 4 {
 		return CandidateNote{}, false
 	}
-	if len(txt) > 3800 {
-		txt = strings.TrimSpace(txt[:3797]) + "..."
+	if runes := []rune(txt); len(runes) > 3800 {
+		txt = strings.TrimSpace(string(runes[:3797])) + "..."
 	}
 	if tag := strings.TrimSpace(c.ScopeTag); tag != "" && !strings.Contains(txt, "["+tag+"]") {
 		txt = "[" + tag + "] " + txt
@@ -184,7 +184,11 @@ func CommitCandidates(ctx context.Context, mem Store, format Format, rawCandidat
 				rep.LockedCount++
 			}
 			if len(rep.Preview) < 25 {
-				rep.Preview = append(rep.Preview, n)
+				prev := n
+				if prev.Locked || prev.HasSecret {
+					prev.Text = "[LOCKED — sealed in Locked Vault]"
+				}
+				rep.Preview = append(rep.Preview, prev)
 			}
 		}
 	}

@@ -85,17 +85,19 @@ func TestDockAntigravityAndOpenAISDKIdempotentAndUninstall(t *testing.T) {
 		t.Fatalf("unexpected openai-mcp.json:\n%s", string(openaiMCPRaw))
 	}
 
-	// Verify OpenClaw embedded bundle also includes 1-call capsule tools.
+	// Verify OpenClaw embedded bundle exposes Shared Brain + Immune System tools with zero retired .zip sale tools.
 	foundOC := false
 	for _, f := range BundleFiles("openclaw") {
 		if f.Path == "index.mjs" {
-			foundOC = strings.Contains(f.Content, "nektar_buy_capsule") &&
-				strings.Contains(f.Content, "nektar_sell_capsule") &&
-				strings.Contains(f.Content, "nektar_import_capsule")
+			foundOC = strings.Contains(f.Content, "nektar_recall") &&
+				strings.Contains(f.Content, "nektar_remember") &&
+				strings.Contains(f.Content, "nektar_adjudicate") &&
+				!strings.Contains(f.Content, "nektar_buy_capsule") &&
+				!strings.Contains(f.Content, "nektar_sell_capsule")
 		}
 	}
 	if !foundOC {
-		t.Fatal("embedded OpenClaw index.mjs missing 1-call capsule tools")
+		t.Fatal("embedded OpenClaw index.mjs missing Shared Brain / Immune System tools or still contains retired capsule sale tools")
 	}
 
 	// 3. Idempotent second run reports Changed=false.

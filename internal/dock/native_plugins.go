@@ -165,7 +165,7 @@ func buildHermesNektarNode(spec hermesWireSpec) *yaml.Node {
 	return node
 }
 
-func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
+func dockHermes(home, hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 	skillDst := filepath.Join(hermesDir, "skills", "nektar-memory", "SKILL.md")
 	cfgPath := filepath.Join(hermesDir, "config.yaml")
 	res := ApplyResult{
@@ -185,8 +185,9 @@ func dockHermes(hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 		res.Notes = append(res.Notes, "cleaned legacy plugin -> "+legacy)
 	}
 	hasNektarJudgePlugin := fileExists(filepath.Join(hermesDir, "plugins", "nektar", "plugin.yaml"))
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	spec := hermesWireSpec{
-		exePath:       sanitizeHermesMemoryExecutable(hermesDir, exePath),
+		exePath:       sanitizeHermesMemoryExecutable(hermesDir, mcpExe),
 		liveURL:       liveURL,
 		tok:           opts.Token,
 		enableMarket:  opts.EnableMarket,
@@ -479,7 +480,7 @@ func appendUniqueString(items []any, target string, eq func(string, string) bool
 
 // dockOpenClaw defaults to conflict-free `mcp.servers.nektar` + SKILL.md (never clobbering sibling
 // memory-slot plugins). Pass opts.NativeSlot=true (`--native-slot`) for the exclusive `plugins.slots.memory` plugin.
-func dockOpenClaw(ocDir, exePath, liveURL string, opts Options) ApplyResult {
+func dockOpenClaw(home, ocDir, exePath, liveURL string, opts Options) ApplyResult {
 	plugDir := filepath.Join(ocDir, "plugins", "nektar")
 	cfgPath := filepath.Join(ocDir, "openclaw.json")
 	skillDst := filepath.Join(ocDir, "skills", "nektar-memory", "SKILL.md")
@@ -491,8 +492,9 @@ func dockOpenClaw(ocDir, exePath, liveURL string, opts Options) ApplyResult {
 		return dockOpenClawNativeSlot(plugDir, cfgPath, liveURL, opts.Dry)
 	}
 
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	res := ApplyResult{Client: "openclaw", Label: "OpenClaw", Level: "L2", Files: []string{cfgPath, skillDst}}
-	if mChanged, mErr := wireOpenClawMCP(cfgPath, exePath, opts.EnableMarket, opts.Dry, false); mErr != nil {
+	if mChanged, mErr := wireOpenClawMCP(cfgPath, mcpExe, opts.EnableMarket, opts.Dry, false); mErr != nil {
 		res.Error = mErr.Error()
 		res.Notes = append(res.Notes, "openclaw.json error: "+mErr.Error())
 		return res
@@ -573,7 +575,8 @@ func dockOpenAI(home, exePath, liveURL string, opts Options) ApplyResult {
 		return uninstallFiles(&res, []string{envPath, mcpCfgPath}, envPath, opts.Dry)
 	}
 
-	envBytes, mcpBytes := buildOpenAIDockFiles(exePath, liveURL, opts.Token, opts.EnableMarket)
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
+	envBytes, mcpBytes := buildOpenAIDockFiles(mcpExe, liveURL, opts.Token, opts.EnableMarket)
 	oldEnv, errEnv := os.ReadFile(envPath)    //nolint:gosec // user config file path
 	oldMCP, errMCP := os.ReadFile(mcpCfgPath) //nolint:gosec // user config file path
 	envChanged := errEnv != nil || !bytes.Equal(oldEnv, envBytes)
@@ -688,10 +691,11 @@ func dockPostmanSnippet(home, exePath, liveURL string, opts Options) ApplyResult
 	if clientTok := core.DeriveClientDockToken(opts.Token, "postman"); clientTok != "" {
 		httpEntry["headers"] = map[string]string{"Authorization": "Bearer " + clientTok}
 	}
+	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	doc := map[string]any{
 		"mcpServers": map[string]any{
 			"nektar": map[string]any{
-				"command": exePath,
+				"command": mcpExe,
 				"args":    mcpCommandArgsForClient(opts.EnableMarket, "postman"),
 			},
 			"nektar-http": httpEntry,

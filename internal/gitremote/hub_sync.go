@@ -66,37 +66,8 @@ type remoteSpaceHead struct {
 	PushedAtUnix int64
 }
 
-func hubHTTPClient(app *service.App) *http.Client {
-	netName := ""
-	if app != nil {
-		netName = app.Network
-	}
-	if hc := core.SafeHTTPClientForNetwork(netName, 20*time.Second); hc != nil {
-		return hc
-	}
-	return &http.Client{Timeout: 20 * time.Second}
-}
-
-func collectCandidateHubs(primary string) []string {
-	var out []string
-	seen := make(map[string]bool)
-	add := func(raw string) {
-		u := strings.TrimRight(strings.TrimSpace(raw), "/")
-		if u == "" || seen[u] {
-			return
-		}
-		seen[u] = true
-		out = append(out, u)
-	}
-	add(primary)
-	for part := range strings.SplitSeq(os.Getenv("NEKTAR_HUB_URLS"), ",") {
-		add(part)
-	}
-	return out
-}
-
 func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branch string) ([]byte, error) {
-	files, err := collectShareableFilesForBranch(ctx, app, space, branch)
+	files, err := collectShareableFilesForBranch(ctx, app, space, branch, true)
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +140,9 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 // via BRC-104 + BRC-167 CHIRP (`/chirp/v1/uploads`), mirrors best-effort to any additional NEKTAR_HUB_URLS,
 // and publishes a signed KindLawBookRelease head pointer on `ls_nektar` for cross-hub GASP discovery.
 func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch, hubURL string) (string, error) {
+	if app != nil && app.Network != "memory" && core.IsOfflineMode(app.DataDir) {
+		return "", core.ErrOfflineMode
+	}
 	zipBytes, err := buildSignedGitRemoteZip(ctx, app, space, branch)
 	if err != nil {
 		return "", err
@@ -405,6 +379,9 @@ func verifyHubSubmitSTEAK(topic string, raw []byte) error {
 func syncSpaceFromHub(ctx context.Context, app *service.App, target *RemoteTarget) error {
 	if app == nil || target == nil {
 		return nil
+	}
+	if app.Network != "memory" && core.IsOfflineMode(app.DataDir) {
+		return core.ErrOfflineMode
 	}
 	hubs := collectCandidateHubs(target.HubURL)
 	if len(hubs) == 0 {

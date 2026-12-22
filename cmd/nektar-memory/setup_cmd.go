@@ -53,13 +53,28 @@ func spawnMemoryDaemonBackground(g globalFlags) (int, error) {
 	if g.memoryNet {
 		args = append(args, "-memory-net")
 	}
+	if g.offline {
+		args = append(args, "-offline")
+	}
 	if strings.TrimSpace(g.walletMode) != "" {
 		args = append(args, "-wallet", g.walletMode)
 	}
 	if strings.TrimSpace(g.judgeURL) != "" {
 		args = append(args, "-judge-url", g.judgeURL)
 	}
+	if strings.TrimSpace(g.judgeBearerToken) != "" {
+		args = append(args, "-judge-token", g.judgeBearerToken)
+	}
+	if g.requireJudgeGate {
+		args = append(args, "-require-judge-gate")
+	}
+	if strings.TrimSpace(g.judgePolicyShard) != "" && strings.TrimSpace(g.judgePolicyShard) != "governance" {
+		args = append(args, "-judge-policy-shard", g.judgePolicyShard)
+	}
 	cmd := exec.CommandContext(context.Background(), exe, args...) //nolint:gosec // self-reexec of current binary
+	if g.offline {
+		cmd.Env = append(os.Environ(), "NEKTAR_OFFLINE=1")
+	}
 	detachMemoryDaemonCmd(cmd)
 	if dataDir != "" {
 		if logF, lErr := os.OpenFile(filepath.Join(dataDir, "daemon.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); lErr == nil {

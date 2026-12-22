@@ -11,6 +11,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
@@ -353,6 +354,7 @@ func (a *App) ReviewAndCommitHandoffExt(
 				Seq:   remRes.Seq,
 			}},
 		}},
+		Principal:            guard.Principal{Type: "Agent", ID: "handoff:" + clientID, Level: memengine.DefaultPrivateNoteLevel},
 		AllowUnanchoredDraft: true,
 		AutoAnchor:           autoAnchor,
 	}); gErr == nil && ga != nil && ga.ReceiptToken != "" {
