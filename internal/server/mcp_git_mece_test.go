@@ -101,7 +101,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	seq1 := int64(r1["seq"].(float64))
 
 	// 2. Branch using `source` alias (not only `from`!).
-	brRes := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	brRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "branch",
 		"memory": space,
 		"branch": "luxury-draft",
@@ -130,7 +130,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	}
 
 	// 4. Exact file read + readable unified text diff!
-	readMain := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	readMain := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "read",
 		"memory": space,
 		"branch": "main",
@@ -139,7 +139,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	if !strings.Contains(readMain["text"].(string), "500 CHF") {
 		t.Fatalf("read main plan.md unexpected: %+v", readMain)
 	}
-	diffOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	diffOut := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "diff",
 		"memory": space,
 		"from":   "main",
@@ -151,12 +151,12 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	}
 
 	// 5. Competing edits -> structured 3-way conflict -> resolve via strategy="theirs".
-	callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{"action": "branch", "memory": space, "branch": "budget-plan", "from": "main"})
-	callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{"action": "branch", "memory": space, "branch": "splurge-plan", "from": "main"})
+	callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{"action": "branch", "memory": space, "branch": "budget-plan", "from": "main"})
+	callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{"action": "branch", "memory": space, "branch": "splurge-plan", "from": "main"})
 	callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{"memory": space, "branch": "budget-plan", "path": "plan.md", "text": "Dining limit: 300 CHF\n"})
 	callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{"memory": space, "branch": "splurge-plan", "path": "plan.md", "text": "Dining limit: 1800 CHF\n"})
 
-	conflictRes := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	conflictRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "merge",
 		"memory": space,
 		"source": "splurge-plan",
@@ -165,7 +165,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	if conflictRes["conflict"] != true || conflictRes["ok"] != false {
 		t.Fatalf("expected structured conflict=true on overlapping merge, got: %+v", conflictRes)
 	}
-	resolvedRes := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	resolvedRes := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action":   "merge",
 		"memory":   space,
 		"source":   "splurge-plan",
@@ -175,7 +175,7 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	if resolvedRes["commit"] == nil {
 		t.Fatalf("expected resolved merge commit with strategy=theirs, got: %+v", resolvedRes)
 	}
-	readResolved := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	readResolved := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "read",
 		"memory": space,
 		"branch": "budget-plan",
@@ -186,18 +186,18 @@ func TestMCPGitMECEBranchIsolationDiffMergeResolveTagAndLoopBreaker(t *testing.T
 	}
 
 	// 6. Branches + signed tag + tags.
-	brList := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{"action": "branches", "memory": space})
+	brList := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{"action": "branches", "memory": space})
 	if int(brList["count"].(float64)) < 4 {
 		t.Fatalf("expected >=4 branches, got: %+v", brList)
 	}
-	callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action":  "tag",
 		"memory":  space,
 		"branch":  "main",
 		"tag":     "v1-baseline",
 		"message": "Baseline locked",
 	})
-	tagList := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{"action": "tags", "memory": space})
+	tagList := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{"action": "tags", "memory": space})
 	if int(tagList["count"].(float64)) != 1 {
 		t.Fatalf("expected 1 tag, got: %+v", tagList)
 	}
@@ -268,7 +268,8 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 	}
 	defer cliSess.Close()
 
-	// 1. Default standalone nektar-memory surface has 5 tools (remember, recall, groundedAnswer, verify, memory) — NO ilang clutter!
+	// 1. Default standalone nektar-memory surface has 7 tools (remember, recall, groundedAnswer, verify, spaces, hygiene, handoff)
+	//    with legacy "memory" hidden from tools/list (yet still working on tools/call!) and zero "ilang" clutter!
 	listRes, err := cliSess.ListTools(ctx, &mcp.ListToolsParams{})
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
@@ -277,40 +278,97 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 	for _, tool := range listRes.Tools {
 		names[tool.Name] = tool
 	}
-	if len(listRes.Tools) != 5 || names["ilang"] != nil {
-		t.Fatalf("expected 5 default MECE tools without ilang, got %d: %+v", len(listRes.Tools), names)
-	}
-	memSchemaJSON, _ := json.Marshal(names["memory"].InputSchema)
-	for _, redundant := range []string{"judge_status", "verify_zip", "share_preview", "|supersede|"} {
-		if strings.Contains(string(memSchemaJSON), redundant) {
-			t.Fatalf("expected redundant overlapping action %q stripped from advertised memory schema: %s", redundant, string(memSchemaJSON))
+	for _, want := range []string{"remember", "recall", "groundedAnswer", "verify", "spaces", "hygiene", "handoff"} {
+		if names[want] == nil {
+			t.Fatalf("expected canonical tool %q in tools/list, got %+v", want, names)
 		}
 	}
+	if len(listRes.Tools) != 7 || names["ilang"] != nil || names["memory"] != nil {
+		t.Fatalf("expected 7 canonical tools without ilang or legacy memory in tools/list, got %d: %+v", len(listRes.Tools), names)
+	}
 
-	// 2. memory(action="hygiene") returns Space hygiene digest.
-	callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{
-		"memory": "mece-space",
-		"path":   "notes.md",
-		"text":   "Clean active note for hygiene check.",
+	// Verify plain-English zone schema and zero BSV autoAnchor noise in remember schema.
+	remSchemaJSON, _ := json.Marshal(names["remember"].InputSchema)
+	if !strings.Contains(string(remSchemaJSON), `"zone"`) || strings.Contains(string(remSchemaJSON), `"autoAnchor"`) {
+		t.Fatalf("expected plain-English zone without autoAnchor in remember schema: %s", string(remSchemaJSON))
+	}
+
+	// 2. remember with plain-English zone="working_memory", then hygiene(action="hygiene") + hygiene(action="audit") + hygiene(action="clients") + hygiene(action="sync").
+	remOut := callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{
+		"space": "mece-space",
+		"zone":  "working_memory",
+		"path":  "notes.md",
+		"text":  "Clean active note for hygiene and PR proof check.",
 	})
-	hygOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	remSeq := int64(remOut["seq"].(float64))
+
+	hygOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{
 		"action": "hygiene",
 	})
 	if int(hygOut["workingMemoryNotes"].(float64)) < 1 {
-		t.Fatalf("expected workingMemoryNotes >= 1 in memory(action=hygiene), got: %+v", hygOut)
+		t.Fatalf("expected workingMemoryNotes >= 1 in hygiene(action=hygiene), got: %+v", hygOut)
 	}
 
-	// 3. memory(action="doors") lists bsecret:// handles while stripping BOTH secret values AND operator-only verifyCmd!
-	doorsOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	auditOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{"action": "audit", "space": "mece-space"})
+	if auditOut["ok"] != true {
+		t.Fatalf("expected ok=true from hygiene(action=audit), got: %+v", auditOut)
+	}
+	clientsOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{"action": "clients"})
+	if clientsOut["ok"] != true {
+		t.Fatalf("expected ok=true from hygiene(action=clients), got: %+v", clientsOut)
+	}
+	syncOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{"action": "sync"})
+	if syncOut["paired"] != false {
+		t.Fatalf("expected paired=false when Judge sync is unpaired, got: %+v", syncOut)
+	}
+
+	// 3. hygiene(action="doors") lists bsecret:// handles while stripping BOTH secret values AND operator-only verifyCmd!
+	doorsOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{
 		"action": "doors",
-		"memory": "brain",
+		"space":  "brain",
 	})
 	rawDoors, _ := json.Marshal(doorsOut)
-	if !strings.Contains(string(rawDoors), "STRIPE_WEBHOOK_KEY") && !strings.Contains(strings.ToLower(string(rawDoors)), "stripe_webhook_key") {
-		t.Fatalf("expected stripe_webhook_key handle in memory(action=doors), got: %s", string(rawDoors))
+	if !strings.Contains(strings.ToLower(string(rawDoors)), "stripe_webhook_key") {
+		t.Fatalf("expected stripe_webhook_key handle in hygiene(action=doors), got: %s", string(rawDoors))
 	}
 	if strings.Contains(string(rawDoors), "SUPER-SECRET-DOOR-VALUE-NEVER-LEAK") || strings.Contains(string(rawDoors), "INTERNAL_OP_ONLY") || strings.Contains(string(rawDoors), "verifyCmd") {
-		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in memory(action=doors): %s", string(rawDoors))
+		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in hygiene(action=doors): %s", string(rawDoors))
+	}
+
+	// 4. handoff(action="pr_proof") -> handoff(action="pr_verify") + handoff(action="boot_packet") + Locked Vault export rejection!
+	prOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
+		"action": "pr_proof",
+		"space":  "mece-space",
+		"seq":    remSeq,
+		"dryRun": true,
+	})
+	if prOut["markdown"] == nil && prOut["proofBlock"] == nil {
+		rawPR, _ := json.Marshal(prOut)
+		if !strings.Contains(string(rawPR), "nektar") {
+			t.Fatalf("unexpected handoff(pr_proof) output: %s", string(rawPR))
+		}
+	}
+	bootOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
+		"action": "boot_packet",
+		"space":  "mece-space",
+	})
+	if len(bootOut) == 0 {
+		t.Fatalf("expected non-empty boot_packet")
+	}
+	lockedExportRes, err := cliSess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "handoff",
+		Arguments: map[string]any{"action": "export_zip", "space": "mece-space", "zone": "locked_vault"},
+	})
+	if err != nil || !lockedExportRes.IsError {
+		t.Fatalf("expected handoff(export_zip, zone=locked_vault) to fail closed, got err=%v res=%+v", err, lockedExportRes)
+	}
+
+	// 5. Clean cutover: legacy "memory" monolith is completely removed from tools/call as well as tools/list!
+	if _, legacyErr := cliSess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "memory",
+		Arguments: map[string]any{"action": "list"},
+	}); legacyErr == nil {
+		t.Fatal("expected removed legacy 'memory' monolith tool call to return unknown-tool error")
 	}
 }
 

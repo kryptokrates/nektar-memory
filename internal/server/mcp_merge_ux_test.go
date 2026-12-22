@@ -42,7 +42,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 		"text":   "budget: 1000\n",
 	})
 	// Fork branch "draft" from main.
-	_ = callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	_ = callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "branch",
 		"memory": "merge-ux",
 		"branch": "draft",
@@ -63,7 +63,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 	})
 
 	// 1. Merge without strategy returns structured conflict + ready-to-call resolveWith templates.
-	clash := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	clash := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "merge",
 		"memory": "merge-ux",
 		"source": "draft",
@@ -86,7 +86,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 	}
 
 	// 2. Resolve in ONE call using natural alias "keep_ours".
-	resolved := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	resolved := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action":   "merge",
 		"memory":   "merge-ux",
 		"source":   "draft",
@@ -98,7 +98,7 @@ func TestMCPMergeConflictResolveWithHintsAndAliases(t *testing.T) {
 	}
 
 	// Verify main kept "budget: 1500 (main)".
-	readOut := callMCPToolJSON(t, ctx, cliSess, "memory", map[string]any{
+	readOut := callMCPToolJSON(t, ctx, cliSess, "spaces", map[string]any{
 		"action": "read",
 		"memory": "merge-ux",
 		"branch": "main",

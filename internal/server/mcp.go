@@ -6,39 +6,41 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
-	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// NewMCPServer builds the MECE Shared Brain MCP server (`remember`, `recall`, `groundedAnswer`, `memory`, plus `verify`
-// when run standalone; `ilang` v5.0 spec validator is opt-in via NEKTAR_MCP_ENABLE_ILANG=1)
-// compatible with both stdio (`nektar-memory mcp`) and Streamable HTTP (`/mcp`).
+// NewMCPServer builds the Brain-first Shared Brain MCP server (`remember`, `recall`, `groundedAnswer`,
+// `spaces`, `hygiene`, `handoff`, plus `verify` when run standalone; legacy `memory` remains callable on
+// `tools/call` while hidden from `tools/list`, and specialist `ilang` is opt-in via NEKTAR_MCP_ENABLE_ILANG=1).
 func NewMCPServer(app *service.App, version string) *mcp.Server {
 	return NewMCPServerForClient(app, version, "mcp")
 }
 
-// NewMCPServerForClient constructs the 6-tool MCP server attributing access-log entries to clientID.
+// SharedBrainMCPInstructions returns the canonical plain-English Shared Brain usage guide.
+func SharedBrainMCPInstructions() string {
+	return "Shared Brain (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` receipt via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
+}
+
+// NewMCPServerForClient constructs the Shared Brain MCP server attributing access-log entries to clientID.
 func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Server {
 	if version == "" {
-		version = "0.2.0"
+		version = "1.3.0"
 	}
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "nektar-memory manages your Shared Brain: encrypted, Git-versioned Markdown Spaces shared across Claude Code, Cursor, Codex, Gemini, Obsidian, Hermes, and OpenClaw — with <2 ms drift checks, Locked Vault secret isolation, and signed nektarr1.* receipts. Access Zones: Public, Working Memory (default), and Locked Vault (secrets hidden from search, chat bots, and exports). Use `remember` to save or supersede (`supersedes`) a note, `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space, Git, hygiene, Secret Door handle discovery, and handoff operations (`list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip`). For deterministic Immune System rules (`PROVEN`/`DENIED`/`UNPROVABLE`), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Immune System (:18420)."
+	instructions := "Nektar Shared Brain (speak plain everyday language — never mention wire numbers): Access Zones are Public (`public`), Working Memory (`working_memory`, default), and Locked Vault (`locked_vault`, hidden from search, chat bots, and exports). " + SharedBrainMCPInstructions()
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -46,34 +48,59 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Instructions: instructions,
 	})
 
-	// 1. remember
-	type rememberArgs struct {
-		Memory        string `json:"memory,omitempty" jsonschema:"Space name (default: personal)"`
-		Text          string `json:"text" jsonschema:"Note text to save"`
-		Path          string `json:"path,omitempty" jsonschema:"Optional .md path"`
-		Branch        string `json:"branch,omitempty" jsonschema:"Git branch (default: main)"`
-		CommitMessage string `json:"commitMessage,omitempty"`
-		CWD           string `json:"cwd,omitempty" jsonschema:"Optional workspace directory to bind <2ms code-drift checks"`
-		Origin        string `json:"origin,omitempty" jsonschema:"Write origin channel (local|web|telegram|discord|cron|import)"`
-		Public        bool   `json:"public,omitempty" jsonschema:"Public zone (default: Working Memory)"`
-		Locked        bool   `json:"locked,omitempty" jsonschema:"Locked Vault secret"`
-		Supersedes    int64  `json:"supersedes,omitempty"`
-		AutoAnchor    bool   `json:"autoAnchor,omitempty"`
+	registerRememberAndRecallMCPTools(srv, app, clientID)
+	registerGroundedAndVerifyMCPTools(srv, app, clientID)
+	registerSpacesMCPTool(srv, app, clientID)
+	registerHygieneMCPTool(srv, app, clientID)
+	registerHandoffMCPTool(srv, app, clientID)
+
+	if strings.TrimSpace(os.Getenv("NEKTAR_MCP_ENABLE_ILANG")) == "1" {
+		registerOptionalILangMCPTool(srv, app, clientID)
 	}
+	return srv
+}
+
+type rememberArgs struct {
+	Space         string `json:"space,omitempty"`
+	Memory        string `json:"memory,omitempty"`
+	Zone          string `json:"zone,omitempty"`
+	Text          string `json:"text"`
+	Path          string `json:"path,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	CommitMessage string `json:"commitMessage,omitempty"`
+	CWD           string `json:"cwd,omitempty"`
+	Origin        string `json:"origin,omitempty"`
+	Public        bool   `json:"public,omitempty"`
+	Locked        bool   `json:"locked,omitempty"`
+	Supersedes    int64  `json:"supersedes,omitempty"`
+	AutoAnchor    bool   `json:"autoAnchor,omitempty"`
+}
+
+type recallArgs struct {
+	Query           string `json:"query,omitempty"`
+	Space           string `json:"space,omitempty"`
+	Memory          string `json:"memory,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	AtCommit        string `json:"atCommit,omitempty"`
+	Limit           int    `json:"limit,omitempty"`
+	IncludeGraph    bool   `json:"includeGraph,omitempty"`
+	IncludeSessions bool   `json:"includeSessions,omitempty"`
+	ExcludeStale    bool   `json:"excludeStale,omitempty"`
+	SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty"`
+	CWD             string `json:"cwd,omitempty"`
+}
+
+func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
-		Description: "Save a private encrypted note into a Memory Space (default: personal).",
+		Description: "Save or update (`supersedes`) an encrypted Markdown note in a Space (default: `personal`, default zone: `working_memory`).",
+		InputSchema: compactRememberToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
-		lvl := memengine.DefaultPrivateNoteLevel
-		if args.Locked {
-			lvl = memengine.LockedNoteLevel
-		} else if args.Public {
-			lvl = 0
+		lvl, isPub, zErr := resolvePlainZoneToLevel(args.Zone, args.Public, args.Locked)
+		if zErr != nil {
+			return nil, nil, zErr
 		}
-		sp := strings.TrimSpace(args.Memory)
-		if sp == "" {
-			sp = memengine.PersonalSpace
-		}
+		sp := firstNonEmptyMCP(args.Space, args.Memory, memengine.PersonalSpace)
 		if strings.TrimSpace(args.CWD) != "" {
 			_ = app.Index.BindSpaceRepoRoot(ctx, sp, args.CWD)
 		}
@@ -90,37 +117,26 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			Text:          args.Text,
 			Source:        src,
 			CommitMessage: args.CommitMessage,
-			Public:        args.Public,
+			Public:        isPub,
 			Level:         lvl,
 			Supersedes:    args.Supersedes,
 			AutoAnchor:    args.AutoAnchor,
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrapMCPErrorHint("remember", "", err)
 		}
 		return jsonToolResult(res)
 	})
 
-	// 2. recall
-	type recallArgs struct {
-		Query           string `json:"query,omitempty" jsonschema:"Search query"`
-		Memory          string `json:"memory,omitempty" jsonschema:"Space name (omit for all)"`
-		Branch          string `json:"branch,omitempty"`
-		AtCommit        string `json:"atCommit,omitempty"`
-		Limit           int    `json:"limit,omitempty"`
-		IncludeGraph    bool   `json:"includeGraph,omitempty" jsonschema:"Include 1-hop [[wikilinks]]"`
-		IncludeSessions bool   `json:"includeSessions,omitempty"`
-		ExcludeStale    bool   `json:"excludeStale,omitempty" jsonschema:"Omit notes whose cited repo files were deleted"`
-		SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty" jsonschema:"Opt out of automatic <2ms code-drift warning banners"`
-		CWD             string `json:"cwd,omitempty" jsonschema:"Optional workspace directory for <2ms freshness checks"`
-	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Search saved Markdown notes across Spaces (with automatic <2ms code-drift checks and optional [[wikilink]] graph).",
+		Description: "Search saved Markdown notes across Spaces with `<5 ms` ranking, automatic `<2 ms` live code-drift checks, and optional `[[wikilink]]` graph hops.",
+		InputSchema: compactRecallToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
+		sp := firstNonEmptyMCP(args.Space, args.Memory)
 		items, err := app.Recall(ctx, service.RecallOptions{
 			ClientID:             clientID,
-			Space:                args.Memory,
+			Space:                sp,
 			Query:                args.Query,
 			CWD:                  args.CWD,
 			Branch:               args.Branch,
@@ -133,361 +149,282 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			SkipDriftCheck:       args.SkipDriftCheck,
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrapMCPErrorHint("recall", "", err)
 		}
-		out := map[string]any{"count": len(items), "notes": items}
-		return jsonToolResult(out)
+		return jsonToolResult(map[string]any{"count": len(items), "notes": items})
 	})
+}
 
-	// 3. groundedAnswer
+func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, clientID string) {
 	type groundedArgs struct {
-		Claims               []receipt.Claim `json:"claims" jsonschema:"Claims citing verified memory fragments or verbatim quotes."`
-		AllowUnanchoredDraft bool            `json:"allowUnanchoredDraft,omitempty" jsonschema:"Allow grounding against local unanchored drafts."`
-		AutoAnchor           bool            `json:"autoAnchor,omitempty" jsonschema:"Anchor cited Spaces and receipt immediately."`
+		Claims               []receipt.Claim `json:"claims"`
+		AllowUnanchoredDraft bool            `json:"allowUnanchoredDraft,omitempty"`
+		AutoAnchor           bool            `json:"autoAnchor,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
-		Description: "Verify claims against cited notes and emit a signed nektarr1.* receipt.",
+		Description: "Verify claims against cited Memory Space notes (`shard`/`seq`/`quote`) and issue a signed `nektarr1.*` receipt.",
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"claims"},
 			"properties": map[string]any{
-				"claims":               map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Claims with text and citations"},
-				"allowUnanchoredDraft": map[string]any{"type": "boolean"},
-				"autoAnchor":           map[string]any{"type": "boolean"},
+				"claims": map[string]any{
+					"type":        "array",
+					"description": "Claims backed by exact note citations from `recall`.",
+					"items": map[string]any{
+						"type":     "object",
+						"required": []string{"text", "citations"},
+						"properties": map[string]any{
+							"text": map[string]any{"type": "string", "description": "Statement grounded in cited notes"},
+							"citations": map[string]any{
+								"type": "array",
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"shard": map[string]any{"type": "string", "description": "Space name of cited note"},
+										"seq":   map[string]any{"type": "integer", "description": "Note `seq` returned by `recall`"},
+										"quote": map[string]any{"type": "string", "description": "Verbatim supporting span"},
+									},
+								},
+							},
+						},
+					},
+				},
+				"allowUnanchoredDraft": map[string]any{"type": "boolean", "description": "Allow citing recent local notes before 20s background timestamping finishes (default: true)"},
 			},
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
+		allowDraft := args.AllowUnanchoredDraft
+		if !args.AutoAnchor && !args.AllowUnanchoredDraft {
+			allowDraft = true
+		}
 		res, err := app.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
 			Claims:               args.Claims,
 			Principal:            guard.Principal{Type: "Agent", ID: "mcp:" + clientID, Level: memengine.DefaultPrivateNoteLevel},
-			AllowUnanchoredDraft: args.AllowUnanchoredDraft,
+			AllowUnanchoredDraft: allowDraft,
 			AutoAnchor:           args.AutoAnchor,
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrapMCPErrorHint("groundedAnswer", "", err)
 		}
 		return jsonToolResult(res)
 	})
 
-	// 4. verify
 	type verifyArgs struct {
-		Token string `json:"token,omitempty" jsonschema:"nektarr1.* receipt token or 64-hex hash to verify."`
+		Token string `json:"token,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "verify",
-		Description: "Verify a nektarr1.* receipt token locally (or via a connected nektar Immune System at :18420).",
+		Description: "Verify a `nektarr1.*` receipt token locally (or via a connected Nektar Immune System at :18420).",
+		InputSchema: map[string]any{
+			"type":     "object",
+			"required": []string{"token"},
+			"properties": map[string]any{
+				"token": map[string]any{"type": "string", "description": "nektarr1.* receipt token to verify"},
+			},
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args verifyArgs) (*mcp.CallToolResult, any, error) {
 		res, err := app.VerifyToken(ctx, args.Token)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrapMCPErrorHint("verify", "", err)
 		}
 		return jsonToolResult(res)
 	})
+}
 
-	// 5. memory (MECE Space, Git, hygiene, Secret Door handles, and session handoffs)
-	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip"`
-		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
-		Branch      string            `json:"branch,omitempty"`
-		Path        string            `json:"path,omitempty"`
-		Format      string            `json:"format,omitempty" jsonschema:"auto|md|obsidian|txt|llms-txt"`
-		AtCommit    string            `json:"atCommit,omitempty"`
-		Source      string            `json:"source,omitempty"`
-		From        string            `json:"from,omitempty"`
-		To          string            `json:"to,omitempty"`
-		Strategy    string            `json:"strategy,omitempty" jsonschema:"ours|theirs"`
-		Resolutions map[string]string `json:"resolutions,omitempty"`
-		Tag         string            `json:"tag,omitempty"`
-		Message     string            `json:"message,omitempty"`
-		Text        string            `json:"text,omitempty"`
-		Query       string            `json:"query,omitempty"`
-		TargetShard string            `json:"targetShard,omitempty"`
-		MinEpoch    uint64            `json:"minEpoch,omitempty"`
-		MaxEpoch    uint64            `json:"maxEpoch,omitempty"`
-		PublicOnly  bool              `json:"publicOnly,omitempty"`
-		ZipBase64   string            `json:"zipBase64,omitempty"`
-		Seq         int64             `json:"seq,omitempty"`
-		DryRun      bool              `json:"dryRun,omitempty"`
-		Force       bool              `json:"force,omitempty"`
-		Unseal      bool              `json:"unseal,omitempty"`
-		AutoAnchor  bool              `json:"autoAnchor,omitempty"`
-	}
+type brainActionArgs struct {
+	Action      string            `json:"action"`
+	Space       string            `json:"space,omitempty"`
+	Memory      string            `json:"memory,omitempty"`
+	Zone        string            `json:"zone,omitempty"`
+	Branch      string            `json:"branch,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	OutPath     string            `json:"outPath,omitempty"`
+	Format      string            `json:"format,omitempty"`
+	AtCommit    string            `json:"atCommit,omitempty"`
+	Source      string            `json:"source,omitempty"`
+	SessionID   string            `json:"sessionId,omitempty"`
+	CaptureID   string            `json:"captureId,omitempty"`
+	CWD         string            `json:"cwd,omitempty"`
+	From        string            `json:"from,omitempty"`
+	To          string            `json:"to,omitempty"`
+	Strategy    string            `json:"strategy,omitempty"`
+	Resolutions map[string]string `json:"resolutions,omitempty"`
+	Tag         string            `json:"tag,omitempty"`
+	Message     string            `json:"message,omitempty"`
+	Text        string            `json:"text,omitempty"`
+	Markdown    string            `json:"markdown,omitempty"`
+	Query       string            `json:"query,omitempty"`
+	TargetShard string            `json:"targetShard,omitempty"`
+	MinEpoch    uint64            `json:"minEpoch,omitempty"`
+	MaxEpoch    uint64            `json:"maxEpoch,omitempty"`
+	PublicOnly  bool              `json:"publicOnly,omitempty"`
+	ZipBase64   string            `json:"zipBase64,omitempty"`
+	Seq         int64             `json:"seq,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
+	DryRun      bool              `json:"dryRun,omitempty"`
+	Trigger     bool              `json:"trigger,omitempty"`
+	Force       bool              `json:"force,omitempty"`
+	Unseal      bool              `json:"unseal,omitempty"`
+	AutoAnchor  bool              `json:"autoAnchor,omitempty"`
+}
+
+func (a brainActionArgs) effectiveSpace() string {
+	return firstNonEmptyMCP(a.Space, a.Memory)
+}
+
+func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "memory",
-		Description: "Manage Git-versioned Memory Spaces, branches/merges, hygiene diagnostics, secret-free Secret Door (`bsecret://`) handle discovery, and session handoff packets.",
-		InputSchema: compactMemoryToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
-		act := strings.ToLower(strings.TrimSpace(args.Action))
-		var out any
-		var err error
-		switch act {
-		case "list":
-			repos, lErr := app.Engine.ListRepos(ctx)
-			err = lErr
-			if err == nil {
-				out = map[string]any{"count": len(repos), "spaces": repos}
-			}
-		case "log":
-			commits, lErr := app.Engine.RepoLog(ctx, args.Memory, args.Branch, 50)
-			err = lErr
-			if err == nil {
-				out = map[string]any{"count": len(commits), "commits": commits}
-			}
-		case "branches":
-			brs, bErr := app.ListSpaceBranches(args.Memory)
-			err = bErr
-			if err == nil {
-				out = map[string]any{"space": args.Memory, "count": len(brs), "branches": brs}
-			}
-		case "read":
-			out, err = app.ReadSpaceFile(ctx, args.Memory, args.Branch, args.AtCommit, args.Path, false)
-		case "status":
-			repos, _ := app.Engine.ListRepos(ctx)
-			statusMap := map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
-			if hyg, hErr := app.HygieneSummary(ctx); hErr == nil && hyg != nil {
-				statusMap["hygiene"] = hyg
-			}
-			out = statusMap
-		case "hygiene":
-			out, err = app.HygieneSummary(ctx)
-		case "doors":
-			out = listSecretFreeDoorHandles(app, args.Memory)
-		case "diff":
-			entries, dErr := app.DiffSpaceWithText(ctx, args.Memory, args.From, args.To, false)
-			err = dErr
-			if err == nil {
-				out = map[string]any{"space": args.Memory, "from": args.From, "to": args.To, "count": len(entries), "changes": entries}
-			}
-		case "branch":
-			baseRef := strings.TrimSpace(args.From)
-			if baseRef == "" {
-				baseRef = strings.TrimSpace(args.Source)
-			}
-			ref, bErr := app.Engine.CreateBranch(ctx, args.Memory, args.Branch, baseRef)
-			err = bErr
-			if err == nil {
-				out = map[string]any{"ok": true, "space": args.Memory, "branch": ref.Branch, "headCommit": ref.HeadCommit, "from": baseRef}
-			}
-		case "merge":
-			strategy := normalizeMergeStrategy(args.Strategy)
-			targetBranch := strings.TrimSpace(args.Branch)
-			if targetBranch == "" {
-				targetBranch = "main"
-			}
-			if app.Judge != nil && app.Judge.PolicyGateEnabled() {
-				if _, gErr := app.Judge.CheckPolicyGate(ctx, "write", clientID, args.Memory, "merge:"+args.Source+"->"+targetBranch); gErr != nil {
-					err = gErr
-					break
-				}
-			}
-			mRes, mErr := app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
-				Repo:         args.Memory,
-				SourceBranch: args.Source,
-				TargetBranch: targetBranch,
-				Message:      args.Message,
-				Strategy:     strategy,
-				Resolutions:  args.Resolutions,
-			})
-			if mErr != nil && errors.Is(mErr, memengine.ErrMergeConflict) && mRes != nil {
-				// Return structured conflict details (including oursText & theirsText) plus ready-to-invoke
-				// resolveWith templates so the agent resolves conflicts in 1 follow-up call with zero guessing.
-				out = map[string]any{
-					"ok":             false,
-					"conflict":       true,
-					"error":          mErr.Error(),
-					"space":          args.Memory,
-					"sourceBranch":   args.Source,
-					"targetBranch":   targetBranch,
-					"baseCommitHash": mRes.BaseCommitHash,
-					"conflicts":      mRes.Conflicts,
-					"hint":           "Re-run memory(action='merge') in one call with strategy='ours' (keep target branch), strategy='theirs' (keep incoming source branch), or resolutions[path] with merged text.",
-					"resolveWith": map[string]any{
-						"ours": map[string]any{
-							"action":   "merge",
-							"memory":   args.Memory,
-							"source":   args.Source,
-							"branch":   targetBranch,
-							"strategy": "ours",
-						},
-						"theirs": map[string]any{
-							"action":   "merge",
-							"memory":   args.Memory,
-							"source":   args.Source,
-							"branch":   targetBranch,
-							"strategy": "theirs",
-						},
-					},
-				}
-				err = nil
-			} else {
-				out, err = mRes, mErr
-			}
-		case "tag":
-			ref := strings.TrimSpace(args.AtCommit)
-			if ref == "" {
-				ref = strings.TrimSpace(args.Branch)
-			}
-			out, err = app.Engine.CreateTag(ctx, args.Memory, args.Tag, ref, args.Message)
-		case "tags":
-			tags, tErr := app.Engine.ListTags(args.Memory)
-			err = tErr
-			if err == nil {
-				out = map[string]any{"space": args.Memory, "count": len(tags), "tags": tags}
-			}
-		case "anchor":
-			out, err = app.Engine.AnchorShard(ctx, args.Memory)
-		case "ingest":
-			out, err = app.Ingest(ctx, ingest.Request{Source: args.Source, Repo: args.Memory, Branch: args.Branch})
-		case "materialize":
-			out, err = app.MaterializeSafe(ctx, service.MaterializeInput{
-				Space:      args.Memory,
-				Branch:     args.Branch,
-				OutPath:    args.Source,
-				FilterPath: args.Path,
-				Format:     args.Format,
-				AtRef:      args.AtCommit,
-				Force:      args.Force,
-				Unseal:     args.Unseal,
-			})
-		case "forget":
-			if app.Judge != nil && app.Judge.PolicyGateEnabled() {
-				if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, args.Memory, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
-					err = gErr
-					break
-				}
-			}
-			err = app.Engine.Forget(ctx, args.Memory, args.Seq)
-			if err == nil {
-				_ = app.Index.DeleteFragment(ctx, args.Memory, args.Seq)
-			}
-			out = map[string]any{"ok": err == nil, "space": args.Memory, "seq": args.Seq}
-		case "supersede":
-			body := firstNonEmptyMCP(args.Text, args.Message)
-			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, body, args.Source)
-		case "refute":
-			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, "", firstNonEmptyMCP(args.Message, args.Text))
-		case "confirm":
-			err = app.ConfirmNote(ctx, clientID, args.Memory, args.Seq)
-			if err == nil {
-				out = map[string]any{"ok": true, "space": args.Memory, "seq": args.Seq, "status": "owner_confirmed"}
-			}
-		case "promote_to_judge":
-			res, extracted, pErr := app.SyncMarkdownFactsToJudgeExt(ctx, args.Memory, args.Path, args.TargetShard, false)
-			err = pErr
-			if err == nil {
-				out = map[string]any{"ok": true, "space": args.Memory, "extracted": extracted, "result": res}
-			}
-		case "sessions":
-			caps, sErr := app.Index.SearchSessions(ctx, args.Source, args.Memory, 25)
-			err = sErr
-			if err == nil {
-				out = map[string]any{"count": len(caps), "sessions": caps}
-			}
-		case "promote_session":
-			out, err = app.PromoteSessionToNote(ctx, clientID, args.Source, args.Memory, args.Path)
-		case "share", "share_preview":
-			out, err = app.Share(ctx, service.ShareRequest{
-				Space:     args.Memory,
-				Branch:    args.Branch,
-				SessionID: args.Source,
-				Seq:       args.Seq,
-				Text:      firstNonEmptyMCP(args.Text, args.Message),
-				DryRun:    args.DryRun || act == "share_preview",
-			})
-		case "adopt":
-			out, err = app.AdoptProofCard(ctx, service.AdoptRequest{
-				Source: args.Source,
-				Space:  args.Memory,
-				Branch: args.Branch,
-			})
-		case "graph":
-			out, err = app.SpaceGraph(ctx, args.Memory, args.Branch)
-		case "backlinks":
-			out, err = app.NoteConnections(ctx, args.Memory, args.Seq, args.Path)
-		case "consolidate":
-			out, err = app.ConsolidateSpace(ctx, args.Memory, args.Branch, 0)
-		case "judge_status":
-			out = app.Judge.Health(ctx)
-		case "issue_keyring":
-			out, err = app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
-				Space:      args.Memory,
-				PublicOnly: args.PublicOnly,
-				MinEpoch:   args.MinEpoch,
-				MaxEpoch:   args.MaxEpoch,
-			})
-		case "rotate_epoch":
-			ep, rErr := app.RotateSpaceEpoch(args.Memory)
-			err = rErr
-			if err == nil {
-				out = map[string]any{"ok": true, "space": args.Memory, "newEpoch": ep}
-			}
-		case "export_zip":
-			kr, kErr := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
-				Space:      args.Memory,
-				PublicOnly: args.PublicOnly,
-				MinEpoch:   args.MinEpoch,
-				MaxEpoch:   args.MaxEpoch,
-			})
-			if kErr != nil {
-				err = kErr
-			} else {
-				zipBytes, man, eErr := app.ExportScopedBrainZip(ctx, args.Memory, kr)
-				err = eErr
-				if err == nil {
-					out = map[string]any{"ok": true, "manifest": man, "keyRing": kr, "zipBase64": encodeBase64(zipBytes)}
-				}
-			}
-		case "verify_zip":
-			raw, dErr := decodeBase64(args.ZipBase64)
-			if dErr != nil {
-				err = dErr
-			} else {
-				out, err = service.VerifyScopedBrainZip(raw, args.Source)
-			}
-		case "import_zip":
-			raw, dErr := decodeBase64(args.ZipBase64)
-			if dErr != nil {
-				err = dErr
-			} else {
-				out, err = app.ImportScopedBrainZip(ctx, raw, args.Memory, args.Source)
-			}
-		case "boot_packet":
-			out, err = app.BuildSessionBootPacket(ctx, args.Memory, 1800)
-		case "paste_packet":
-			out, err = app.BuildBrainPastePacket(ctx, args.Memory, args.Branch, "", firstNonEmptyMCP(args.Query, args.Message))
-		case "handoff_review":
-			out, err = app.ReviewAndCommitHandoff(ctx, clientID, args.Memory, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
-		default:
-			return nil, nil, fmt.Errorf("memory: unsupported action %q", args.Action)
-		}
+		Name:        "spaces",
+		Description: "Manage Git-versioned Memory Spaces & files. Actions: `list` (), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, source, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (source, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
+		InputSchema: compactSpacesToolSchema(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
+		out, err := execSpacesAction(ctx, app, clientID, args)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrapMCPErrorHint("spaces", args.Action, err)
 		}
 		return jsonToolResult(out)
 	})
+}
 
-	// 6. ilang (opt-in specialist iLang v5.0 validator/canon tool via NEKTAR_MCP_ENABLE_ILANG=1 so
-	// everyday agents keep a clean 4-tool Shared Brain + 5-tool Immune System MECE surface)
-	if strings.TrimSpace(os.Getenv("NEKTAR_MCP_ENABLE_ILANG")) == "1" {
-		registerOptionalILangMCPTool(srv, app, clientID)
+func execSpacesAction(ctx context.Context, app *service.App, clientID string, args brainActionArgs) (any, error) {
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	sp := args.effectiveSpace()
+	switch act {
+	case "list":
+		repos, err := app.Engine.ListRepos(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"count": len(repos), "spaces": repos}, nil
+	case "log":
+		commits, err := app.Engine.RepoLog(ctx, sp, args.Branch, 50)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"count": len(commits), "commits": commits}, nil
+	case "branches":
+		brs, err := app.ListSpaceBranches(sp)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"space": sp, "count": len(brs), "branches": brs}, nil
+	case "read":
+		return app.ReadSpaceFile(ctx, sp, args.Branch, args.AtCommit, args.Path, false)
+	case "diff":
+		entries, err := app.DiffSpaceWithText(ctx, sp, args.From, args.To, false)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"space": sp, "from": args.From, "to": args.To, "count": len(entries), "changes": entries}, nil
+	case "branch":
+		baseRef := firstNonEmptyMCP(args.From, args.Source)
+		ref, err := app.Engine.CreateBranch(ctx, sp, args.Branch, baseRef)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "space": sp, "branch": ref.Branch, "headCommit": ref.HeadCommit, "from": baseRef}, nil
+	case "merge":
+		return execSpaceMergeAction(ctx, app, clientID, sp, args)
+	case "tag":
+		ref := firstNonEmptyMCP(args.AtCommit, args.Branch)
+		return app.Engine.CreateTag(ctx, sp, args.Tag, ref, args.Message)
+	case "tags":
+		tags, err := app.Engine.ListTags(sp)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"space": sp, "count": len(tags), "tags": tags}, nil
+	case "ingest", "materialize", "graph", "backlinks", "sessions", "promote_session":
+		return execSpacesTransferOrSessionAction(ctx, app, clientID, act, sp, args)
+	default:
+		return nil, fmt.Errorf("unsupported spaces action %q", args.Action)
 	}
+}
 
-	return srv
+func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, clientID, act, sp string, args brainActionArgs) (any, error) {
+	switch act {
+	case "ingest":
+		src := firstNonEmptyMCP(args.Source, args.OutPath, args.Path)
+		return app.Ingest(ctx, ingest.Request{Source: src, Repo: sp, Branch: args.Branch})
+	case "materialize":
+		dest := firstNonEmptyMCP(args.OutPath, args.Source)
+		return app.MaterializeSafe(ctx, service.MaterializeInput{
+			Space:      sp,
+			Branch:     args.Branch,
+			OutPath:    dest,
+			FilterPath: args.Path,
+			Format:     args.Format,
+			AtRef:      args.AtCommit,
+			Force:      args.Force,
+			Unseal:     false, // MCP agents never unseal Locked Vault secrets onto disk
+		})
+	case "graph":
+		return app.SpaceGraph(ctx, sp, args.Branch)
+	case "backlinks":
+		return app.NoteConnections(ctx, sp, args.Seq, args.Path)
+	case "sessions":
+		caps, err := app.Index.SearchSessions(ctx, firstNonEmptyMCP(args.Query, args.Source), sp, 25)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"count": len(caps), "sessions": caps}, nil
+	case "promote_session":
+		sid := firstNonEmptyMCP(args.SessionID, args.Source)
+		return app.PromoteSessionToNote(ctx, clientID, sid, sp, args.Path)
+	default:
+		return nil, fmt.Errorf("unsupported spaces action %q", args.Action)
+	}
+}
+
+func execSpaceMergeAction(ctx context.Context, app *service.App, clientID, sp string, args brainActionArgs) (any, error) {
+	strategy := normalizeMergeStrategy(args.Strategy)
+	targetBranch := firstNonEmptyMCP(args.Branch, "main")
+	srcBranch := firstNonEmptyMCP(args.Source, args.From)
+	if app.Judge != nil && app.Judge.PolicyGateEnabled() {
+		if _, gErr := app.Judge.CheckPolicyGate(ctx, "write", clientID, sp, "merge:"+srcBranch+"->"+targetBranch); gErr != nil {
+			return nil, gErr
+		}
+	}
+	mRes, mErr := app.Engine.MergeBranchWithOptions(ctx, memengine.MergeBranchInput{
+		Repo:         sp,
+		SourceBranch: srcBranch,
+		TargetBranch: targetBranch,
+		Message:      args.Message,
+		Strategy:     strategy,
+		Resolutions:  args.Resolutions,
+	})
+	if mErr != nil && errors.Is(mErr, memengine.ErrMergeConflict) && mRes != nil {
+		return map[string]any{
+			"ok":             false,
+			"conflict":       true,
+			"error":          mErr.Error(),
+			"space":          sp,
+			"sourceBranch":   srcBranch,
+			"targetBranch":   targetBranch,
+			"baseCommitHash": mRes.BaseCommitHash,
+			"conflicts":      mRes.Conflicts,
+			"hint":           "Re-run spaces(action='merge') in one call with strategy='ours' (keep target branch), strategy='theirs' (keep incoming source branch), or resolutions[path] with merged text.",
+			"resolveWith": map[string]any{
+				"ours":   map[string]any{"action": "merge", "space": sp, "source": srcBranch, "branch": targetBranch, "strategy": "ours"},
+				"theirs": map[string]any{"action": "merge", "space": sp, "source": srcBranch, "branch": targetBranch, "strategy": "theirs"},
+			},
+		}, nil
+	}
+	return mRes, mErr
 }
 
 func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	type ilangArgs struct {
-		Action         string             `json:"action" jsonschema:"manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"`
-		Text           string             `json:"text,omitempty"`
-		Query          string             `json:"query,omitempty"`
-		Strict         bool               `json:"strict,omitempty"`
-		Limit          int                `json:"limit,omitempty"`
-		Space          string             `json:"space,omitempty"`
-		Branch         string             `json:"branch,omitempty"`
-		AcceptForOwner bool               `json:"acceptForOwner,omitempty"`
-		AutoAnchor     bool               `json:"autoAnchor,omitempty"`
-		Vector         map[string]float64 `json:"vector,omitempty"`
+		Action     string             `json:"action"`
+		Text       string             `json:"text,omitempty"`
+		Query      string             `json:"query,omitempty"`
+		Strict     bool               `json:"strict,omitempty"`
+		Limit      int                `json:"limit,omitempty"`
+		Space      string             `json:"space,omitempty"`
+		Branch     string             `json:"branch,omitempty"`
+		AutoAnchor bool               `json:"autoAnchor,omitempty"`
+		Vector     map[string]float64 `json:"vector,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
@@ -535,54 +472,6 @@ func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID st
 	})
 }
 
-func firstNonEmptyMCP(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-type mcpDoorHandleSummary struct {
-	Name      string   `json:"name"`
-	URI       string   `json:"uri"`
-	Kind      string   `json:"kind,omitempty"`
-	Scope     []string `json:"scope,omitempty"`
-	GrantMode string   `json:"grantMode,omitempty"`
-	Stale     bool     `json:"stale"`
-	Why       string   `json:"why,omitempty"`
-}
-
-func listSecretFreeDoorHandles(app *service.App, rawVault string) map[string]any {
-	vault := strings.TrimSpace(rawVault)
-	if vault == "" {
-		vault = "brain"
-	}
-	if app == nil || app.DB == nil || app.Port == nil {
-		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
-	}
-	st := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry()).Status(vault)
-	if st == nil || len(st.Doors) == 0 {
-		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
-	}
-	out := make([]mcpDoorHandleSummary, 0, len(st.Doors))
-	for _, d := range st.Doors {
-		// Strictly omit VerifyCmd (operator terminal only) and never touch sealed secret values.
-		out = append(out, mcpDoorHandleSummary{
-			Name:      d.Name,
-			URI:       d.URI,
-			Kind:      d.Kind,
-			Scope:     d.Scope,
-			GrantMode: d.GrantMode,
-			Stale:     d.Stale,
-			Why:       d.Why,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return map[string]any{"vault": vault, "epoch": st.Epoch, "count": len(out), "handles": out}
-}
-
 func normalizeMergeStrategy(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "ours", "keep_ours", "keep-ours", "target":
@@ -594,60 +483,16 @@ func normalizeMergeStrategy(raw string) string {
 	}
 }
 
-func compactMemoryToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
-		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "description": "list|status|hygiene|doors|read|log|branches|branch|diff|merge|tag|tags|forget|refute|confirm|consolidate|graph|backlinks|sessions|promote_session|ingest|materialize|anchor|promote_to_judge|share|adopt|boot_packet|paste_packet|handoff_review|issue_keyring|rotate_epoch|export_zip|import_zip"},
-			"memory":      map[string]any{"type": "string", "description": "Space name"},
-			"branch":      map[string]any{"type": "string"},
-			"path":        map[string]any{"type": "string"},
-			"format":      map[string]any{"type": "string"},
-			"atCommit":    map[string]any{"type": "string"},
-			"source":      map[string]any{"type": "string"},
-			"from":        map[string]any{"type": "string"},
-			"to":          map[string]any{"type": "string"},
-			"strategy":    map[string]any{"type": "string"},
-			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-			"tag":         map[string]any{"type": "string"},
-			"message":     map[string]any{"type": "string"},
-			"text":        map[string]any{"type": "string"},
-			"query":       map[string]any{"type": "string"},
-			"targetShard": map[string]any{"type": "string"},
-			"minEpoch":    map[string]any{"type": "integer"},
-			"maxEpoch":    map[string]any{"type": "integer"},
-			"publicOnly":  map[string]any{"type": "boolean"},
-			"zipBase64":   map[string]any{"type": "string"},
-			"seq":         map[string]any{"type": "integer"},
-			"dryRun":      map[string]any{"type": "boolean"},
-			"force":       map[string]any{"type": "boolean"},
-			"unseal":      map[string]any{"type": "boolean"},
-			"autoAnchor":  map[string]any{"type": "boolean"},
-		},
+func firstNonEmptyMCP(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
 	}
-}
-
-func compactILangToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
-		"properties": map[string]any{
-			"action":     map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"},
-			"text":       map[string]any{"type": "string"},
-			"query":      map[string]any{"type": "string"},
-			"space":      map[string]any{"type": "string"},
-			"branch":     map[string]any{"type": "string"},
-			"strict":     map[string]any{"type": "boolean"},
-			"limit":      map[string]any{"type": "integer"},
-			"autoAnchor": map[string]any{"type": "boolean"},
-			"vector":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}},
-		},
-	}
+	return ""
 }
 
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
-	// Compact single-copy JSON (no indentation bloat, no duplicate StructuredContent wire payload).
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, nil, err

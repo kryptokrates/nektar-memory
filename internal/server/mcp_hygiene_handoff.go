@@ -1,0 +1,467 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/memengine"
+
+	"github.com/kryptokrates/nektar-memory/internal/dock"
+	"github.com/kryptokrates/nektar-memory/internal/doors"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
+	"github.com/kryptokrates/nektar-memory/internal/service"
+)
+
+func registerHygieneMCPTool(srv *mcp.Server, app *service.App, clientID string) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "hygiene",
+		Description: "Inspect memory health, drift, undo queue, secret-free audit logs, Secret Door (`bsecret://`) handles, connected clients, and paired multi-device sync. Actions: `summary` (), `verify_workspace` (cwd?, space?), `undo` (captureId?), `list_undo` (), `confirm` (space, seq), `refute` (space, seq, message), `forget` (space, seq), `consolidate` (space, branch?), `audit` (space?, limit?), `doors` (space?), `clients` (), `sync` (trigger?=false).",
+		InputSchema: compactHygieneToolSchema(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
+		out, err := execHygieneAction(ctx, app, clientID, args)
+		if err != nil {
+			return nil, nil, wrapMCPErrorHint("hygiene", args.Action, err)
+		}
+		return jsonToolResult(out)
+	})
+}
+
+func execHygieneAction(ctx context.Context, app *service.App, clientID string, args brainActionArgs) (any, error) {
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	sp := args.effectiveSpace()
+	switch act {
+	case "", "summary", "status":
+		repos, _ := app.Engine.ListRepos(ctx)
+		out := map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
+		if hyg, err := app.HygieneSummary(ctx); err == nil && hyg != nil {
+			out["hygiene"] = hyg
+		}
+		return out, nil
+	case "hygiene":
+		return app.HygieneSummary(ctx)
+	case "verify_workspace":
+		return app.VerifyWorkspaceMemory(ctx, args.CWD, sp)
+	case "list_undo":
+		items := app.ListPendingUndo()
+		if items == nil {
+			items = []service.PendingUndoItem{}
+		}
+		return map[string]any{"ok": true, "count": len(items), "items": items}, nil
+	case "undo":
+		cid := firstNonEmptyMCP(args.CaptureID, args.Source)
+		return app.UndoPendingCapture(ctx, cid)
+	case "confirm":
+		if err := app.ConfirmNote(ctx, clientID, sp, args.Seq); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "space": sp, "seq": args.Seq, "status": "owner_confirmed"}, nil
+	case "refute":
+		reason := firstNonEmptyMCP(args.Message, args.Text)
+		return app.Supersede(ctx, clientID, sp, args.Seq, "", reason)
+	case "forget":
+		if app.Judge != nil && app.Judge.PolicyGateEnabled() {
+			if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, sp, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
+				return nil, gErr
+			}
+		}
+		if err := app.Engine.Forget(ctx, sp, args.Seq); err != nil {
+			return nil, err
+		}
+		_ = app.Index.DeleteFragment(ctx, sp, args.Seq)
+		return map[string]any{"ok": true, "space": sp, "seq": args.Seq}, nil
+	case "consolidate":
+		return app.ConsolidateSpace(ctx, sp, args.Branch, 0)
+	case "audit":
+		return buildSecretFreeAuditDigest(ctx, app, sp, args.Limit)
+	case "doors":
+		return listSecretFreeDoorHandles(app, sp), nil
+	case "clients":
+		return listConnectedDockClients(ctx, app), nil
+	case "sync":
+		if args.Trigger {
+			return app.Judge.TriggerPairedSync(ctx)
+		}
+		return app.Judge.SyncStatus(ctx)
+	default:
+		return nil, fmt.Errorf("unsupported hygiene action %q", args.Action)
+	}
+}
+
+func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "handoff",
+		Description: "Generate GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys. Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `pr_verify` (markdown), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (source, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetShard?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, source?).",
+		InputSchema: compactHandoffToolSchema(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
+		out, err := execHandoffAction(ctx, app, clientID, args)
+		if err != nil {
+			return nil, nil, wrapMCPErrorHint("handoff", args.Action, err)
+		}
+		return jsonToolResult(out)
+	})
+}
+
+func execHandoffAction(ctx context.Context, app *service.App, clientID string, args brainActionArgs) (any, error) {
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	sp := args.effectiveSpace()
+	switch act {
+	case "pr_proof":
+		return app.BuildGitHubPRProofBlock(ctx, service.ShareRequest{
+			Space:     sp,
+			Branch:    args.Branch,
+			SessionID: firstNonEmptyMCP(args.SessionID, args.Source),
+			Seq:       args.Seq,
+			Text:      firstNonEmptyMCP(args.Text, args.Message),
+			DryRun:    args.DryRun,
+		})
+	case "pr_verify":
+		md := firstNonEmptyMCP(args.Markdown, args.Text, args.Message)
+		return app.VerifyGitHubPRProofMarkdown(ctx, md)
+	case "share", "share_preview":
+		return app.Share(ctx, service.ShareRequest{
+			Space:     sp,
+			Branch:    args.Branch,
+			SessionID: firstNonEmptyMCP(args.SessionID, args.Source),
+			Seq:       args.Seq,
+			Text:      firstNonEmptyMCP(args.Text, args.Message),
+			DryRun:    args.DryRun || act == "share_preview",
+		})
+	case "adopt":
+		return app.AdoptProofCard(ctx, service.AdoptRequest{
+			Source: args.Source,
+			Space:  sp,
+			Branch: args.Branch,
+		})
+	case "boot_packet":
+		return app.BuildSessionBootPacket(ctx, sp, 1800)
+	case "paste_packet":
+		return app.BuildBrainPastePacket(ctx, sp, args.Branch, "", firstNonEmptyMCP(args.Query, args.Message))
+	case "handoff_review":
+		return app.ReviewAndCommitHandoff(ctx, clientID, sp, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
+	case "promote_to_judge":
+		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, args.TargetShard, false)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "space": sp, "extracted": extracted, "result": res}, nil
+	case "issue_keyring":
+		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
+		if err != nil {
+			return nil, err
+		}
+		return app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
+			Space:      sp,
+			PublicOnly: pubOnly,
+			MinEpoch:   args.MinEpoch,
+			MaxEpoch:   args.MaxEpoch,
+		})
+	case "rotate_epoch":
+		ep, err := app.RotateSpaceEpoch(sp)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "space": sp, "newEpoch": ep}, nil
+	case "export_zip":
+		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
+		if err != nil {
+			return nil, err
+		}
+		kr, err := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
+			Space:      sp,
+			PublicOnly: pubOnly,
+			MinEpoch:   args.MinEpoch,
+			MaxEpoch:   args.MaxEpoch,
+		})
+		if err != nil {
+			return nil, err
+		}
+		zipBytes, man, err := app.ExportScopedBrainZip(ctx, sp, kr)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "manifest": man, "keyRing": kr, "zipBase64": encodeBase64(zipBytes)}, nil
+	case "import_zip":
+		raw, err := decodeBase64(args.ZipBase64)
+		if err != nil {
+			return nil, err
+		}
+		return app.ImportScopedBrainZip(ctx, raw, sp, args.Source)
+	default:
+		return nil, fmt.Errorf("unsupported handoff action %q", args.Action)
+	}
+}
+
+func resolvePlainZoneToLevel(rawZone string, legacyPublic, legacyLocked bool) (level int, isPublic bool, err error) {
+	z := strings.ToLower(strings.TrimSpace(rawZone))
+	switch z {
+	case "":
+		if legacyLocked {
+			return memengine.LockedNoteLevel, false, nil
+		}
+		if legacyPublic {
+			return 0, true, nil
+		}
+		return memengine.DefaultPrivateNoteLevel, false, nil
+	case "public":
+		return 0, true, nil
+	case "working_memory", "working-memory", "working", "private":
+		return memengine.DefaultPrivateNoteLevel, false, nil
+	case "locked_vault", "locked-vault", "locked", "vault":
+		return memengine.LockedNoteLevel, false, nil
+	default:
+		return 0, false, fmt.Errorf("invalid zone %q (hint: use \"public\", \"working_memory\", or \"locked_vault\")", rawZone)
+	}
+}
+
+func resolveHandoffZonePublicOnly(rawZone string, legacyPublicOnly bool) (bool, error) {
+	z := strings.ToLower(strings.TrimSpace(rawZone))
+	switch z {
+	case "":
+		return legacyPublicOnly, nil
+	case "public":
+		return true, nil
+	case "working_memory", "working-memory", "working":
+		return false, nil
+	case "locked_vault", "locked-vault", "locked", "vault":
+		return false, errors.New("locked vault secrets can never be exported in Handoff Keys or .zip archives (hint: use zone=\"public\" or zone=\"working_memory\")")
+	default:
+		return false, fmt.Errorf("invalid zone %q (hint: use \"public\" or \"working_memory\")", rawZone)
+	}
+}
+
+func buildSecretFreeAuditDigest(ctx context.Context, app *service.App, space string, limit int) (map[string]any, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	if app == nil || app.Index == nil {
+		return map[string]any{"ok": true, "accessLog": []any{}, "vaultAudit": []any{}}, nil
+	}
+	access, err := app.Index.ListAccessLog(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	vaultEv, err := app.Index.ListVaultAudit(ctx, space, limit)
+	if err != nil {
+		return nil, err
+	}
+	failures, _ := app.Index.TransitionFailureMatrix(ctx, space)
+	return map[string]any{
+		"ok":            true,
+		"space":         space,
+		"accessCount":   len(access),
+		"accessLog":     access,
+		"vaultCount":    len(vaultEv),
+		"vaultAudit":    vaultEv,
+		"failureMatrix": failures,
+	}, nil
+}
+
+func listConnectedDockClients(ctx context.Context, app *service.App) map[string]any {
+	home, _ := os.UserHomeDir()
+	statuses := dock.DetectAll(home)
+	if app != nil && app.Index != nil {
+		if sigs, err := app.Index.ClientSignals(ctx); err == nil && len(sigs) > 0 {
+			byID := make(map[string]memindex.ClientSignal, len(sigs))
+			for _, sig := range sigs {
+				byID[sig.Client] = sig
+			}
+			for i := range statuses {
+				if sig, ok := byID[statuses[i].ID]; ok {
+					statuses[i].LastSeenAt = sig.LastSeenAt
+					statuses[i].Calls = sig.Sessions
+					statuses[i].Health = dock.RecomputeClientHealth(statuses[i])
+				}
+			}
+		}
+	}
+	return map[string]any{"ok": true, "count": len(statuses), "clients": statuses}
+}
+
+type mcpDoorHandleSummary struct {
+	Name      string   `json:"name"`
+	URI       string   `json:"uri"`
+	Kind      string   `json:"kind,omitempty"`
+	Scope     []string `json:"scope,omitempty"`
+	GrantMode string   `json:"grantMode,omitempty"`
+	Stale     bool     `json:"stale"`
+	Why       string   `json:"why,omitempty"`
+}
+
+func listSecretFreeDoorHandles(app *service.App, rawVault string) map[string]any {
+	vault := firstNonEmptyMCP(rawVault, "brain")
+	if app == nil || app.DB == nil || app.Port == nil {
+		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
+	}
+	st := doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry()).Status(vault)
+	if st == nil || len(st.Doors) == 0 {
+		return map[string]any{"vault": vault, "count": 0, "handles": []mcpDoorHandleSummary{}}
+	}
+	out := make([]mcpDoorHandleSummary, 0, len(st.Doors))
+	for _, d := range st.Doors {
+		// Strictly omit VerifyCmd (operator terminal only) and never touch sealed secret values.
+		out = append(out, mcpDoorHandleSummary{
+			Name:      d.Name,
+			URI:       d.URI,
+			Kind:      d.Kind,
+			Scope:     d.Scope,
+			GrantMode: d.GrantMode,
+			Stale:     d.Stale,
+			Why:       d.Why,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return map[string]any{"vault": vault, "epoch": st.Epoch, "count": len(out), "handles": out}
+}
+
+func wrapMCPErrorHint(toolName, action string, err error) error {
+	if err == nil || strings.Contains(err.Error(), "hint:") {
+		return err
+	}
+	msg := err.Error()
+	low := strings.ToLower(msg)
+	switch {
+	case errors.Is(err, service.ErrNoPendingUndo) || strings.Contains(low, "no pending"):
+		return fmt.Errorf("%w (hint: call hygiene(action=\"list_undo\") to check active grace-window captures, or hygiene(action=\"forget\", space=\"...\", seq=N) for committed notes)", err)
+	case strings.Contains(low, "policy gate"):
+		return fmt.Errorf("%w (hint: this action was blocked by an active Immune System rule; inspect rules(action=\"schema\") or ensure `nektar up` is running)", err)
+	case strings.Contains(low, "unsupported") && strings.Contains(low, "action"):
+		return fmt.Errorf("%w (hint: check %s tool description for valid `action` names)", err, toolName)
+	case strings.Contains(low, "not found") && toolName == "spaces":
+		return fmt.Errorf("%w (hint: call spaces(action=\"list\") to view existing Spaces or spaces(action=\"branches\", space=\"...\") for branches)", err)
+	default:
+		if action != "" {
+			return fmt.Errorf("%s(%s): %w", toolName, action, err)
+		}
+		return err
+	}
+}
+
+func compactRememberToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"text"},
+		"properties": map[string]any{
+			"text":          map[string]any{"type": "string", "description": "Markdown note text to save"},
+			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
+			"zone":          map[string]any{"type": "string", "description": "Access Zone: public | working_memory (default) | locked_vault"},
+			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
+			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
+			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier note to supersede append-only"},
+			"cwd":           map[string]any{"type": "string", "description": "Optional workspace path to bind <2ms live code-drift checks"},
+			"origin":        map[string]any{"type": "string", "description": "Optional write channel (local|web|telegram|discord|cron|import)"},
+			"commitMessage": map[string]any{"type": "string"},
+		},
+	}
+}
+
+func compactRecallToolSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query":           map[string]any{"type": "string", "description": "Search query"},
+			"space":           map[string]any{"type": "string", "description": "Space name (omit to search across all Spaces)"},
+			"branch":          map[string]any{"type": "string", "description": "Git branch (default: main)"},
+			"atCommit":        map[string]any{"type": "string", "description": "Optional commit hash or tag for time-travel recall"},
+			"cwd":             map[string]any{"type": "string", "description": "Optional workspace path for <2ms live code-drift checks"},
+			"limit":           map[string]any{"type": "integer"},
+			"includeGraph":    map[string]any{"type": "boolean", "description": "Include 1-hop [[wikilinks]]"},
+			"includeSessions": map[string]any{"type": "boolean"},
+			"excludeStale":    map[string]any{"type": "boolean", "description": "Omit notes whose cited code files were deleted"},
+		},
+	}
+}
+
+func compactSpacesToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action":      map[string]any{"type": "string", "description": "list|read|log|branches|branch|diff|merge|tag|tags|graph|backlinks|sessions|promote_session|ingest|materialize"},
+			"space":       map[string]any{"type": "string", "description": "Space name"},
+			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
+			"path":        map[string]any{"type": "string", "description": "File path in Space (for read/backlinks/promote_session)"},
+			"from":        map[string]any{"type": "string", "description": "Base branch/commit (for branch/diff)"},
+			"to":          map[string]any{"type": "string", "description": "Target branch/commit (for diff)"},
+			"source":      map[string]any{"type": "string", "description": "Source branch (for merge) or local folder path (for ingest)"},
+			"outPath":     map[string]any{"type": "string", "description": "Destination folder path (for materialize)"},
+			"format":      map[string]any{"type": "string", "description": "auto|md|obsidian|txt|llms-txt (for materialize)"},
+			"atCommit":    map[string]any{"type": "string", "description": "Commit hash or tag (for read/tag/materialize)"},
+			"strategy":    map[string]any{"type": "string", "description": "Conflict resolution: ours|theirs (for merge)"},
+			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+			"tag":         map[string]any{"type": "string", "description": "Tag name (for tag)"},
+			"message":     map[string]any{"type": "string", "description": "Commit/tag message"},
+			"sessionId":   map[string]any{"type": "string", "description": "Captured session ID (for promote_session)"},
+			"query":       map[string]any{"type": "string", "description": "Filter query (for sessions)"},
+			"seq":         map[string]any{"type": "integer", "description": "Note seq (for backlinks)"},
+			"force":       map[string]any{"type": "boolean"},
+		},
+	}
+}
+
+func compactHygieneToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action":    map[string]any{"type": "string", "description": "summary|verify_workspace|undo|list_undo|confirm|refute|forget|consolidate|audit|doors|clients|sync"},
+			"space":     map[string]any{"type": "string", "description": "Optional Space or Secret Door vault name"},
+			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
+			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},
+			"cwd":       map[string]any{"type": "string", "description": "Workspace directory (for verify_workspace)"},
+			"captureId": map[string]any{"type": "string", "description": "Optional capture ID from list_undo (omit to undo latest)"},
+			"branch":    map[string]any{"type": "string", "description": "Branch name (for consolidate)"},
+			"limit":     map[string]any{"type": "integer", "description": "Max entries for audit (default: 25)"},
+			"trigger":   map[string]any{"type": "boolean", "description": "For action=sync: set true to trigger immediate sync across already-paired devices"},
+		},
+	}
+}
+
+func compactHandoffToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action":      map[string]any{"type": "string", "description": "pr_proof|pr_verify|share|adopt|boot_packet|paste_packet|handoff_review|promote_to_judge|issue_keyring|rotate_epoch|export_zip|import_zip"},
+			"space":       map[string]any{"type": "string", "description": "Space name"},
+			"zone":        map[string]any{"type": "string", "description": "Max zone for Handoff Key / .zip export: public | working_memory"},
+			"branch":      map[string]any{"type": "string"},
+			"seq":         map[string]any{"type": "integer", "description": "Note seq (for pr_proof/share)"},
+			"sessionId":   map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
+			"text":        map[string]any{"type": "string", "description": "Summary or handoff packet text"},
+			"markdown":    map[string]any{"type": "string", "description": "GitHub PR body Markdown containing a Nektar proof block (for pr_verify)"},
+			"source":      map[string]any{"type": "string", "description": "Proof Card path/URL (for adopt) or expected issuer pubkey (for import_zip)"},
+			"path":        map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
+			"targetShard": map[string]any{"type": "string", "description": "Destination Law Book name (for promote_to_judge)"},
+			"query":       map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
+			"minEpoch":    map[string]any{"type": "integer"},
+			"maxEpoch":    map[string]any{"type": "integer"},
+			"zipBase64":   map[string]any{"type": "string", "description": "Base64 Brain-Pack .zip (for import_zip)"},
+			"dryRun":      map[string]any{"type": "boolean"},
+		},
+	}
+}
+
+func compactILangToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action":     map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|source_book|fv5|boot_packet|paste_packet|handoff_review|confirm_exclude"},
+			"text":       map[string]any{"type": "string"},
+			"query":      map[string]any{"type": "string"},
+			"space":      map[string]any{"type": "string"},
+			"branch":     map[string]any{"type": "string"},
+			"strict":     map[string]any{"type": "boolean"},
+			"limit":      map[string]any{"type": "integer"},
+			"autoAnchor": map[string]any{"type": "boolean"},
+			"vector":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}},
+		},
+	}
+}
