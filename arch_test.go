@@ -29,6 +29,7 @@ var packageLayer = map[string]int{
 	"materialize": 1,
 	"ingest":      1,
 	"hooks":       1,
+	"spacesync":   1,
 
 	// Layer 2: composed MemoryApp service.
 	"service": 2,

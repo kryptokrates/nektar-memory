@@ -242,16 +242,16 @@ func (b *InProcessBackend) CaptureSession(ctx context.Context, cap memindex.Sess
 	return b.Index.UpsertSessionCapsule(ctx, cap)
 }
 
-// ProbeDaemonHTTPBackend probes a running loopback nektar-memory daemon (`/v1/health`) within 35 ms.
-// When reachable, callers use DaemonHTTPBackend (<20 ms per hook) instead of cold-opening SQLite + chain ports.
+// ProbeDaemonHTTPBackend probes a running loopback nektar-memory daemon (`/v1/health`).
 func ProbeDaemonHTTPBackend(ctx context.Context, baseURL, authToken string) (*DaemonHTTPBackend, bool) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		return nil, false
 	}
-	pCtx, cancel := context.WithTimeout(ctx, 35*time.Millisecond)
+	probeBudget := ResolveDaemonProbeTimeout()
+	pCtx, cancel := context.WithTimeout(ctx, probeBudget)
 	defer cancel()
-	hc := &http.Client{Timeout: 35 * time.Millisecond}
+	hc := &http.Client{Timeout: probeBudget}
 	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, base+"/v1/health", nil)
 	if err != nil {
 		return nil, false
@@ -532,7 +532,7 @@ func makeSessionStartHandler(b Backend) func(context.Context, *agenthooks.Sessio
 		if b == nil || e.Backfilled {
 			return agenthooks.ContinueSession(), nil
 		}
-		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
+		pCtx, cancel := context.WithTimeout(ctx, ResolvePreHookTimeout())
 		defer cancel()
 
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
@@ -565,7 +565,7 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 		if b == nil || e.Backfilled {
 			return agenthooks.AcceptPrompt(), nil
 		}
-		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
+		pCtx, cancel := context.WithTimeout(ctx, ResolvePreHookTimeout())
 		defer cancel()
 
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
@@ -631,7 +631,7 @@ func makeToolPreHandler(b Backend) func(context.Context, *agenthooks.ToolPreEven
 		if b == nil || e.Backfilled {
 			return agenthooks.NoDecision(), nil
 		}
-		pCtx, cancel := context.WithTimeout(ctx, DefaultPreHookTimeout)
+		pCtx, cancel := context.WithTimeout(ctx, ResolvePreHookTimeout())
 		defer cancel()
 		clientID, sessionID, cwd := resolveEventClientAndSession(&e.Event)
 		if blocked, reason := CheckFreezePreTool(cwd, e.Tool); blocked {

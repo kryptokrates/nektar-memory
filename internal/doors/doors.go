@@ -22,6 +22,7 @@ import (
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
 const (
@@ -377,6 +378,16 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 	if err := m.saveHall(st); err != nil {
 		return nil, err
 	}
+	for _, de := range imported {
+		_ = memindex.RecordVaultAuditDB(ctx, m.db, memindex.VaultAuditEntry{
+			Event:       "door_sealed",
+			Actor:       "owner",
+			Space:       st.Vault,
+			Target:      de.URI,
+			Outcome:     "imported_env",
+			Fingerprint: de.ContentID,
+		})
+	}
 	return &ImportReport{
 		Vault:             st.Vault,
 		Hall:              st.Hall,
@@ -428,6 +439,13 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	if err := m.saveHall(st); err != nil {
 		return nil, err
 	}
+	_ = memindex.RecordVaultAuditDB(context.Background(), m.db, memindex.VaultAuditEntry{
+		Event:   "hall_device_revoked",
+		Actor:   "owner",
+		Space:   st.Vault,
+		Target:  pub,
+		Outcome: "epoch_rotated",
+	})
 	return st, nil
 }
 
@@ -436,12 +454,27 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex string) ([]byte, *DoorEntry, error) {
 	de, _, _, err := m.VerifyMemberAndLookup(vault, doorName, callerPubHex)
 	if err != nil {
+		_ = memindex.RecordVaultAuditDB(ctx, m.db, memindex.VaultAuditEntry{
+			Event:   "door_unlock",
+			Actor:   callerPubHex,
+			Space:   normVaultName(vault),
+			Target:  core.NormalizeDoorIdentifier(doorName),
+			Outcome: "denied_hall_membership",
+		})
 		return nil, nil, err
 	}
 	val, err := bstack.ResolveBsecretURI(ctx, m.db, m.port.WalletInterface(), nil, de.URI)
 	if err != nil {
 		return nil, nil, err
 	}
+	_ = memindex.RecordVaultAuditDB(ctx, m.db, memindex.VaultAuditEntry{
+		Event:       "door_unlock",
+		Actor:       callerPubHex,
+		Space:       de.Vault,
+		Target:      de.URI,
+		Outcome:     "ok",
+		Fingerprint: de.ContentID,
+	})
 	return val, de, nil
 }
 
@@ -515,6 +548,14 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 	if err := m.saveHall(st); err != nil {
 		return nil, err
 	}
+	_ = memindex.RecordVaultAuditDB(ctx, m.db, memindex.VaultAuditEntry{
+		Event:       "door_sealed",
+		Actor:       "owner",
+		Space:       st.Vault,
+		Target:      de.URI,
+		Outcome:     "ok",
+		Fingerprint: de.ContentID,
+	})
 	return &de, nil
 }
 

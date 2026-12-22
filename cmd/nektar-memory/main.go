@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "0.8.0"
+var version = "1.3.0-rc.1"
 
 type globalFlags struct {
 	dataDir          string
@@ -84,8 +84,7 @@ func (g globalFlags) appConfig() service.Config {
 }
 
 func main() {
-	// Standard Git Remote Helper argv0 dispatch: invoking a copy/symlink named `git-remote-nektar(.exe)`
-	// routes directly into `nektar://` remote-helper protocol so `git push nektar main` works natively!
+	// Git Remote Helper argv0 dispatch (`git-remote-nektar`).
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"))
 	if base == "git-remote-nektar" || strings.HasPrefix(base, "git-remote-nektar+") {
 		if err := cmdRemoteHelper(os.Args[1:]); err != nil {
@@ -204,6 +203,8 @@ func run(args []string) error {
 		return cmdILang(rest)
 	case "doors":
 		return cmdDoors(rest)
+	case "vault-log":
+		return cmdVaultLog(rest)
 	case "remote-helper":
 		return cmdRemoteHelper(rest)
 	case "remote-install":

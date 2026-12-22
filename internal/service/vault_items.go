@@ -36,11 +36,13 @@ type LockedVaultItem struct {
 
 // UnlockVaultItemResult reports where a locked item was restored as plain Markdown on disk.
 type UnlockVaultItemResult struct {
-	Space       string `json:"space"`
-	Seq         int64  `json:"seq"`
-	DiskPath    string `json:"diskPath"`
-	DiskRelPath string `json:"diskRelPath"`
-	Mode        string `json:"mode"` // "inline_stub" | "new_file"
+	Space               string `json:"space"`
+	Seq                 int64  `json:"seq"`
+	DiskPath            string `json:"diskPath"`
+	DiskRelPath         string `json:"diskRelPath"`
+	Mode                string `json:"mode"` // "inline_stub" | "new_file"
+	DiskUnlockCount     int    `json:"diskUnlockCount,omitempty"`
+	RepeatUnlockWarning string `json:"repeatUnlockWarning,omitempty"`
 }
 
 type diskStubMatch struct {
@@ -188,6 +190,14 @@ func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*Loc
 			Seq:    seq,
 			Tool:   "vault_viewer",
 		})
+		_ = a.Index.RecordVaultAudit(ctx, memindex.VaultAuditEntry{
+			Event:       "vault_item_read",
+			Actor:       "owner",
+			Space:       sp,
+			Target:      fmt.Sprintf("%s#%d", sp, seq),
+			Outcome:     "in_ram",
+			Fingerprint: ehShort,
+		})
 	}
 	return item, nil
 }
@@ -255,6 +265,14 @@ func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, new
 			Seq:    res.Seq,
 			Tool:   "vault_viewer",
 		})
+		_ = a.Index.RecordVaultAudit(ctx, memindex.VaultAuditEntry{
+			Event:       "vault_item_updated",
+			Actor:       "owner",
+			Space:       sp,
+			Target:      fmt.Sprintf("%s#%d->#%d", sp, seq, res.Seq),
+			Outcome:     "resealed",
+			Fingerprint: newEH,
+		})
 	}
 	return a.ReadLockedItem(ctx, sp, res.Seq)
 }
@@ -297,6 +315,8 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 		if wErr := atomic.WriteFile(match.absPath, bytes.NewReader(restored)); wErr != nil {
 			return nil, fmt.Errorf("vault: write unlocked markdown to %s: %w", match.relPath, wErr)
 		}
+		var unlockCount int
+		var warn string
 		if a.Index != nil {
 			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
 				Client: "local-browser",
@@ -305,13 +325,26 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 				Seq:    seq,
 				Tool:   "vault_viewer",
 			})
+			unlockCount, _ = a.Index.IncrementDiskUnlockCount(ctx, sp, seq)
+			if unlockCount > 1 {
+				warn = fmt.Sprintf("Unlocked to plaintext disk %d times — prefer viewing in-RAM in Obsidian or sealing runtime keys as Secret Doors.", unlockCount)
+			}
+			_ = a.Index.RecordVaultAudit(ctx, memindex.VaultAuditEntry{
+				Event:   "vault_item_unlocked_to_disk",
+				Actor:   "owner",
+				Space:   sp,
+				Target:  fmt.Sprintf("%s#%d (%s)", sp, seq, match.relPath),
+				Outcome: fmt.Sprintf("inline_stub_count_%d", unlockCount),
+			})
 		}
 		return &UnlockVaultItemResult{
-			Space:       sp,
-			Seq:         seq,
-			DiskPath:    match.absPath,
-			DiskRelPath: match.relPath,
-			Mode:        "inline_stub",
+			Space:               sp,
+			Seq:                 seq,
+			DiskPath:            match.absPath,
+			DiskRelPath:         match.relPath,
+			Mode:                "inline_stub",
+			DiskUnlockCount:     unlockCount,
+			RepeatUnlockWarning: warn,
 		}, nil
 	}
 
@@ -327,6 +360,8 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 	if err := atomic.WriteFile(dstPath, bytes.NewReader([]byte(plainBody))); err != nil {
 		return nil, fmt.Errorf("vault: write unlocked note %s: %w", cleanRel, err)
 	}
+	var unlockCount int
+	var warn string
 	if a.Index != nil {
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
 			Client: "local-browser",
@@ -335,13 +370,26 @@ func (a *App) UnlockItemToDisk(ctx context.Context, space string, seq int64) (*U
 			Seq:    seq,
 			Tool:   "vault_viewer",
 		})
+		unlockCount, _ = a.Index.IncrementDiskUnlockCount(ctx, sp, seq)
+		if unlockCount > 1 {
+			warn = fmt.Sprintf("Unlocked to plaintext disk %d times — prefer viewing in-RAM in Obsidian or sealing runtime keys as Secret Doors.", unlockCount)
+		}
+		_ = a.Index.RecordVaultAudit(ctx, memindex.VaultAuditEntry{
+			Event:   "vault_item_unlocked_to_disk",
+			Actor:   "owner",
+			Space:   sp,
+			Target:  fmt.Sprintf("%s#%d (%s)", sp, seq, cleanRel),
+			Outcome: fmt.Sprintf("new_file_count_%d", unlockCount),
+		})
 	}
 	return &UnlockVaultItemResult{
-		Space:       sp,
-		Seq:         seq,
-		DiskPath:    dstPath,
-		DiskRelPath: cleanRel,
-		Mode:        "new_file",
+		Space:               sp,
+		Seq:                 seq,
+		DiskPath:            dstPath,
+		DiskRelPath:         cleanRel,
+		Mode:                "new_file",
+		DiskUnlockCount:     unlockCount,
+		RepeatUnlockWarning: warn,
 	}, nil
 }
 

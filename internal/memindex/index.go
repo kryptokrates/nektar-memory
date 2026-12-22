@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS memory_epistemic_meta (
 			}
 		}
 	}
-	return nil
+	return migrateVaultAuditTx(tx)
 }
 
 // Index provides fast local SQLite FTS5 keyword search, per-Space pause/archive state,
@@ -315,7 +315,7 @@ func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
 					continue
 				}
 				_, _ = tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, d.shard, d.seq)
-				_, _ = tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, d.shard, d.seq, d.path, safe)
+				_, _ = tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, d.shard, d.seq, d.path, expandFTSv2BodyWithIdentifierSplits(safe))
 				_ = indexCodeAnchorsTx(ctx, tx, d.shard, d.seq, d.path, safe)
 				_ = indexShinglesTx(ctx, tx, d.shard, d.seq, d.path, safe)
 			}
@@ -357,7 +357,7 @@ func (idx *Index) IndexFragment(ctx context.Context, shard string, seq int64, le
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, safe); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, expandFTSv2BodyWithIdentifierSplits(safe)); err != nil {
 			return err
 		}
 		if err := indexCodeAnchorsTx(ctx, tx, shard, seq, relPath, safe); err != nil {

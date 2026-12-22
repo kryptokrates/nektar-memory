@@ -80,5 +80,9 @@ jobs:
           set -euo pipefail
           cd dist-all
           sha256sum nektar-memory-* > SHA256SUMS
-          gh release create "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS --latest --title "nektar-memory ${GITHUB_REF_NAME}" --generate-notes || \
-          (gh release upload "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS --clobber && gh release edit "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" --latest)
+          REL_FLAGS=(--latest)
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            REL_FLAGS=(--prerelease --latest=false)
+          fi
+          gh release create "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS "${REL_FLAGS[@]}" --title "nektar-memory ${GITHUB_REF_NAME}" --generate-notes || \
+          (gh release upload "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" nektar-memory-* SHA256SUMS --clobber && gh release edit "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" "${REL_FLAGS[@]}")

@@ -96,17 +96,19 @@ func (a *App) recallHybridFastPath(
 		ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
 	}
 	branchNorm := strings.TrimSpace(opts.Branch)
-	useFTSFastPath := (branchNorm == "" || branchNorm == "main") && !opts.IncludeLocked
-	if !useFTSFastPath {
+	if branchNorm == "" {
+		branchNorm = "main"
+	}
+	if opts.IncludeLocked {
 		return nil, false
 	}
 
 	branchFilters := make(map[string]branchMainFilter, len(allowedSpaces))
-	getMainFilter := func(sh string) branchMainFilter {
+	getBranchFilter := func(sh string) branchMainFilter {
 		if bf, ok := branchFilters[sh]; ok {
 			return bf
 		}
-		blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, "main")
+		blobs, pathSHA, anc, hasTree, _ := a.Engine.ActiveBranchFilter(ctx, sh, branchNorm)
 		sup := a.Engine.CollectSupersededSeqs(sh)
 		bf := branchMainFilter{blobs: blobs, pathSHA: pathSHA, ancestrySeqs: anc, superseded: sup, hasTree: hasTree}
 		branchFilters[sh] = bf
@@ -127,7 +129,7 @@ func (a *App) recallHybridFastPath(
 			continue
 		}
 		seen[key] = true
-		if frag, ok := a.tryOpenFastPathHit(ctx, h, opts, principal, getMainFilter(h.Shard)); ok {
+		if frag, ok := a.tryOpenFastPathHit(ctx, h, opts, principal, getBranchFilter(h.Shard)); ok {
 			fastResults = append(fastResults, frag)
 		}
 	}

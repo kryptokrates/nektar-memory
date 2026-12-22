@@ -318,10 +318,7 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 		}
 	}
 
-	// Fast path: when querying keywords on the active head (no commit time-travel and not an owner
-	// searching Locked L80 vault notes which are intentionally excluded from FTS5), use SQLite FTS5
-	// to locate exact candidate (shard, seq) hits in <1ms and decrypt ONLY those candidates instead
-	// of linearly decrypting every CLKA envelope in the Space.
+	// Fast path: SQLite FTS5 + 3-signal RRF locates candidate (shard, seq) hits in <1ms (excluding Locked L80).
 	allowedSpaces := make(map[string]bool, len(spaces))
 	for _, sh := range spaces {
 		allowedSpaces[sh] = true
@@ -430,10 +427,12 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	if err := a.harvestInlineDoorsOnRemember(ctx, &in); err != nil {
 		return nil, err
 	}
+	autoSup := a.attachAutoSupersessionEdges(ctx, clientID, &in)
 	res, err := a.Engine.Remember(ctx, in)
 	if err != nil {
 		return nil, err
 	}
+	a.pruneSupersededFromIndex(ctx, res.Shard, autoSup)
 	a.autoSyncRememberedNoteToJudge(ctx, in, res)
 	a.recordRememberedEpistemicBasis(ctx, clientID, in, res)
 	if client := strings.TrimSpace(clientID); client != "" {

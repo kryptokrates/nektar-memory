@@ -178,7 +178,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/brain/confirm-exclude", s.handleBrainConfirmExclude)
 	s.mux.HandleFunc("POST /v1/brain/consolidate", s.handleBrainConsolidate)
 
-	// Cryptographic Doors (bsecret:// + borg + 256-bit SMT + Robot Judge JIT Gate) & RFC 6962 L80 blogs summaries
+	// Cryptographic Doors & L80 blogs summaries
 	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
 	s.mux.HandleFunc("POST /v1/doors/{space}/import", s.handleDoorsImport)
 	s.mux.HandleFunc("POST /v1/doors/{space}/harvest", s.handleDoorsHarvest)
@@ -190,6 +190,7 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
 	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
+	s.registerSyncAndHygieneRoutes()
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
