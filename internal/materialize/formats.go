@@ -338,7 +338,7 @@ func renderPlainTextArtifacts(space, filterClean string, spineDocs []renderedArt
 
 func renderLLMsTxtBundle(space string, spineDocs []renderedArtifact, notes []freeNote) []renderedArtifact {
 	var idx, full strings.Builder
-	fmt.Fprintf(&idx, "# %s — Verified Nektar Memory\n\n> Deterministic read-only memory export from Nektar (`%s`). Locked Level-80 secrets are redacted.\n\n", space, space)
+	fmt.Fprintf(&idx, "# %s — Verified Nektar Memory\n\n> Deterministic read-only memory export from Nektar (`%s`). Locked Vault secrets are redacted.\n\n", space, space)
 	fmt.Fprintf(&full, "# %s — Verified Nektar Memory (Full Context)\n\n", space)
 
 	if len(spineDocs) > 0 {

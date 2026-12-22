@@ -12,8 +12,8 @@
   "skills": ["./skills/nektar-memory"],
   "hooks": "./.claude-plugin/hooks/hooks.json",
   "mcpServers": {
-    "nektar": {
-      "command": "nektar",
+    "nektar-memory": {
+      "command": "nektar-memory",
       "args": ["mcp"]
     }
   }

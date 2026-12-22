@@ -88,21 +88,27 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Limit           int    `json:"limit,omitempty"`
 		IncludeGraph    bool   `json:"includeGraph,omitempty" jsonschema:"Include 1-hop [[wikilinks]]"`
 		IncludeSessions bool   `json:"includeSessions,omitempty"`
+		ExcludeStale    bool   `json:"excludeStale,omitempty" jsonschema:"Omit notes whose cited repo files were deleted"`
+		SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty" jsonschema:"Opt out of automatic <2ms code-drift warning banners"`
+		CWD             string `json:"cwd,omitempty" jsonschema:"Optional workspace directory for <2ms freshness checks"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Search saved Markdown notes across Spaces (with optional [[wikilink]] graph).",
+		Description: "Search saved Markdown notes across Spaces (with automatic <2ms code-drift checks and optional [[wikilink]] graph).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		items, err := app.Recall(ctx, service.RecallOptions{
 			ClientID:             clientID,
 			Space:                args.Memory,
 			Query:                args.Query,
+			CWD:                  args.CWD,
 			Branch:               args.Branch,
 			AtCommit:             args.AtCommit,
 			Limit:                args.Limit,
 			AllowUnanchoredDraft: true,
 			IncludeGraph:         args.IncludeGraph,
 			IncludeSessions:      args.IncludeSessions,
+			ExcludeStale:         args.ExcludeStale,
+			SkipDriftCheck:       args.SkipDriftCheck,
 		})
 		if err != nil {
 			return nil, nil, err

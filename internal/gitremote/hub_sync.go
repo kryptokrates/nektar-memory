@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -296,8 +297,15 @@ func mintGitRemoteCarrierBEEF(ctx context.Context, app *service.App, payloadByte
 			return nil, fmt.Errorf("%w: %w", errLiveCarrierUnfunded, bErr)
 		}
 		if app.Port.WalletMode() != "client" {
+			// Persist write-ahead pending carrier txid before broadcasting so crash recovery can track spend.
+			if app.DB != nil {
+				_ = app.DB.SetKV("gitremote_pending_carrier:"+ftx.TxID().String(), strconv.FormatInt(time.Now().Unix(), 10))
+			}
 			if _, brErr := app.Port.Broadcast(ctx, ftx, fee, spend); brErr != nil {
 				return nil, fmt.Errorf("gitremote: broadcast nk\\x02 funding tx: %w", brErr)
+			}
+			if app.DB != nil {
+				_ = app.DB.DeleteKV("gitremote_pending_carrier:" + ftx.TxID().String())
 			}
 		}
 		fundTx = ftx

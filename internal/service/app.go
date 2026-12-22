@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/backup"
@@ -60,8 +61,9 @@ type App struct {
 	Judge     *judgebridge.Client
 	Backup    *backup.Manager
 	Discovery *discovery.Service
-	Bus       *eventbus.Bus
-	Objects   bstack.ObjectStore
+	Bus        *eventbus.Bus
+	Objects    bstack.ObjectStore
+	stopAnchor func()
 }
 
 // Open initializes a complete standalone nektar-memory App backed by nektar-core.
@@ -183,6 +185,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	app.Engine = eng
+	if netName != "memory" {
+		app.stopAnchor = eng.StartBackgroundAnchoring(ctx, 20*time.Second)
+	}
 
 	const judgePolicyGateKVKey = "judge_policy_gate_v1"
 	reqGate := cfg.RequireJudgeGate
@@ -248,6 +253,9 @@ func (a *App) Close() error {
 	if a == nil {
 		return nil
 	}
+	if a.stopAnchor != nil {
+		a.stopAnchor()
+	}
 	if a.Backup != nil {
 		a.Backup.Stop()
 	}
@@ -280,6 +288,7 @@ type RecallOptions struct {
 	IncludeDiscarded     bool     `json:"includeDiscarded,omitempty"`
 	ExcludeStale         bool     `json:"excludeStale,omitempty"`
 	AnnotateDrift        bool     `json:"annotateDrift,omitempty"`
+	SkipDriftCheck       bool     `json:"skipDriftCheck,omitempty"`
 	OwnerView            bool     `json:"ownerView,omitempty"`
 }
 
@@ -802,7 +811,7 @@ func (a *App) ImportSource(ctx context.Context, sourcePath, space string, dryRun
 				cands[i].Space = strings.TrimSpace(space)
 			}
 		}
-		return importer.CommitCandidates(ctx, a.Engine, format, cands, sources, dryRun)
+		return importer.CommitCandidates(ctx, appImportStore{app: a, source: string(format)}, format, cands, sources, dryRun)
 	}
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
@@ -814,5 +823,18 @@ func (a *App) ImportSource(ctx context.Context, sourcePath, space string, dryRun
 	} else {
 		cands = importer.ParsePlainTextNotesWithSource(string(raw), targetSpace, "file:"+filepath.Base(sourcePath))
 	}
-	return importer.CommitCandidates(ctx, a.Engine, importer.FormatText, cands, []string{sourcePath}, dryRun)
+	return importer.CommitCandidates(ctx, appImportStore{app: a, source: "file"}, importer.FormatText, cands, []string{sourcePath}, dryRun)
+}
+
+type appImportStore struct {
+	app    *App
+	source string
+}
+
+func (s appImportStore) Recall(ctx context.Context, in memengine.RecallInput) ([]memengine.RecalledFragment, error) {
+	return s.app.Engine.Recall(ctx, in)
+}
+
+func (s appImportStore) Remember(ctx context.Context, in memengine.RememberInput) (*memengine.RememberResult, error) {
+	return s.app.Remember(ctx, "import:"+s.source, in)
 }

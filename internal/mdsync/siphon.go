@@ -122,6 +122,19 @@ func ParseMarkdownPlan(relPath string, src []byte) ParsedPlan {
 				SectionPath: cleanRel + "#document",
 				Plaintext:   body,
 			})
+		} else if body != "" {
+			// Still siphon any plaintext appended BELOW the [!LOCKED] stub blockquote.
+			if trailStart := findTrailingPlaintextAfterLockedStub(normSrc, fmEnd, blockquotes); trailStart >= fmEnd && trailStart < len(normSrc) {
+				if trail := strings.TrimSpace(string(normSrc[trailStart:])); trail != "" {
+					plan.OnlyMeBlocks = append(plan.OnlyMeBlocks, OnlyMeBlock{
+						StartByte:   trailStart,
+						EndByte:     len(normSrc),
+						SectionSlug: "document",
+						SectionPath: cleanRel + "#document",
+						Plaintext:   trail,
+					})
+				}
+			}
 		}
 		extractLockedStubsFromBlockquotes(normSrc, blockquotes, headings, &plan)
 		return plan
@@ -166,6 +179,22 @@ func detectFrontmatterEndByte(src []byte) int {
 		return 4 + idx + 5
 	}
 	return 0
+}
+
+func findTrailingPlaintextAfterLockedStub(src []byte, fmEnd int, bqs []byteSpan) int {
+	lastEnd := fmEnd
+	for _, bq := range bqs {
+		if bq.start < fmEnd {
+			continue
+		}
+		if bq.end > lastEnd {
+			lastEnd = bq.end
+		}
+	}
+	if lastEnd <= fmEnd || lastEnd >= len(src) {
+		return -1
+	}
+	return lastEnd
 }
 
 func walkPlanAST(src []byte, doc ast.Node) ([]rawHeadingSpan, []byteSpan, []byteSpan) {

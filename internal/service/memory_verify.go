@@ -113,7 +113,8 @@ func (a *App) applyRecallFreshnessPolicy(
 	if strings.TrimSpace(opts.CWD) != "" && strings.TrimSpace(opts.Space) != "" && opts.Space != memengine.PersonalSpace {
 		_ = a.Index.BindSpaceRepoRoot(ctx, opts.Space, opts.CWD)
 	}
-	if !opts.ExcludeStale && !opts.AnnotateDrift {
+	annotateDrift := opts.AnnotateDrift || !opts.SkipDriftCheck
+	if !opts.ExcludeStale && !annotateDrift {
 		return items
 	}
 	out := make([]memengine.RecalledFragment, 0, len(items))
@@ -138,7 +139,7 @@ func (a *App) decorateRecalledItemFreshness(
 	if opts.ExcludeStale && fr.Status == memindex.FreshnessStale {
 		return it, false
 	}
-	if opts.AnnotateDrift {
+	if opts.AnnotateDrift || !opts.SkipDriftCheck {
 		banner := memindex.FormatDriftWarningBanner(fr)
 		if banner != "" && !strings.HasPrefix(strings.TrimSpace(it.Text), "[⚠") {
 			it.Text = banner + it.Text

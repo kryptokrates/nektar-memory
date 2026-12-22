@@ -141,12 +141,31 @@ func AttachILangTightenAttrs(req *AdjudicateRequest, mdBytes []byte) {
 
 // AdjudicateResponse captures the deterministic Robot Judge verdict (PROVEN | DENIED | UNPROVABLE).
 type AdjudicateResponse struct {
-	Verdict      string `json:"verdict"`
-	ReceiptToken string `json:"receiptToken,omitempty"`
-	ProofToken   string `json:"proofToken,omitempty"`
-	VerifyURL    string `json:"verifyUrl,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	TruthNote    string `json:"truthNote,omitempty"`
+	Verdict        string                    `json:"verdict"`
+	ReceiptToken   string                    `json:"receiptToken,omitempty"`
+	ProofToken     string                    `json:"proofToken,omitempty"`
+	VerifyURL      string                    `json:"verifyUrl,omitempty"`
+	Reason         string                    `json:"reason,omitempty"`
+	DenialSource   string                    `json:"denialSource,omitempty"`
+	DiagnosticHint string                    `json:"diagnosticHint,omitempty"`
+	EscalationID   string                    `json:"escalationId,omitempty"`
+	TruthNote      string                    `json:"truthNote,omitempty"`
+	Failure        *core.FailurePresentation `json:"failure,omitempty"`
+}
+
+func (c *Client) snapshotTransport() (baseURL, bearer string, authCli *authhttp.AuthFetch, hc *http.Client, polShard string, gate bool) {
+	if c == nil {
+		return "", "", nil, nil, "", false
+	}
+	baseURL = c.resolveActiveBaseURL()
+	c.mu.RLock()
+	bearer = c.bearerToken
+	authCli = c.authClient
+	hc = c.httpClient
+	polShard = c.policyShard
+	gate = c.requirePolicyGate
+	c.mu.RUnlock()
+	return baseURL, bearer, authCli, hc, polShard, gate
 }
 
 // Client speaks BRC-104 authenticated HTTP to an optional nektar Robot Judge sidecar.
@@ -459,14 +478,11 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 	if c == nil {
 		return nil, nil
 	}
-	c.mu.RLock()
-	gateEnabled := c.requirePolicyGate
-	polShard := c.policyShard
-	c.mu.RUnlock()
+	base, _, _, _, polShard, gateEnabled := c.snapshotTransport()
 	if !gateEnabled {
 		return nil, nil
 	}
-	if c.baseURL == "" {
+	if base == "" {
 		return nil, errors.New("judgebridge: policy gate enabled but nektar Judge URL is not configured (fail-closed)")
 	}
 	pred := "allow_" + sanitizeAtomIdent(op)
@@ -500,7 +516,8 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 	}
 	// If GET /v1/verify/{token} reports insufficient clearance for a classified Tier-25/Tier-80
 	// receipt and an owner bearer token is available, upgrade to authenticated POST /v1/tools/verify.
-	if okVal, _ := out["ok"].(bool); !okVal && c.bearerToken != "" {
+	_, bearer, _, _, _, _ := c.snapshotTransport()
+	if okVal, _ := out["ok"].(bool); !okVal && bearer != "" {
 		reason, _ := out["reason"].(string)
 		if strings.Contains(strings.ToLower(reason), "clearance") {
 			var authOut map[string]any
@@ -515,8 +532,13 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 // StepAutomaton invokes nektar's opt-in L1 Rúnar NektarAutomaton step endpoint (POST /v1/automaton/step)
 // when an operator binds handoff/CURRENT.md milestones to a funded on-chain DFA covenant.
 func (c *Client) StepAutomaton(ctx context.Context, automatonID, symbol, commitHash string) (string, error) {
-	if c == nil || c.baseURL == "" {
+	base, _, _, _, polShard, _ := c.snapshotTransport()
+	if c == nil || base == "" {
 		return "", errors.New("judgebridge: nektar Judge URL not configured")
+	}
+	cleanSym := strings.TrimSpace(symbol)
+	if !strings.HasPrefix(cleanSym, "PROVEN:") && !strings.HasPrefix(cleanSym, "DENIED:") {
+		cleanSym = "PROVEN:" + cleanSym
 	}
 	var res struct {
 		TxID  string `json:"txid"`
@@ -526,7 +548,8 @@ func (c *Client) StepAutomaton(ctx context.Context, automatonID, symbol, commitH
 	}
 	body := map[string]any{
 		"id":         strings.TrimSpace(automatonID),
-		"symbol":     strings.TrimSpace(symbol),
+		"symbol":     cleanSym,
+		"shard":      polShard,
 		"commitHash": strings.TrimSpace(commitHash),
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/automaton/step", body, &res); err != nil {
@@ -583,20 +606,21 @@ type DoorAdjudicateResponse struct {
 // AdjudicateDoorUnlock calls POST /v1/doors/adjudicate on the Robot Judge (fail-closed on network/HTTP error;
 // decodes structured `DENIED` 403 and `ESCALATED_PENDING_APPROVAL` 202 payloads cleanly).
 func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateRequest) (*DoorAdjudicateResponse, error) {
-	if c == nil || c.baseURL == "" {
+	base, bearer, authCli, hc, polShard, _ := c.snapshotTransport()
+	if c == nil || base == "" {
 		return nil, errors.New("judgebridge: nektar Robot Judge URL is not configured — door unlock requires active Robot Judge (fail-closed)")
 	}
 	if strings.TrimSpace(req.Shard) == "" {
-		req.Shard = c.PolicyShard()
+		req.Shard = polShard
 	}
 	bodyBytes, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
-	fullURL := c.baseURL + "/v1/doors/adjudicate"
+	fullURL := base + "/v1/doors/adjudicate"
 	var resp *http.Response
-	if c.authClient != nil && c.bearerToken == "" {
-		resp, err = c.authClient.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
+	if authCli != nil && bearer == "" {
+		resp, err = authCli.Fetch(ctx, fullURL, &authhttp.SimplifiedFetchRequestOptions{
 			Method:  http.MethodPost,
 			Headers: map[string]string{"Content-Type": "application/json"},
 			Body:    bodyBytes,
@@ -607,10 +631,10 @@ func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateReq
 			return nil, rErr
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
-		if c.bearerToken != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+c.bearerToken)
+		if bearer != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+bearer)
 		}
-		resp, err = c.httpClient.Do(httpReq)
+		resp, err = hc.Do(httpReq)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("judgebridge: POST /v1/doors/adjudicate unreachable (fail-closed): %w", err)
@@ -648,7 +672,8 @@ func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateReq
 // AdvanceDoorHandoffSeq monotonically ratchets the Robot Judge's anti-replay `handoff_seq` floor
 // (and pins `ownerPubHex` on operator-authenticated calls when not yet pinned).
 func (c *Client) AdvanceDoorHandoffSeq(ctx context.Context, space string, minSeq uint64, ownerPubHex string) error {
-	if c == nil || c.baseURL == "" {
+	base, _, _, _, _, _ := c.snapshotTransport()
+	if c == nil || base == "" {
 		return nil
 	}
 	return c.doJSON(ctx, http.MethodPost, "/v1/doors/handoff-seq/advance", map[string]any{

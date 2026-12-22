@@ -77,7 +77,11 @@ func (a *App) AdvanceHandoffSeqFloor(ctx context.Context, space string, minSeq u
 	}
 	if a.Judge != nil && a.Judge.Configured() {
 		ownerPub := a.OwnerProvenancePubHex(ctx)
-		_ = a.Judge.AdvanceDoorHandoffSeq(ctx, normSpaceKey(space), next, ownerPub)
+		if jErr := a.Judge.AdvanceDoorHandoffSeq(ctx, normSpaceKey(space), next, ownerPub); jErr != nil {
+			_ = a.DB.SetKV("judge_handoff_seq_pending:"+normSpaceKey(space), strconv.FormatUint(next, 10))
+		} else {
+			_ = a.DB.DeleteKV("judge_handoff_seq_pending:" + normSpaceKey(space))
+		}
 	}
 	return next, nil
 }

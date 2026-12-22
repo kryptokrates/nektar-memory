@@ -72,6 +72,7 @@ type Backend interface {
 // InProcessBackend executes hook operations directly against an in-memory/local *memory.Service.
 type InProcessBackend struct {
 	Mem            *memory.Service
+	RememberNote   func(ctx context.Context, clientID string, in memory.RememberInput) (*memory.RememberResult, error)
 	Index          *memindex.Index
 	Grace          *extract.GraceQueue
 	PolicyLookup   func(clientID string) (paused bool, guardSecrets bool, allowSpace func(string) bool)
@@ -207,7 +208,7 @@ func (b *InProcessBackend) SaveDirectives(ctx context.Context, clientID, session
 			}
 			captureID = ent.ID
 		}
-		res, err := b.Mem.Remember(ctx, memory.RememberInput{
+		res, err := b.rememberNote(ctx, "hook:"+clientID, memory.RememberInput{
 			Shard:          d.Space,
 			Text:           d.QuarantinedText(),
 			Class:          d.Class,

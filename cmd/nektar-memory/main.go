@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/mattn/go-isatty"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -108,9 +109,9 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.StringVar(&g.walletMode, "wallet", os.Getenv("NEKTAR_WALLET"), "Wallet custody mode: embedded (default) | client (BSV Desktop)")
 	fs.StringVar(&g.addr, "addr", "", "HTTP listen address (default 127.0.0.1:18422 main / :18432 testnet)")
 	fs.StringVar(&g.addr, "listen", "", "Alias for -addr")
-	fs.StringVar(&g.judgeURL, "judge-url", "", "Optional co-located/remote nektar Robot Judge URL (e.g. http://127.0.0.1:18420)")
-	fs.StringVar(&g.judgeBearerToken, "judge-token", "", "Optional bearer token for local nektar Judge")
-	fs.BoolVar(&g.requireJudgeGate, "require-judge-gate", false, "Require nektar Robot Judge PROVEN verdict before unsealing [!LOCKED] blocks or private exports")
+	fs.StringVar(&g.judgeURL, "judge-url", "", "Optional co-located/remote Nektar Immune System URL (e.g. http://127.0.0.1:18420)")
+	fs.StringVar(&g.judgeBearerToken, "judge-token", "", "Optional bearer token for local Nektar engine")
+	fs.BoolVar(&g.requireJudgeGate, "require-judge-gate", false, "Require Nektar Immune System PROVEN verdict before unsealing [!LOCKED] blocks or private exports")
 	fs.StringVar(&g.judgePolicyShard, "judge-policy-shard", "governance", "Law Book shard queried by policy gates")
 }
 
@@ -230,6 +231,31 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	cfg := g.appConfig()
+	if !cfg.InMemory {
+		lockDir := strings.TrimSpace(cfg.DataDir)
+		if lockDir == "" {
+			home, _ := os.UserHomeDir()
+			sub := "main"
+			if g.testnet {
+				sub = "test"
+			}
+			lockDir = filepath.Join(home, ".nektar-memory", sub)
+		}
+		if err := os.MkdirAll(lockDir, 0o700); err != nil {
+			return fmt.Errorf("mkdir data dir: %w", err)
+		}
+		instLock := flock.New(filepath.Join(lockDir, "instance.lock"))
+		locked, lErr := instLock.TryLock()
+		if lErr != nil {
+			return fmt.Errorf("acquire instance lock (%s): %w", instLock.Path(), lErr)
+		}
+		if !locked {
+			return fmt.Errorf("another nektar-memory daemon already holds %s (stop it first or pass -data-dir)", instLock.Path())
+		}
+		defer func() { _ = instLock.Unlock() }()
+	}
+
 	app, err := openApp(ctx, g)
 	if err != nil {
 		return err
@@ -243,15 +269,19 @@ func cmdServe(args []string) error {
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
 	fmt.Fprintf(os.Stderr, "nektar-memory %s listening on http://%s (network=%s dataDir=%s)\n", version, addr, app.Network, app.DataDir)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	listenErr := httpSrv.ListenAndServe()
+	<-shutdownDone // guarantee in-flight HTTP handlers finish before defer app.Close()
+	if listenErr != nil && !errors.Is(listenErr, http.ErrServerClosed) {
+		return listenErr
 	}
 	return nil
 }
@@ -296,7 +326,7 @@ func cmdRemember(args []string) error {
 	fs.StringVar(&msg, "message", "", "Commit message")
 	fs.StringVar(&text, "text", "", "Note text")
 	fs.BoolVar(&public, "public", false, "Store unencrypted public note")
-	fs.BoolVar(&locked, "locked", false, "Seal at Locked L80 tier")
+	fs.BoolVar(&locked, "locked", false, "Seal in Locked Vault")
 	fs.BoolVar(&anchor, "anchor", false, "Anchor immediately on BSV")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -342,7 +372,7 @@ func cmdRecall(args []string) error {
 	fs.StringVar(&atCommit, "at", "", "Time-travel commit hash or tag")
 	fs.StringVar(&query, "query", "", "Search query")
 	fs.IntVar(&limit, "limit", 12, "Max results")
-	fs.BoolVar(&includeLocked, "locked", false, "Include Locked L80 notes (owner clearance)")
+	fs.BoolVar(&includeLocked, "locked", false, "Include Locked Vault notes (owner clearance)")
 	fs.BoolVar(&includeGraph, "graph", false, "Expand top matches by 1-hop [[wikilink]] and backlink neighbors")
 	fs.BoolVar(&includeSessions, "sessions", false, "Include matching auto-captured coding-session capsules")
 	if err := fs.Parse(args); err != nil {

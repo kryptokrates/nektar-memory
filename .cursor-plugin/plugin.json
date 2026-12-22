@@ -13,8 +13,8 @@
   "rules": ["./.cursor-plugin/rules/nektar-memory.mdc"],
   "hooks": "./.cursor-plugin/hooks/hooks.json",
   "mcpServers": {
-    "nektar": {
-      "command": "nektar",
+    "nektar-memory": {
+      "command": "nektar-memory",
       "args": ["mcp"]
     }
   }

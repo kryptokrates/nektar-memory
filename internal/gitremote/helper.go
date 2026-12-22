@@ -273,10 +273,11 @@ func handleExport(ctx context.Context, app *service.App, target *RemoteTarget, r
 				blobMark = m
 			}
 		case strings.HasPrefix(trimmed, "data "):
+			const maxFastExportBlobBytes = 32 << 20 // 32 MiB cap preventing OOM DoS
 			nStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "data "))
 			n, pErr := strconv.Atoi(nStr)
-			if pErr != nil || n < 0 {
-				return fmt.Errorf("gitremote: invalid fast-export data length %q", nStr)
+			if pErr != nil || n < 0 || n > maxFastExportBlobBytes {
+				return fmt.Errorf("gitremote: invalid or oversized fast-export data length %q (max %d)", nStr, maxFastExportBlobBytes)
 			}
 			buf := make([]byte, n)
 			if _, rErr := io.ReadFull(r, buf); rErr != nil {

@@ -90,7 +90,13 @@ func NormalizeCandidate(c CandidateNote) (CandidateNote, bool) {
 	return c, true
 }
 
-func loadExistingDedupKeys(ctx context.Context, mem *memory.Service, spaces []string) map[string]bool {
+// Store abstracts Space dedup lookup and note commits (*memory.Service or App-backed policy/lock-siphon writer).
+type Store interface {
+	Recall(ctx context.Context, in memory.RecallInput) ([]memory.RecalledFragment, error)
+	Remember(ctx context.Context, in memory.RememberInput) (*memory.RememberResult, error)
+}
+
+func loadExistingDedupKeys(ctx context.Context, mem Store, spaces []string) map[string]bool {
 	seen := make(map[string]bool)
 	if mem == nil {
 		return seen
@@ -116,7 +122,7 @@ func loadExistingDedupKeys(ctx context.Context, mem *memory.Service, spaces []st
 
 // CommitCandidates deduplicates candidates both within the batch and against existing Space notes
 // (`0` new commits on repeat runs), optionally committing them grouped by Space when dryRun == false.
-func CommitCandidates(ctx context.Context, mem *memory.Service, format Format, rawCandidates []CandidateNote, sources []string, dryRun bool) (*ImportReport, error) {
+func CommitCandidates(ctx context.Context, mem Store, format Format, rawCandidates []CandidateNote, sources []string, dryRun bool) (*ImportReport, error) {
 	rep := &ImportReport{
 		Format:  format,
 		DryRun:  dryRun,

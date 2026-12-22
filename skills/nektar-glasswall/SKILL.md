@@ -4,8 +4,8 @@ description: >
   Bridge iLang v5.0 MODULE::MEMORY and Mem-Forever Markdown brains across the
   Nektar Glass Wall (RFC-007): 100% offline MIT iLang tools, CLKA v3 encrypted
   Git sync via git-remote-nektar (nektar://), bsecret+borg cryptographic doors,
-  L80 blogs audit streams, Cryptographic Selective Forgetting, and tighten-only
-  Robot Judge + 2-of-2 BSV Spend Vault enforcement.
+  Locked Vault audit streams, Cryptographic Selective Forgetting, and tighten-only
+  Nektar Immune System + 2-of-2 BSV Spend Vault enforcement.
 ---
 
 # Nektar Glass Wall Skill (`RFC-007` — `ilang` × `nektar-memory` × `nektar` v0.5.5)
@@ -35,7 +35,7 @@ Use this skill when operating an AI agent (Hermes, Claude Code, Cursor, Codex, A
 - **Zero Second-Copy Drift ($M \cap \operatorname{live}(S) = \varnothing$):** Never store file paths, function behavior, or live server state that `HEAD` or a live tool can read directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
 - **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into `> [!LOCKED]` stubs and withholds `L80` `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
 
-## 4. Tighten-Only Safety Boundary (`nektar` Robot Judge)
+## 4. Tighten-Only Safety Boundary (`nektar` Immune System)
 - High-stakes actions (shell execution, credential paths, API calls, BSV spends) cross into **`nektar` v0.5.5** (`adjudicate`, `nektar gate`, 2-of-2 BSV Spend Vaults).
 - `::JUDGE{v5.0}` vectors are deterministically recomputed via `f_v5(V)` in pure Go; restrictive modes (`M5`/`M6`/`M7`/`M8`) may **only tighten** (block or trigger Console `ESCALATE`), while `M1` can **never** bypass a Mangle rule, L0 prohibition, or BRC-181 spend limit.
 - Never fabricate a `nektarr1.*` receipt token or omit `UNPROVABLE` epistemic silence.

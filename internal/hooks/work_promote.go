@@ -34,6 +34,13 @@ type AutoPromoteSummary struct {
 	ProofCardPath string `json:"proofCardPath,omitempty"`
 }
 
+func (b *InProcessBackend) rememberNote(ctx context.Context, clientID string, in memory.RememberInput) (*memory.RememberResult, error) {
+	if b.RememberNote != nil {
+		return b.RememberNote(ctx, clientID, in)
+	}
+	return b.Mem.Remember(ctx, in)
+}
+
 // WorkAutoPromoter is implemented by hook backends that automatically promote verified agent work
 // into durable, reusable Space memories without requiring manual user "save" prompts.
 type WorkAutoPromoter interface {
@@ -193,7 +200,7 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 		}
 	}
 
-	rem, err := b.Mem.Remember(ctx, memory.RememberInput{
+	rem, err := b.rememberNote(ctx, "hook:"+clientID, memory.RememberInput{
 		Shard:         cap.Space,
 		Branch:        "main",
 		Path:          relPath,

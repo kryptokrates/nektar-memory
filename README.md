@@ -1,11 +1,11 @@
 # nektar-memory
 
-**Automatic, verified fragment memory for your AI coding agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
+**One shared, drift-free Brain for your AI agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
 
-Works quietly behind **Claude Code, Cursor, Codex, OpenBot, Hermes, and Gemini** so you never have to say *"please remember this"* again.  
+Works quietly behind **Hermes, OpenClaw, Claude Code, Cursor, Codex, and Gemini** so your 24/7 assistants and daytime coding tools share one encrypted local memory — never isolated text files that drift or leak secrets.  
 No cloud database. No account. No wallet required.
 
-> **Want memory + hard AI safety rules in one installer?**  
+> **Want the full shared Brain + Immune System + BSV Brain-Pack Exchange in one installer?**  
 > Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (it includes `nektar-memory` automatically). Use this repo directly if you only want the lightweight memory engine.
 
 <p align="center">
@@ -76,7 +76,7 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 ## Privacy & Honesty Promise
 
 > [!IMPORTANT]
-> - **Fragments first, universal views on demand:** Encrypted local fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`); `> [!LOCK]` / `[LOCK]` secrets stay encrypted at Level 80 on your device.
+> - **Fragments first, universal views on demand:** Encrypted local fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`). Three plain-English Access Zones keep data safe: **`Public`** (safe to share), **`Working Memory`** (private notes for your connected local agents), and **`Locked Vault`** (`> [!LOCK]` / `[LOCK]` secrets hidden from search, chat bots, and exports).
 > - **What a Proof Card proves:** It proves that agent work and cited records were **saved, ran in order, and were not altered afterward** — never that an external statement is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
 
 ---
@@ -85,7 +85,7 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 <summary><strong>For Developers &amp; Auditors: Technical Architecture &amp; Tests</strong></summary>
 
 - **Zero-CGO Pure Go (`nektar-core`):** Shares SQLite FTS5 storage, Git-DAG (`memrepo`), `CLKA v3` GGM encryption, embedded `BRC-100` wallet custody, 0-sat multi-hub timestamping (`overlay.nektar.run` → `overlay2.nektar.run`), and offline `.zip` verification with [`nektar`](https://github.com/kryptokrates/nektar).
-- **Strictly lightweight:** Zero `mangle-go`, zero UI assets, and zero LLM SDK imports inside the binary (enforced by `arch_test.go`).
+- **Strictly lightweight:** Zero `mangle-go` and zero LLM SDK imports inside the binary (enforced by `arch_test.go`; includes lightweight embedded `ui_dist` local dashboard).
 - **Release notes:** See [CHANGELOG.md](CHANGELOG.md).
 - **Verify locally:**
   ```sh

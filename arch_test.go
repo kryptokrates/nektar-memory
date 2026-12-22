@@ -148,6 +148,9 @@ func TestArchDRYAndPurityBoundaries(t *testing.T) {
 			if ok && (id.Name == "ec" || id.Name == "dsecp") && forbiddenKeySel[sel.Sel.Name] {
 				t.Errorf("%s: raw %s.%s reference outside nektar-core key-custody packages", relPath, id.Name, sel.Sel.Name)
 			}
+			if ok && id.Name == "http" && sel.Sel.Name == "DefaultClient" && strings.HasPrefix(relPath, "internal/") {
+				t.Errorf("%s: forbidden http.DefaultClient in production package (use explicit timeout/SSRF-safe client)", relPath)
+			}
 			return true
 		})
 	})

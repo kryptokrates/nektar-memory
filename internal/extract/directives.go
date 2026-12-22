@@ -330,12 +330,18 @@ type PendingCaptureEntry struct {
 
 // GraceQueue manages the 5-minute pre-anchor Undo grace window and per-session <=5 cap for auto-captured directives.
 type GraceQueue struct {
-	mu          sync.Mutex
-	graceWindow time.Duration
-	entries     map[string]*PendingCaptureEntry // id -> entry
-	sessionSeen map[string]map[string]bool      // sessionID -> dedupKey -> true
-	sessionCnt  map[string]int                  // sessionID -> active+committed count
+	mu              sync.Mutex
+	graceWindow     time.Duration
+	entries         map[string]*PendingCaptureEntry // id -> entry
+	sessionSeen     map[string]map[string]bool      // sessionID -> dedupKey -> true
+	sessionCnt      map[string]int                  // sessionID -> active+committed count
+	sessionLastSeen map[string]time.Time            // sessionID -> last activity time
 }
+
+const (
+	maxGraceQueueSessions = 512
+	graceSessionTTL       = 24 * time.Hour
+)
 
 // NewGraceQueue creates a pre-anchor Undo grace queue (defaults to AutoCaptureUndoGraceWindow = 5m).
 func NewGraceQueue(window time.Duration) *GraceQueue {
@@ -343,10 +349,40 @@ func NewGraceQueue(window time.Duration) *GraceQueue {
 		window = AutoCaptureUndoGraceWindow
 	}
 	return &GraceQueue{
-		graceWindow: window,
-		entries:     make(map[string]*PendingCaptureEntry),
-		sessionSeen: make(map[string]map[string]bool),
-		sessionCnt:  make(map[string]int),
+		graceWindow:     window,
+		entries:         make(map[string]*PendingCaptureEntry),
+		sessionSeen:     make(map[string]map[string]bool),
+		sessionCnt:      make(map[string]int),
+		sessionLastSeen: make(map[string]time.Time),
+	}
+}
+
+func (q *GraceQueue) pruneExpiredSessionsLocked(now time.Time) {
+	if q.sessionLastSeen == nil {
+		q.sessionLastSeen = make(map[string]time.Time)
+	}
+	for sid, ts := range q.sessionLastSeen {
+		if now.Sub(ts) > graceSessionTTL {
+			delete(q.sessionLastSeen, sid)
+			delete(q.sessionSeen, sid)
+			delete(q.sessionCnt, sid)
+		}
+	}
+	for len(q.sessionLastSeen) >= maxGraceQueueSessions {
+		oldestID := ""
+		var oldestTime time.Time
+		for sid, ts := range q.sessionLastSeen {
+			if oldestID == "" || ts.Before(oldestTime) {
+				oldestID = sid
+				oldestTime = ts
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(q.sessionLastSeen, oldestID)
+		delete(q.sessionSeen, oldestID)
+		delete(q.sessionCnt, oldestID)
 	}
 }
 
@@ -356,9 +392,11 @@ func (q *GraceQueue) StageText(sessionID, rawText, projectSpace string) []Pendin
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	q.pruneExpiredSessionsLocked(time.Now())
 	if sessionID == "" {
 		sessionID = "default"
 	}
+	q.sessionLastSeen[sessionID] = time.Now()
 	rem := MaxAutoDirectivesPerSession - q.sessionCnt[sessionID]
 	if rem <= 0 {
 		return nil
@@ -399,9 +437,11 @@ func (q *GraceQueue) RegisterDirective(sessionID string, d ExtractedDirective) (
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	q.pruneExpiredSessionsLocked(time.Now())
 	if sessionID == "" {
 		sessionID = "default"
 	}
+	q.sessionLastSeen[sessionID] = time.Now()
 	if q.sessionCnt[sessionID] >= MaxAutoDirectivesPerSession {
 		return PendingCaptureEntry{}, false
 	}

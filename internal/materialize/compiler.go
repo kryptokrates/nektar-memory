@@ -446,6 +446,25 @@ func artifactDigestHex(b []byte, isBinary bool) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ReadManifestSpace reads `<outPath>/.nektar-materialize.json` (when present) and returns its
+// recorded Space name so re-materializing an Obsidian/Markdown folder without `-space` targets
+// the right Space regardless of the caller's current working directory.
+func ReadManifestSpace(outPath string) string {
+	clean := strings.TrimSpace(outPath)
+	if clean == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(clean, ManifestFileName)) //nolint:gosec // explicit materialize target directory
+	if err != nil {
+		return ""
+	}
+	var m diskManifest
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	return strings.TrimSpace(m.Space)
+}
+
 func loadDiskManifest(p, space string) diskManifest {
 	m := diskManifest{Schema: "nektar-materialize-manifest/v1", Space: space, Files: make(map[string]string)}
 	if raw, err := os.ReadFile(p); err == nil { //nolint:gosec // local materialize manifest in output root

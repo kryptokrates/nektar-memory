@@ -224,6 +224,8 @@ func ParseLedgerEnv(raw []byte) (map[string][]byte, error) {
 	return out, nil
 }
 
+var doorsHallMu sync.Mutex
+
 // Manager coordinates bsecret:// vault records and personal borg device halls inside nektar-memory.
 type Manager struct {
 	db     *store.DB
@@ -339,6 +341,8 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 		return nil, errors.New("doors: BRC-100 wallet interface unavailable")
 	}
 
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	keys := make([]string, 0, len(entries))
 	for k := range entries {
@@ -389,6 +393,8 @@ func (m *Manager) EnrollDevice(vault, devicePubHex, label string) (*HallState, e
 	if _, _, err := core.ParseStrictCompressedPubKey(pub); err != nil {
 		return nil, fmt.Errorf("doors: invalid device pubkey: %w", err)
 	}
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	st.Devices[pub] = DeviceRecord{
 		PubHex:    pub,
@@ -409,6 +415,8 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	if _, _, err := core.ParseStrictCompressedPubKey(pub); err != nil {
 		return nil, fmt.Errorf("doors: invalid device pubkey: %w", err)
 	}
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	st.Epoch++
 	rec := st.Devices[pub]
@@ -463,6 +471,8 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 	if w == nil {
 		return nil, errors.New("doors: BRC-100 wallet interface unavailable")
 	}
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(in.Vault)
 	valCopy := append([]byte(nil), in.Value...)
 	rec, sErr := bstack.PutBsecretVaultSecret(ctx, m.db, w, orgPub, st.Vault, name, valCopy)
@@ -511,6 +521,8 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 // VerifyMemberAndLookup checks active `borg` device membership + 256-bit SMT non-revocation and returns
 // the secret-free `DoorEntry` + `HallState` BEFORE contacting the Robot Judge (zero secret decryption yet!).
 func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*DoorEntry, *HallState, string, error) {
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	pub := strings.ToLower(strings.TrimSpace(callerPubHex))
 	if pub == "" {
@@ -534,6 +546,8 @@ func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*
 
 // RecordDoorVerified updates LastVerifiedAt for doorName after an operator terminal health check exits 0.
 func (m *Manager) RecordDoorVerified(vault, doorName string, verifiedAtUnix int64) error {
+	doorsHallMu.Lock()
+	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	normName := core.NormalizeDoorIdentifier(doorName)
 	de, ok := st.Doors[normName]

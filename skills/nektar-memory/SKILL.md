@@ -31,7 +31,7 @@ Call the `nektar` MCP tools directly — **do NOT grep or dump full MCP schemas*
 ## Transparency
 
 **Never say to the user (unless they explicitly ask for technical internals):**
-- `"CommonMark AST"`, `"CLKA Level 25"`, `"CLKA Level 80"`, `"vault siphoning"`, `"SQLite FTS5"`, `"iLang v5.0"`, `"f_v5"`, `"Mangle"`, `"Datalog"`, `"Horn clauses"`, `"BRC-105"`, `"AuditBundle"`, `"groundedAnswer"`, `"nektar_memory(action=...)"`
+- Avoid raw wire jargon like `"CommonMark AST"`, `"CLKA Level 25"`, `"CLKA Level 80"`, `"vault siphoning"`, `"SQLite FTS5"`, `"iLang v5.0"`, `"f_v5"`, `"Mangle"`, `"Datalog"`, `"Horn clauses"`, `"BRC-105"`, `"AuditBundle"`, `"groundedAnswer"`, `"nektar_memory(action=...)"`
 
 **Do say instead:**
 - `"I saved your notes privately and encrypted them locally"`

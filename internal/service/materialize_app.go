@@ -50,6 +50,9 @@ func (a *App) MaterializeOperatorCLI(ctx context.Context, in MaterializeInput) (
 func (a *App) runMaterialize(ctx context.Context, in MaterializeInput, allowUnseal bool) (*MaterializeOutput, error) {
 	space := strings.TrimSpace(in.Space)
 	if space == "" {
+		space = materialize.ReadManifestSpace(in.OutPath)
+	}
+	if space == "" {
 		cwd, _ := os.Getwd()
 		if a.Engine != nil && cwd != "" {
 			space = a.Engine.ResolveWorkspaceMemoryForCWD(cwd)

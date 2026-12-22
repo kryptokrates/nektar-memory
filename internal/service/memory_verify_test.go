@@ -185,15 +185,45 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 		t.Fatalf("expected workspace audit to flag drifted memory after ValidateToken removal, got %+v (err=%v)", wsRep2, err)
 	}
 
-	// Recall with AnnotateDrift prepends `[⚠ CODE-DRIFTED: ...]`.
+	// Default zero-value RecallOptions prepends `[⚠ CODE-DRIFTED: ...]` automatically (RC2 safe-by-default),
+	// while SkipDriftCheck: true opts out cleanly.
 	recalled, err := app.Recall(ctx, RecallOptions{
-		Space:         space,
-		Query:         "token expiry validation",
-		CWD:           repoDir,
-		AnnotateDrift: true,
+		Space: space,
+		Query: "token expiry validation",
+		CWD:   repoDir,
 	})
 	if err != nil || len(recalled) == 0 || !strings.Contains(recalled[0].Text, "CODE-DRIFTED") {
-		t.Fatalf("expected Recall with AnnotateDrift to prepend CODE-DRIFTED warning, got %+v (err=%v)", recalled, err)
+		t.Fatalf("expected default Recall to prepend CODE-DRIFTED warning automatically, got %+v (err=%v)", recalled, err)
+	}
+	recalledOptOut, err := app.Recall(ctx, RecallOptions{
+		Space:          space,
+		Query:          "token expiry validation",
+		CWD:            repoDir,
+		SkipDriftCheck: true,
+	})
+	if err != nil || len(recalledOptOut) == 0 || strings.Contains(recalledOptOut[0].Text, "CODE-DRIFTED") {
+		t.Fatalf("expected Recall with SkipDriftCheck=true to omit CODE-DRIFTED banner, got %+v (err=%v)", recalledOptOut, err)
+	}
+
+	// ImportSource chokepoint (RC1): importing a plain-text/chat note with inline `[LOCK]...[/LOCK]` must
+	// siphon the secret into the Locked Vault (wire tier 80) and keep plaintext out of Working Memory / FTS5.
+	secretLiteral := "ZXCVBNM_PHRASE_" + "99421"
+	importTxt := filepath.Join(t.TempDir(), "runbook.txt")
+	_ = os.WriteFile(importTxt, []byte("Rotate deploy keys weekly. [LOCK]"+secretLiteral+"[/LOCK]\n"), 0o600)
+	impRep, err := app.ImportSource(ctx, importTxt, "imported-ops", false)
+	if err != nil || impRep == nil || impRep.ImportedCount == 0 {
+		t.Fatalf("ImportSource failed: rep=%+v err=%v", impRep, err)
+	}
+	wmNotes, err := app.Recall(ctx, RecallOptions{Space: "imported-ops", Query: "Rotate deploy keys"})
+	if err != nil || len(wmNotes) == 0 {
+		t.Fatalf("expected Working Memory note from ImportSource, got %+v (err=%v)", wmNotes, err)
+	}
+	if strings.Contains(wmNotes[0].Text, secretLiteral) || !strings.Contains(wmNotes[0].Text, "{{NEKTAR_LOCK:") {
+		t.Fatalf("expected [!LOCK] secret siphoned out of imported Working Memory note, got %q", wmNotes[0].Text)
+	}
+	ftsLeak, err := app.Recall(ctx, RecallOptions{Space: "imported-ops", Query: secretLiteral})
+	if err != nil || len(ftsLeak) != 0 {
+		t.Fatalf("expected zero FTS5/Working Memory hits for siphoned secret, got %+v (err=%v)", ftsLeak, err)
 	}
 }
 

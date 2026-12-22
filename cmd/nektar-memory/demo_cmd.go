@@ -82,10 +82,11 @@ func cmdDemo(args []string) error {
 	defer func() { _ = app.Close() }()
 
 	backend := hooks.NewInProcessBackendWithIndex(app.Engine, app.Index, app.Grace)
+	backend.RememberNote = app.Remember
 	runner := hooks.NewRunner(backend)
 	space := backend.ResolveSpaceForCWD(repoDir)
 
-	// Seed one unrelated private note & one L80 secret to prove selective disclosure.
+	// Seed one unrelated Working Memory note & one Locked Vault secret to prove selective disclosure.
 	_, _ = app.Remember(ctx, "demo", memengine.RememberInput{
 		Shard: space,
 		Path:  "memory/q4-pricing-draft.md",

@@ -483,3 +483,40 @@ func TestMaterialize_AllFourFileIndependenceGaps_Closed(t *testing.T) {
 		t.Fatalf("Gap 3 failed: lockPath self-healing did not unseal migrated.md: err=%v body=%s", err, string(migratedBytes))
 	}
 }
+
+func TestMaterialize_AutoDetectsSpaceFromManifest(t *testing.T) {
+	ctx := context.Background()
+	app, err := Open(ctx, Config{Network: "memory", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = app.Close() }()
+
+	vaultDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(vaultDir, "Home.md"), []byte("# Vault Home\n\nLinked to [[Other]].\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Ingest(ctx, ingest.Request{Source: vaultDir, Repo: "my-obsidian-vault"}); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	// First materialize writes .nektar-materialize.json with space="my-obsidian-vault".
+	if _, err := app.MaterializeOperatorCLI(ctx, MaterializeInput{
+		Space:   "my-obsidian-vault",
+		OutPath: vaultDir,
+		Format:  "obsidian",
+		Force:   true,
+	}); err != nil {
+		t.Fatalf("initial materialize: %v", err)
+	}
+	// Subsequent materialize with Space="" MUST resolve "my-obsidian-vault" from the manifest, not CWD.
+	res, err := app.MaterializeOperatorCLI(ctx, MaterializeInput{
+		OutPath: vaultDir,
+		Format:  "obsidian",
+	})
+	if err != nil {
+		t.Fatalf("auto-space materialize: %v", err)
+	}
+	if res.Space != "my-obsidian-vault" {
+		t.Fatalf("expected auto-detected space my-obsidian-vault from manifest, got %q", res.Space)
+	}
+}

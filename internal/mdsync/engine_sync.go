@@ -93,7 +93,7 @@ func (e *Engine) resolveVaultJournalPaths() []string {
 
 // SyncFile synchronizes a single `.md` planning file under cross-process advisory locking:
 // (1) batch-commits only modified CommonMark sections and (2) siphons `[!ONLY-ME]` blocks into
-// CLKA Level 80 behind the 4-step pre-scrub durability barrier.
+// the Locked Vault behind the 4-step pre-scrub durability barrier.
 func (e *Engine) SyncFile(ctx context.Context, targetPath string) (*SyncReport, error) {
 	absPath, err := filepath.Abs(strings.TrimSpace(targetPath))
 	if err != nil {
@@ -312,7 +312,7 @@ func (e *Engine) siphonOnlyMeBlocks(
 			return nil, fmt.Errorf("mdsync: pre-scrub barrier failed loading %s#%d: %w", e.repo, res.Seq, gErr)
 		}
 		if stored.Level < OnlyMeVaultLevel || len(stored.Ciphertext) == 0 {
-			return nil, fmt.Errorf("mdsync: pre-scrub barrier failed (%s#%d not CLKA-encrypted at Level 80)", e.repo, res.Seq)
+			return nil, fmt.Errorf("mdsync: pre-scrub barrier failed (%s#%d not CLKA-encrypted in Locked Vault)", e.repo, res.Seq)
 		}
 		opened, ok := e.mem.OpenLocalFragmentPreview(ctx, stored)
 		if !ok || strings.TrimSpace(opened) != strings.TrimSpace(blk.Plaintext) {
