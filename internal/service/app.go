@@ -435,6 +435,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		return nil, err
 	}
 	a.autoSyncRememberedNoteToJudge(ctx, in, res)
+	a.recordRememberedEpistemicBasis(ctx, clientID, in, res)
 	if client := strings.TrimSpace(clientID); client != "" {
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
 			Client: client,

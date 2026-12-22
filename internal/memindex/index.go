@@ -187,6 +187,15 @@ CREATE TABLE IF NOT EXISTS memindex_meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS memory_epistemic_meta (
+	shard           TEXT NOT NULL,
+	seq             INTEGER NOT NULL,
+	basis           TEXT NOT NULL,
+	writer_client   TEXT NOT NULL DEFAULT '',
+	corroborated_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (shard, seq)
+);
 `
 	if _, err := tx.ExecContext(context.Background(), ddl); err != nil {
 		return fmt.Errorf("memindex: migrate fts/access tables: %w", err)
@@ -222,7 +231,8 @@ CREATE TABLE IF NOT EXISTS memindex_meta (
 // Index provides fast local SQLite FTS5 keyword search, per-Space pause/archive state,
 // and local client access audit logging on top of nektar-core/store.DB.
 type Index struct {
-	db *store.DB
+	db      *store.DB
+	NowFunc func() time.Time
 }
 
 // New attaches an Index to an already-migrated *store.DB (ensuring migrations and v2 hybrid backfill are applied).

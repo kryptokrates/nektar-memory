@@ -23,10 +23,12 @@ const (
 type FreshnessStatus string
 
 const (
-	FreshnessTimeless FreshnessStatus = "timeless"
-	FreshnessFresh    FreshnessStatus = "fresh"
-	FreshnessDrifted  FreshnessStatus = "drifted"
-	FreshnessStale    FreshnessStatus = "stale"
+	FreshnessTimeless       FreshnessStatus = "timeless"
+	FreshnessFresh          FreshnessStatus = "fresh"
+	FreshnessDrifted        FreshnessStatus = "drifted"
+	FreshnessStale          FreshnessStatus = "stale"
+	FreshnessUnverified     FreshnessStatus = "unverified_claim"
+	FreshnessUnverifiedAged FreshnessStatus = "unverified_aged"
 )
 
 // NoteFreshness summarizes deterministic 3-stage code-drift verification for one note.
@@ -339,17 +341,17 @@ func (idx *Index) EvaluateNoteFreshness(ctx context.Context, shard string, seq i
 		repoRoot = idx.GetSpaceRepoRoot(ctx, shard)
 	}
 	if repoRoot == "" {
-		return NoteFreshness{Status: FreshnessTimeless}
+		return idx.evaluateAnchorlessEpistemicFreshness(ctx, shard, seq, createdAtUnix)
 	}
 
 	fileAnchors, checkSymbols := idx.loadStoredNoteAnchors(ctx, shard, seq)
 	if len(fileAnchors) == 0 {
-		return NoteFreshness{Status: FreshnessTimeless}
+		return idx.evaluateAnchorlessEpistemicFreshness(ctx, shard, seq, createdAtUnix)
 	}
 
 	scan := scanRepoFileAnchors(repoRoot, fileAnchors, createdAtUnix)
 	if scan.checkedFiles == 0 {
-		return NoteFreshness{Status: FreshnessTimeless}
+		return idx.evaluateAnchorlessEpistemicFreshness(ctx, shard, seq, createdAtUnix)
 	}
 	if scan.existingFiles == 0 && len(scan.missingFiles) > 0 {
 		return NoteFreshness{Status: FreshnessStale, FreshnessBasis: "file_missing", CheckedFiles: scan.checkedFiles, MissingFiles: scan.missingFiles}
@@ -398,6 +400,8 @@ func FormatDriftWarningBanner(f NoteFreshness) string {
 			return "[⚠ STALE: " + f.MissingFiles[0] + " deleted from repo] "
 		}
 		return "[⚠ STALE: cited files deleted from repo] "
+	case FreshnessUnverifiedAged:
+		return "[⚠ UNVERIFIED AGENT CLAIM (>14d, no file/receipt anchor) — verify or confirm before relying] "
 	default:
 		return ""
 	}

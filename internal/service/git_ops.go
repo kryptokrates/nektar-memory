@@ -53,11 +53,7 @@ func (a *App) ListSpaceBranches(space string) ([]SpaceBranchInfo, error) {
 	}
 	out := make([]SpaceBranchInfo, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SpaceBranchInfo{
-			Branch:     r.Branch,
-			HeadCommit: r.HeadCommit,
-			UpdatedAt:  r.UpdatedAt,
-		})
+		out = append(out, SpaceBranchInfo{Branch: r.Branch, HeadCommit: r.HeadCommit, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }
@@ -111,14 +107,8 @@ func (a *App) ReadSpaceFile(ctx context.Context, space, branch, atCommit, relPat
 		commitHash = c.CommitHash
 	}
 	return &SpaceFileView{
-		Space:      sp,
-		Branch:     br,
-		CommitHash: commitHash,
-		Path:       normPath,
-		Level:      targetEntry.Level,
-		Size:       int64(len(plain)),
-		MediaType:  targetEntry.MediaType,
-		Text:       string(plain),
+		Space: sp, Branch: br, CommitHash: commitHash, Path: normPath,
+		Level: targetEntry.Level, Size: int64(len(plain)), MediaType: targetEntry.MediaType, Text: string(plain),
 	}, nil
 }
 
@@ -171,9 +161,7 @@ func (a *App) DiffSpaceWithText(ctx context.Context, space, fromRef, toRef strin
 		if !ok || b.Forgotten {
 			return "", false
 		}
-		plain, opened := a.Engine.OpenBlobPlaintext(ctx, b, memengine.OpenPlaintextOpts{
-			Principal: memengine.OwnerPrincipal(),
-		})
+		plain, opened := a.Engine.OpenBlobPlaintext(ctx, b, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
 		if !opened || !utf8.Valid(plain) {
 			return "", false
 		}
@@ -188,9 +176,7 @@ func (a *App) DiffSpaceWithText(ctx context.Context, space, fromRef, toRef strin
 		oldTxt, hasOld := openPreview(fromBlobs, d.OldBlobHash, oldLvl)
 		newTxt, hasNew := openPreview(toBlobs, d.NewBlobHash, newLvl)
 		if hasOld || hasNew {
-			diffStr, trunc := formatCompactLineDiff(d.Path, oldTxt, newTxt)
-			item.DiffText = diffStr
-			item.Truncated = trunc
+			item.DiffText, item.Truncated = formatCompactLineDiff(d.Path, oldTxt, newTxt)
 			if len(oldTxt) <= maxDiffPreviewBytes {
 				item.OldText = oldTxt
 			}
@@ -204,18 +190,20 @@ func (a *App) DiffSpaceWithText(ctx context.Context, space, fromRef, toRef strin
 }
 
 func formatCompactLineDiff(path, oldText, newText string) (string, bool) {
-	oldLines := splitLinesNonNil(oldText)
-	newLines := splitLinesNonNil(newText)
+	splitL := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+		return strings.Split(strings.TrimSuffix(strings.ReplaceAll(s, "\r\n", "\n"), "\n"), "\n")
+	}
+	oldLines, newLines := splitL(oldText), splitL(newText)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "--- a/%s\n+++ b/%s\n", path, path)
 
-	// Trim shared prefix and suffix lines for a crisp, focused hunk.
-	prefix := 0
-	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
+	prefix, oldEnd, newEnd := 0, len(oldLines), len(newLines)
+	for prefix < oldEnd && prefix < newEnd && oldLines[prefix] == newLines[prefix] {
 		prefix++
 	}
-	oldEnd := len(oldLines)
-	newEnd := len(newLines)
 	for oldEnd > prefix && newEnd > prefix && oldLines[oldEnd-1] == newLines[newEnd-1] {
 		oldEnd--
 		newEnd--
@@ -237,14 +225,6 @@ func formatCompactLineDiff(path, oldText, newText string) (string, bool) {
 		return res[:maxDiffPreviewBytes] + "\n... (truncated)", true
 	}
 	return res, false
-}
-
-func splitLinesNonNil(s string) []string {
-	if s == "" {
-		return nil
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
 func firstNonEmptyStr(vals ...string) string {

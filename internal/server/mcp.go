@@ -182,7 +182,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 
 	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, ingest, materialize, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"`
+		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|supersede|refute|confirm|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
 		Branch      string            `json:"branch,omitempty"`
 		Path        string            `json:"path,omitempty"`
@@ -345,6 +345,15 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 				_ = app.Index.DeleteFragment(ctx, args.Memory, args.Seq)
 			}
 			out = map[string]any{"ok": err == nil, "space": args.Memory, "seq": args.Seq}
+		case "supersede":
+			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, args.Message, args.Source)
+		case "refute":
+			out, err = app.Supersede(ctx, clientID, args.Memory, args.Seq, "", args.Message)
+		case "confirm":
+			err = app.ConfirmNote(ctx, clientID, args.Memory, args.Seq)
+			if err == nil {
+				out = map[string]any{"ok": true, "space": args.Memory, "seq": args.Seq, "status": "owner_confirmed"}
+			}
 		case "promote_to_judge":
 			res, extracted, pErr := app.SyncMarkdownFactsToJudgeExt(ctx, args.Memory, args.Path, args.TargetShard, false)
 			err = pErr
@@ -512,7 +521,7 @@ func compactMemoryToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"},
+			"action":      map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|supersede|refute|confirm|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"},
 			"memory":      map[string]any{"type": "string", "description": "Space name"},
 			"branch":      map[string]any{"type": "string"},
 			"path":        map[string]any{"type": "string"},

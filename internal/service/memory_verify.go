@@ -140,7 +140,7 @@ func (a *App) decorateRecalledItemFreshness(
 		return it, true
 	}
 	fr := a.Index.EvaluateNoteFreshness(ctx, it.Shard, it.Seq, it.CreatedAt, opts.CWD)
-	if opts.ExcludeStale && fr.Status == memindex.FreshnessStale {
+	if opts.ExcludeStale && (fr.Status == memindex.FreshnessStale || fr.Status == memindex.FreshnessUnverifiedAged) {
 		return it, false
 	}
 	if opts.AnnotateDrift || !opts.SkipDriftCheck {

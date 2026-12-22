@@ -148,8 +148,8 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 			var driftBanner string
 			if b.Index != nil && it.Seq > 0 {
 				fr := b.Index.EvaluateNoteFreshness(ctx, it.Shard, it.Seq, it.CreatedAt, req.CWD)
-				if fr.Status == memindex.FreshnessStale {
-					continue // Suppress deleted-file stale memories from silent prompt injection
+				if fr.Status == memindex.FreshnessStale || fr.Status == memindex.FreshnessUnverifiedAged {
+					continue // Suppress deleted-file stale memories & aged uncorroborated agent claims from silent prompt injection
 				}
 				driftBanner = memindex.FormatDriftWarningBanner(fr)
 			}
