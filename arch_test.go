@@ -252,3 +252,76 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 		}
 	}
 }
+
+// TestArchAllowedDependencies enforces a strict dependency-cruiser-style package import allowlist
+// across internal/* packages so horizontal same-layer tangles cannot silently form.
+func TestArchAllowedDependencies(t *testing.T) {
+	allowed := map[string]map[string]bool{
+		"ilang":       {},
+		"memindex":    {},
+		"extract":     {},
+		"importer":    {"extract": true},
+		"judgebridge": {"ilang": true},
+		"dock":        {},
+		"materialize": {},
+		"doors":       {"memindex": true},
+		"mdsync":      {"ilang": true},
+		"ingest":      {"materialize": true},
+		"hooks":       {"dock": true, "extract": true, "memindex": true},
+		"spacesync":   {"materialize": true, "memindex": true},
+		"service":     {"doors": true, "extract": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true},
+		"gitremote":   {"doors": true, "judgebridge": true, "materialize": true, "mdsync": true, "service": true},
+		"server":      {"dock": true, "doors": true, "extract": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true},
+		"e2e":         {"dock": true, "doors": true, "extract": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true},
+	}
+
+	walkProdGoFiles(t, []string{"internal"}, func(relPath string, f *ast.File) {
+		src := internalPkgName(relPath)
+		allowSet, ok := allowed[src]
+		if !ok {
+			t.Errorf("%s: internal/%s missing from TestArchAllowedDependencies allowlist", relPath, src)
+			return
+		}
+		for _, imp := range f.Imports {
+			dst, isInternal := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), moduleInternalPrefix)
+			if !isInternal {
+				continue
+			}
+			dst, _, _ = strings.Cut(dst, "/")
+			if dst == src {
+				continue
+			}
+			if !allowSet[dst] {
+				t.Errorf("%s: forbidden horizontal/spaghetti import internal/%s -> internal/%s (not in TestArchAllowedDependencies allowlist)", relPath, src, dst)
+			}
+		}
+	})
+}
+
+// TestArchFileFanOutAndNoInitSpaghetti prevents high-fan-out glue files and new hidden func init() side effects.
+func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
+	const maxInternalImportsPerFile = 6
+	allowedLegacyInits := map[string]bool{
+		"internal/memindex/concept.go":          true,
+		"internal/memindex/concept_everyday.go": true,
+	}
+	walkProdGoFiles(t, []string{"internal", "cmd"}, func(relPath string, f *ast.File) {
+		seen := make(map[string]bool)
+		for _, imp := range f.Imports {
+			dst, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), moduleInternalPrefix)
+			if !ok {
+				continue
+			}
+			dst, _, _ = strings.Cut(dst, "/")
+			seen[dst] = true
+		}
+		if len(seen) > maxInternalImportsPerFile {
+			t.Errorf("%s: imports %d internal packages (max %d) — split orchestration to avoid spaghetti coupling", relPath, len(seen), maxInternalImportsPerFile)
+		}
+		for _, decl := range f.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "init" && !allowedLegacyInits[relPath] {
+				t.Errorf("%s: forbidden hidden func init() side effect — use explicit initialization instead", relPath)
+			}
+		}
+	})
+}
