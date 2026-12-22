@@ -156,14 +156,23 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 }
 
 func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, clientID string) {
+	type groundedCitation struct {
+		Space string `json:"space"`
+		Seq   int64  `json:"seq"`
+		Quote string `json:"quote,omitempty"`
+	}
+	type groundedClaim struct {
+		Text      string             `json:"text"`
+		Citations []groundedCitation `json:"citations"`
+	}
 	type groundedArgs struct {
-		Claims               []receipt.Claim `json:"claims"`
+		Claims               []groundedClaim `json:"claims"`
 		AllowUnanchoredDraft bool            `json:"allowUnanchoredDraft,omitempty"`
 		AutoAnchor           bool            `json:"autoAnchor,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
-		Description: "Verify claims against cited Memory Space notes (`shard`/`seq`/`quote`) and issue a signed `nektarr1.*` receipt.",
+		Description: "Verify claims against cited Memory Space notes (`space`/`seq`/`quote`) and issue a signed `nektarr1.*` receipt.",
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"claims"},
@@ -175,15 +184,16 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 						"type":     "object",
 						"required": []string{"text", "citations"},
 						"properties": map[string]any{
-							"text": map[string]any{"type": "string", "description": "Statement grounded in cited notes"},
+							"text": map[string]any{"type": "string", "description": "Exact verbatim statement matching the cited note (paraphrases are rejected)"},
 							"citations": map[string]any{
 								"type": "array",
 								"items": map[string]any{
-									"type": "object",
+									"type":     "object",
+									"required": []string{"space", "seq"},
 									"properties": map[string]any{
-										"shard": map[string]any{"type": "string", "description": "Space name of cited note"},
+										"space": map[string]any{"type": "string", "description": "Space name of cited note"},
 										"seq":   map[string]any{"type": "integer", "description": "Note `seq` returned by `recall`"},
-										"quote": map[string]any{"type": "string", "description": "Verbatim supporting span"},
+										"quote": map[string]any{"type": "string", "description": "Optional verbatim supporting span"},
 									},
 								},
 							},
@@ -198,8 +208,25 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 		if !args.AutoAnchor && !args.AllowUnanchoredDraft {
 			allowDraft = true
 		}
+		claims := make([]receipt.Claim, 0, len(args.Claims))
+		for _, cl := range args.Claims {
+			cites := make([]receipt.FragmentRef, 0, len(cl.Citations))
+			var quotes []receipt.QuoteCite
+			for _, cit := range cl.Citations {
+				sp := strings.TrimSpace(cit.Space)
+				cites = append(cites, receipt.FragmentRef{Shard: sp, Seq: cit.Seq})
+				if q := strings.TrimSpace(cit.Quote); q != "" {
+					quotes = append(quotes, receipt.QuoteCite{Shard: sp, Seq: cit.Seq, Quote: q})
+				}
+			}
+			claims = append(claims, receipt.Claim{
+				Text:   cl.Text,
+				Cites:  cites,
+				Quotes: quotes,
+			})
+		}
 		res, err := app.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
-			Claims:               args.Claims,
+			Claims:               claims,
 			Principal:            guard.Principal{Type: "Agent", ID: "mcp:" + clientID, Level: memengine.DefaultPrivateNoteLevel},
 			AllowUnanchoredDraft: allowDraft,
 			AutoAnchor:           args.AutoAnchor,

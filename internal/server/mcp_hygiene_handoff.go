@@ -37,15 +37,13 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	sp := args.effectiveSpace()
 	switch act {
-	case "", "summary", "status":
+	case "", "summary":
 		repos, _ := app.Engine.ListRepos(ctx)
 		out := map[string]any{"judge": app.Judge.Health(ctx), "spaceCount": len(repos), "spaces": repos}
 		if hyg, err := app.HygieneSummary(ctx); err == nil && hyg != nil {
 			out["hygiene"] = hyg
 		}
 		return out, nil
-	case "hygiene":
-		return app.HygieneSummary(ctx)
 	case "verify_workspace":
 		return app.VerifyWorkspaceMemory(ctx, args.CWD, sp)
 	case "list_undo":
@@ -406,7 +404,7 @@ func compactHygieneToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":    map[string]any{"type": "string", "enum": []string{"summary", "status", "hygiene", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
+			"action":    map[string]any{"type": "string", "enum": []string{"summary", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
 			"space":     map[string]any{"type": "string", "description": "Optional Space or Secret Door vault name"},
 			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
 			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},

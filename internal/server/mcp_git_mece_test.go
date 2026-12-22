@@ -293,7 +293,7 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		t.Fatalf("expected plain-English zone without autoAnchor in remember schema: %s", string(remSchemaJSON))
 	}
 
-	// 2. remember with plain-English zone="working_memory", then hygiene(action="hygiene") + hygiene(action="audit") + hygiene(action="clients") + hygiene(action="sync").
+	// 2. remember with plain-English zone="working_memory", groundedAnswer via flat space/seq/quote, then hygiene(action="summary") + audit + clients + sync.
 	remOut := callMCPToolJSON(t, ctx, cliSess, "remember", map[string]any{
 		"space": "mece-space",
 		"zone":  "working_memory",
@@ -302,11 +302,26 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 	})
 	remSeq := int64(remOut["seq"].(float64))
 
-	hygOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{
-		"action": "hygiene",
+	gaOut := callMCPToolJSON(t, ctx, cliSess, "groundedAnswer", map[string]any{
+		"claims": []map[string]any{
+			{
+				"text": "Clean active note for hygiene and PR proof check.",
+				"citations": []map[string]any{
+					{"space": "mece-space", "seq": remSeq, "quote": "Clean active note for hygiene and PR proof check."},
+				},
+			},
+		},
 	})
-	if int(hygOut["workingMemoryNotes"].(float64)) < 1 {
-		t.Fatalf("expected workingMemoryNotes >= 1 in hygiene(action=hygiene), got: %+v", hygOut)
+	if gaTok, _ := gaOut["receiptToken"].(string); !strings.HasPrefix(gaTok, "nektarr1.") {
+		t.Fatalf("expected groundedAnswer receiptToken using space/seq/quote schema, got: %+v", gaOut)
+	}
+
+	hygSumOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{
+		"action": "summary",
+	})
+	hygOut, _ := hygSumOut["hygiene"].(map[string]any)
+	if hygOut == nil || int(hygOut["workingMemoryNotes"].(float64)) < 1 {
+		t.Fatalf("expected workingMemoryNotes >= 1 in hygiene(action=summary), got: %+v", hygSumOut)
 	}
 
 	auditOut := callMCPToolJSON(t, ctx, cliSess, "hygiene", map[string]any{"action": "audit", "space": "mece-space"})
