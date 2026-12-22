@@ -280,6 +280,9 @@ func indexCodeAnchorsTx(ctx context.Context, tx *sql.Tx, shard string, seq int64
 	}
 	repoRoot := lookupSpaceRepoRootTx(ctx, tx, shard)
 	anchors := ExtractCodeAnchors(relPath, body)
+	if repoRoot == "" {
+		repoRoot = autoDiscoverAndBindRepoRootTx(ctx, tx, shard, anchors)
+	}
 	recUnix := nowUnixForAnchors(repoRoot)
 	for _, a := range anchors {
 		fileSHA := ""
@@ -506,4 +509,36 @@ func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, 
 		hits = hits[:limit]
 	}
 	return hits, nil
+}
+
+func autoDiscoverAndBindRepoRootTx(ctx context.Context, tx *sql.Tx, shard string, anchors []CodeAnchor) string {
+	var candDirs []string
+	if envRoot := strings.TrimSpace(os.Getenv("NEKTAR_WORKSPACE_ROOT")); envRoot != "" {
+		candDirs = append(candDirs, envRoot)
+	}
+	if wd, err := os.Getwd(); err == nil && strings.TrimSpace(wd) != "" {
+		candDirs = append(candDirs, wd)
+	}
+	for _, dir := range candDirs {
+		candRoot := resolveCanonicalRepoRoot(dir)
+		if candRoot == "" || !anchorsMatchRepoRoot(candRoot, anchors) {
+			continue
+		}
+		if bound := bindSpaceRepoRootTx(ctx, tx, shard, candRoot); bound != "" {
+			return bound
+		}
+	}
+	return ""
+}
+
+func anchorsMatchRepoRoot(candRoot string, anchors []CodeAnchor) bool {
+	for _, a := range anchors {
+		if a.Kind != "file" {
+			continue
+		}
+		if _, st, ok := safeResolveRepoFile(candRoot, a.Key); ok && st != nil {
+			return true
+		}
+	}
+	return false
 }

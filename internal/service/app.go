@@ -413,12 +413,20 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		in.Class = "agent_note"
 	}
 	in.Level = memengine.ResolveUserNoteLevel(in.Level, in.Public, in.BorgGroup, in.Level >= memengine.LockedNoteLevel)
+	if in.BorgGroup == "" && !in.Public && in.Level > 0 {
+		in.UseGGM = true
+	}
+	if err := a.enforceUntrustedChannelShield(clientID, &in); err != nil {
+		return nil, err
+	}
 	if err := a.checkAndNormalizeBrainWrite(ctx, &in); err != nil {
 		return nil, err
 	}
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 		actor := strings.TrimSpace(clientID)
-		if actor == "" {
+		if ch, untrusted := classifyUntrustedChannel(clientID, in.Source); untrusted {
+			actor = ch
+		} else if actor == "" {
 			actor = "owner"
 		}
 		if _, err := a.Judge.CheckPolicyGate(ctx, "write", actor, in.Shard, in.Path); err != nil {
@@ -432,6 +440,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	if err != nil {
 		return nil, err
 	}
+	a.autoSyncRememberedNoteToJudge(ctx, in, res)
 	if client := strings.TrimSpace(clientID); client != "" {
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
 			Client: client,

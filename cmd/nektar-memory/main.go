@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "1.2.2"
+var version = "1.2.4"
 
 type globalFlags struct {
 	dataDir          string
@@ -196,6 +196,8 @@ func run(args []string) error {
 		return cmdJudge(rest)
 	case "brain":
 		return cmdBrain(rest)
+	case "brain-pack", "keyring":
+		return cmdBrainPack(rest)
 	case "ilang":
 		return cmdILang(rest)
 	case "doors":
@@ -216,6 +218,33 @@ func run(args []string) error {
 func openApp(ctx context.Context, g globalFlags) (*service.App, error) {
 	return service.Open(ctx, g.appConfig())
 }
+
+func acquireDaemonInstanceLock(cfg service.Config, testnet bool) (func(), error) {
+	if cfg.InMemory {
+		return func() {}, nil
+	}
+	lockDir := strings.TrimSpace(cfg.DataDir)
+	if lockDir == "" {
+		home, _ := os.UserHomeDir()
+		sub := "main"
+		if testnet {
+			sub = "test"
+		}
+		lockDir = filepath.Join(home, ".nektar-memory", sub)
+	}
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("mkdir data dir: %w", err)
+	}
+	instLock := flock.New(filepath.Join(lockDir, "instance.lock"))
+	locked, err := instLock.TryLock()
+	if err != nil {
+		return nil, fmt.Errorf("acquire instance lock (%s): %w", instLock.Path(), err)
+	}
+	if !locked {
+		return nil, fmt.Errorf("another nektar-memory daemon already holds %s (stop it first or pass -data-dir)", instLock.Path())
+	}
+	return func() { _ = instLock.Unlock() }, nil
+}
 func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
@@ -232,29 +261,11 @@ func cmdServe(args []string) error {
 	defer stop()
 
 	cfg := g.appConfig()
-	if !cfg.InMemory {
-		lockDir := strings.TrimSpace(cfg.DataDir)
-		if lockDir == "" {
-			home, _ := os.UserHomeDir()
-			sub := "main"
-			if g.testnet {
-				sub = "test"
-			}
-			lockDir = filepath.Join(home, ".nektar-memory", sub)
-		}
-		if err := os.MkdirAll(lockDir, 0o700); err != nil {
-			return fmt.Errorf("mkdir data dir: %w", err)
-		}
-		instLock := flock.New(filepath.Join(lockDir, "instance.lock"))
-		locked, lErr := instLock.TryLock()
-		if lErr != nil {
-			return fmt.Errorf("acquire instance lock (%s): %w", instLock.Path(), lErr)
-		}
-		if !locked {
-			return fmt.Errorf("another nektar-memory daemon already holds %s (stop it first or pass -data-dir)", instLock.Path())
-		}
-		defer func() { _ = instLock.Unlock() }()
+	unlockInst, err := acquireDaemonInstanceLock(cfg, g.testnet)
+	if err != nil {
+		return err
 	}
+	defer unlockInst()
 
 	app, err := openApp(ctx, g)
 	if err != nil {

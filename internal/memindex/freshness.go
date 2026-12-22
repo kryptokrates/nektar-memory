@@ -63,7 +63,7 @@ func spaceRootMetaKey(space string) string {
 
 func bindSpaceRepoRootTx(ctx context.Context, tx *sql.Tx, space, cwd string) string {
 	sp := strings.TrimSpace(space)
-	if sp == "" || sp == "personal" {
+	if sp == "" {
 		return ""
 	}
 	root := resolveCanonicalRepoRoot(cwd)
@@ -93,7 +93,7 @@ func (idx *Index) BindSpaceRepoRoot(ctx context.Context, space, cwd string) stri
 		return ""
 	}
 	sp := strings.TrimSpace(space)
-	if sp == "" || sp == "personal" {
+	if sp == "" {
 		return ""
 	}
 	root := resolveCanonicalRepoRoot(cwd)

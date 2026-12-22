@@ -104,6 +104,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/spaces/{space}/markdown", s.handleExportMarkdown)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/graph", s.handleSpaceGraph)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/connections", s.handleNoteConnections)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/keyring", s.handleIssueSpaceKeyRing)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/rotate-epoch", s.handleRotateSpaceEpoch)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/export-zip", s.handleExportScopedBrainZip)
+	s.mux.HandleFunc("POST /v1/spaces/verify-zip", s.handleVerifyScopedBrainZip)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/import-zip", s.handleImportScopedBrainZip)
 
 	s.mux.HandleFunc("POST /v1/remember", s.handleRemember)
 	s.mux.HandleFunc("POST /v1/recall", s.handleRecall)

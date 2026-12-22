@@ -120,6 +120,7 @@ type AdjudicateRequest struct {
 	Shard                string            `json:"shard"`
 	QueryAtom            string            `json:"queryAtom"`
 	ProhibitionQueryAtom string            `json:"prohibitionQueryAtom,omitempty"`
+	QueryFacts           []string          `json:"queryFacts,omitempty"`
 	ContextAttrs         map[string]string `json:"contextAttrs,omitempty"`
 	ILangJudgeBlock      string            `json:"ilangJudgeBlock,omitempty"`
 	KeyRing              *lattice.KeyRing  `json:"keyRing,omitempty"`
@@ -485,11 +486,17 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 	if base == "" {
 		return nil, errors.New("judgebridge: policy gate enabled but nektar Judge URL is not configured (fail-closed)")
 	}
-	pred := "allow_" + sanitizeAtomIdent(op)
+	cleanOp := sanitizeAtomIdent(op)
+	pred := "allow_" + cleanOp
 	qAtom := fmt.Sprintf("%s(%q, %q, %q)", pred, actor, space, target)
+	forbidAtom := fmt.Sprintf("forbid_memory_op(%q, %q, %q, %q)", cleanOp, actor, space, target)
 	res, err := c.Adjudicate(ctx, AdjudicateRequest{
-		Shard:     polShard,
-		QueryAtom: qAtom,
+		Shard:                polShard,
+		QueryAtom:            qAtom,
+		ProhibitionQueryAtom: forbidAtom,
+		QueryFacts: []string{
+			fmt.Sprintf("req_memory_op(%q, %q, %q, %q)", cleanOp, actor, space, target),
+		},
 		ContextAttrs: map[string]string{
 			"memory_op":     op,
 			"memory_actor":  actor,

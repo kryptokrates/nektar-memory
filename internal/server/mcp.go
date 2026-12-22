@@ -47,8 +47,10 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Path          string `json:"path,omitempty" jsonschema:"Optional .md path"`
 		Branch        string `json:"branch,omitempty" jsonschema:"Git branch (default: main)"`
 		CommitMessage string `json:"commitMessage,omitempty"`
-		Public        bool   `json:"public,omitempty" jsonschema:"Public L0 (default: private L25)"`
-		Locked        bool   `json:"locked,omitempty" jsonschema:"Locked L80 secret"`
+		CWD           string `json:"cwd,omitempty" jsonschema:"Optional workspace directory to bind <2ms code-drift checks"`
+		Origin        string `json:"origin,omitempty" jsonschema:"Write origin channel (local|web|telegram|discord|cron|import)"`
+		Public        bool   `json:"public,omitempty" jsonschema:"Public zone (default: Working Memory)"`
+		Locked        bool   `json:"locked,omitempty" jsonschema:"Locked Vault secret"`
 		Supersedes    int64  `json:"supersedes,omitempty"`
 		AutoAnchor    bool   `json:"autoAnchor,omitempty"`
 	}
@@ -62,11 +64,25 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		} else if args.Public {
 			lvl = 0
 		}
-		res, err := app.Remember(ctx, clientID, memengine.RememberInput{
-			Shard:         args.Memory,
+		sp := strings.TrimSpace(args.Memory)
+		if sp == "" {
+			sp = memengine.PersonalSpace
+		}
+		if strings.TrimSpace(args.CWD) != "" {
+			_ = app.Index.BindSpaceRepoRoot(ctx, sp, args.CWD)
+		}
+		effClient := clientID
+		var src string
+		if orig := strings.TrimSpace(args.Origin); orig != "" {
+			src = orig
+			effClient = orig + ":" + clientID
+		}
+		res, err := app.Remember(ctx, effClient, memengine.RememberInput{
+			Shard:         sp,
 			Branch:        args.Branch,
 			Path:          args.Path,
 			Text:          args.Text,
+			Source:        src,
 			CommitMessage: args.CommitMessage,
 			Public:        args.Public,
 			Level:         lvl,
@@ -178,6 +194,10 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		Tag         string            `json:"tag,omitempty"`
 		Message     string            `json:"message,omitempty"`
 		TargetShard string            `json:"targetShard,omitempty"`
+		MinEpoch    uint64            `json:"minEpoch,omitempty"`
+		MaxEpoch    uint64            `json:"maxEpoch,omitempty"`
+		PublicOnly  bool              `json:"publicOnly,omitempty"`
+		ZipBase64   string            `json:"zipBase64,omitempty"`
 		Seq         int64             `json:"seq,omitempty"`
 		Force       bool              `json:"force,omitempty"`
 		Unseal      bool              `json:"unseal,omitempty"`
@@ -347,6 +367,49 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			out, err = app.ConsolidateSpace(ctx, args.Memory, args.Branch, 0)
 		case "judge_status":
 			out = app.Judge.Health(ctx)
+		case "issue_keyring":
+			out, err = app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
+				Space:      args.Memory,
+				PublicOnly: args.PublicOnly,
+				MinEpoch:   args.MinEpoch,
+				MaxEpoch:   args.MaxEpoch,
+			})
+		case "rotate_epoch":
+			ep, rErr := app.RotateSpaceEpoch(args.Memory)
+			err = rErr
+			if err == nil {
+				out = map[string]any{"ok": true, "space": args.Memory, "newEpoch": ep}
+			}
+		case "export_zip":
+			kr, kErr := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
+				Space:      args.Memory,
+				PublicOnly: args.PublicOnly,
+				MinEpoch:   args.MinEpoch,
+				MaxEpoch:   args.MaxEpoch,
+			})
+			if kErr != nil {
+				err = kErr
+			} else {
+				zipBytes, man, eErr := app.ExportScopedBrainZip(ctx, args.Memory, kr)
+				err = eErr
+				if err == nil {
+					out = map[string]any{"ok": true, "manifest": man, "keyRing": kr, "zipBase64": encodeBase64(zipBytes)}
+				}
+			}
+		case "verify_zip":
+			raw, dErr := decodeBase64(args.ZipBase64)
+			if dErr != nil {
+				err = dErr
+			} else {
+				out, err = service.VerifyScopedBrainZip(raw, args.Source)
+			}
+		case "import_zip":
+			raw, dErr := decodeBase64(args.ZipBase64)
+			if dErr != nil {
+				err = dErr
+			} else {
+				out, err = app.ImportScopedBrainZip(ctx, raw, args.Memory, args.Source)
+			}
 		default:
 			return nil, nil, fmt.Errorf("memory: unsupported action %q", args.Action)
 		}

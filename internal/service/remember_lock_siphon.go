@@ -46,6 +46,7 @@ func (a *App) commitInlineRememberLocks(
 			Level:         materialize.LockVaultLevel,
 			Class:         materialize.LockVaultClass,
 			Public:        false,
+			UseGGM:        true,
 			PreserveTree:  true,
 			Principal:     in.Principal,
 			AutoAnchor:    false,

@@ -110,8 +110,12 @@ func (a *App) applyRecallFreshnessPolicy(
 	if a == nil || a.Index == nil || len(items) == 0 {
 		return items
 	}
-	if strings.TrimSpace(opts.CWD) != "" && strings.TrimSpace(opts.Space) != "" && opts.Space != memengine.PersonalSpace {
-		_ = a.Index.BindSpaceRepoRoot(ctx, opts.Space, opts.CWD)
+	if strings.TrimSpace(opts.CWD) != "" {
+		sp := strings.TrimSpace(opts.Space)
+		if sp == "" {
+			sp = memengine.PersonalSpace
+		}
+		_ = a.Index.BindSpaceRepoRoot(ctx, sp, opts.CWD)
 	}
 	annotateDrift := opts.AnnotateDrift || !opts.SkipDriftCheck
 	if !opts.ExcludeStale && !annotateDrift {
