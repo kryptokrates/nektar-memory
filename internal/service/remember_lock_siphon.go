@@ -192,16 +192,16 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 		return nil
 	}
 	in.Text = updated
-	if strings.TrimSpace(in.Path) != "" && !in.PreserveTree {
-		if len(in.TreeFileBytes) > 0 {
-			if treeMap, _, tErr := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: string(in.TreeFileBytes)}, true); tErr == nil {
-				if upTree, okT := treeMap[scanKey]; okT && upTree != "" {
-					in.TreeFileBytes = []byte(upTree)
-				}
-			}
-		} else {
-			in.TreeFileBytes = []byte(updated)
-		}
+	if strings.TrimSpace(in.Path) == "" || in.PreserveTree {
+		return nil
+	}
+	if len(in.TreeFileBytes) == 0 {
+		in.TreeFileBytes = []byte(updated)
+		return nil
+	}
+	treeMap, _, tErr := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: string(in.TreeFileBytes)}, true)
+	if tErr == nil && treeMap[scanKey] != "" {
+		in.TreeFileBytes = []byte(treeMap[scanKey])
 	}
 	return nil
 }
