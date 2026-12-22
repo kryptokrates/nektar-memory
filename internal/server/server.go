@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -405,6 +406,19 @@ func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 	in := req.RememberInput
 	if strings.TrimSpace(in.Shard) == "" && strings.TrimSpace(req.Space) != "" {
 		in.Shard = strings.TrimSpace(req.Space)
+	}
+	in.Principal = nil
+	in.PreserveTree = false
+	in.TreeFileBytes = nil
+	if in.Text == "" && len(in.Blob) > 0 {
+		if !utf8.Valid(in.Blob) && in.Level < memengine.LockedNoteLevel {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("remember: binary blob payload requires Locked Vault level (%d)", memengine.LockedNoteLevel))
+			return
+		}
+		if utf8.Valid(in.Blob) {
+			in.Text = string(in.Blob)
+			in.Blob = nil
+		}
 	}
 	res, err := s.App.Remember(r.Context(), "http", in)
 	if err != nil {

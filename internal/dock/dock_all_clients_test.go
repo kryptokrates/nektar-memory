@@ -125,7 +125,7 @@ func validateJSONClients(t *testing.T, resMap map[string]ApplyResult, exe string
 			t.Fatalf("%s command mismatch: got %v want %s", id, srv["command"], exe)
 		}
 		args := srv["args"].([]any)
-		if len(args) != 4 || args[0] != "mcp" || args[1] != "--enable-market" || args[2] != "--client" || args[3] != id {
+		if len(args) != 3 || args[0] != "mcp" || args[1] != "--client" || args[2] != id {
 			t.Fatalf("%s unexpected args: %v", id, args)
 		}
 	}
@@ -160,7 +160,7 @@ func validateJSONClients(t *testing.T, resMap map[string]ApplyResult, exe string
 	}
 	ocSrv := ocDoc["mcp"].(map[string]any)["nektar"].(map[string]any)
 	cmdArr := ocSrv["command"].([]any)
-	if ocSrv["type"] != "local" || ocSrv["enabled"] != true || len(cmdArr) != 5 || cmdArr[0] != exe || cmdArr[2] != "--enable-market" || cmdArr[3] != "--client" || cmdArr[4] != "opencode" {
+	if ocSrv["type"] != "local" || ocSrv["enabled"] != true || len(cmdArr) != 4 || cmdArr[0] != exe || cmdArr[1] != "mcp" || cmdArr[2] != "--client" || cmdArr[3] != "opencode" {
 		t.Fatalf("opencode schema mismatch: %+v", ocSrv)
 	}
 }
@@ -173,7 +173,7 @@ func validateNonJSONClients(t *testing.T, home string, resMap map[string]ApplyRe
 		t.Fatalf("continue read: %v", err)
 	}
 	contStr := string(contRaw)
-	for _, want := range []string{"schema: v1", "mcpServers:", "  - name: nektar", "--enable-market"} {
+	for _, want := range []string{"schema: v1", "mcpServers:", "  - name: nektar"} {
 		if !strings.Contains(contStr, want) {
 			t.Fatalf("continue YAML missing %q:\n%s", want, contStr)
 		}
@@ -190,14 +190,14 @@ func validateNonJSONClients(t *testing.T, home string, resMap map[string]ApplyRe
 
 	// Codex CLI TOML
 	codexRaw, _ := os.ReadFile(resMap["codex"].Files[0])
-	if !strings.Contains(string(codexRaw), `args = ["mcp", "--enable-market", "--client", "codex"]`) {
-		t.Fatalf("codex config.toml missing --enable-market / --client codex:\n%s", string(codexRaw))
+	if !strings.Contains(string(codexRaw), `args = ["mcp", "--client", "codex"]`) {
+		t.Fatalf("codex config.toml missing --client codex:\n%s", string(codexRaw))
 	}
 
 	// Hermes Agent uses stdio command for loopback daemon
 	hermesRaw, _ := os.ReadFile(resMap["hermes"].Files[0])
-	if !strings.Contains(string(hermesRaw), "command:") || !strings.Contains(string(hermesRaw), `"--enable-market"`) {
-		t.Fatalf("hermes config.yaml expected stdio command + --enable-market:\n%s", string(hermesRaw))
+	if !strings.Contains(string(hermesRaw), "command:") || strings.Contains(string(hermesRaw), `"--enable-market"`) {
+		t.Fatalf("hermes config.yaml expected stdio command without --enable-market:\n%s", string(hermesRaw))
 	}
 
 	// Goose YAML has full stdio schema & platform-appropriate path
@@ -206,7 +206,7 @@ func validateNonJSONClients(t *testing.T, home string, resMap map[string]ApplyRe
 		t.Fatalf("expected Windows Goose path under AppData/Roaming/Block/goose/config, got %s", goosePath)
 	}
 	gooseRaw, _ := os.ReadFile(goosePath)
-	for _, want := range []string{"type: stdio", "description:", "envs: {}", "timeout: 300", "--enable-market"} {
+	for _, want := range []string{"type: stdio", "description:", "envs: {}", "timeout: 300"} {
 		if !strings.Contains(string(gooseRaw), want) {
 			t.Fatalf("goose config.yaml missing %q:\n%s", want, string(gooseRaw))
 		}
@@ -217,7 +217,7 @@ func validateNonJSONClients(t *testing.T, home string, resMap map[string]ApplyRe
 	if err != nil {
 		t.Fatalf("openclaw openclaw.json missing: %v", err)
 	}
-	if !strings.Contains(string(ocCfgRaw), `"servers"`) || !strings.Contains(string(ocCfgRaw), `"--enable-market"`) {
+	if !strings.Contains(string(ocCfgRaw), `"servers"`) {
 		t.Fatalf("openclaw openclaw.json missing conflict-free mcp.servers.nektar:\n%s", string(ocCfgRaw))
 	}
 	if !fileExists(filepath.Join(home, ".openclaw", "skills", "nektar-memory", "SKILL.md")) {

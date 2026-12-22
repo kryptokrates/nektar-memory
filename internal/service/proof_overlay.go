@@ -235,7 +235,7 @@ func normalizedSectionSHA(text string) string {
 			}
 			inLocked = false
 		}
-		if strings.Contains(t, "Sealed in Nektar (`Only Me`") || strings.Contains(tr, "{{NEKTAR_LOCK:") {
+		if strings.Contains(t, "Sealed in Nektar (`Locked Vault`") || strings.Contains(t, "Sealed in Nektar (`Only Me`") || strings.Contains(tr, "{{NEKTAR_LOCK:") {
 			continue
 		}
 		cleaned = append(cleaned, t)

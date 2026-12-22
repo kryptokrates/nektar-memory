@@ -268,3 +268,39 @@ func TestSnapshotAndDiffWorkspaceTextFilesForWrap(t *testing.T) {
 		t.Fatalf("expected unified diff to contain added import, got:\n%s", string(diff))
 	}
 }
+
+func TestPrefetchSuppressesPausedAndDisallowedSpaceNotes(t *testing.T) {
+	mem := newTestHookMemory(t)
+	ctx := context.Background()
+	if _, err := mem.Remember(ctx, memory.RememberInput{
+		Shard: "project/secret-client",
+		Text:  "SECRET_CLIENT_NOTE_MUST_NOT_LEAK",
+		Level: memory.DefaultPrivateNoteLevel,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	paused := true
+	backend := NewInProcessBackend(mem, nil)
+	backend.PolicyLookup = func(_ string) (bool, bool, func(string) bool) {
+		return paused, true, func(space string) bool { return space != "project/secret-client" }
+	}
+
+	// 1. Paused client rejects all prefetch and trace writes.
+	resp, err := backend.Prefetch(ctx, PrefetchRequest{ClientID: "cursor", Space: "project/secret-client", Query: "SECRET_CLIENT"})
+	if err != nil || !resp.Paused || len(resp.Notes) != 0 {
+		t.Fatalf("expected paused client prefetch blocked, got %+v err=%v", resp, err)
+	}
+
+	// 2. Unpaused client still rejects spaces blocked by allowSpace policy!
+	paused = false
+	resp2, err := backend.Prefetch(ctx, PrefetchRequest{ClientID: "cursor", Space: "project/secret-client", Query: "SECRET_CLIENT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range resp2.Notes {
+		if strings.Contains(n.Text, "SECRET_CLIENT_NOTE_MUST_NOT_LEAK") {
+			t.Fatalf("disallowed space note leaked into prefetch: %+v", n)
+		}
+	}
+}

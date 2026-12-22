@@ -231,7 +231,7 @@ func (a *App) ExportScopedBrainZip(ctx context.Context, space string, kr *lattic
 			return nil, nil, err
 		}
 	}
-	if err := lattice.VerifyKeyRingSignature(kr, ""); err != nil {
+	if err := lattice.VerifyKeyRingSignatureAt(kr, "", time.Now().Unix()); err != nil {
 		return nil, nil, fmt.Errorf("service: invalid KeyRing: %w", err)
 	}
 	matchedGrant, allowedTierSet, err := validateBrainKeyRingGrant(kr, sp)
@@ -322,10 +322,22 @@ func VerifyScopedBrainZip(zipBytes []byte, expectedIssuerPubHex string) (*Scoped
 	if exp := strings.ToLower(strings.TrimSpace(expectedIssuerPubHex)); exp != "" && !strings.EqualFold(exp, man.IssuerPubHex) {
 		return nil, fmt.Errorf("verify-brain-zip: issuer pubkey mismatch (got %s, want %s)", man.IssuerPubHex, exp)
 	}
+	allowedZoneSet := make(map[string]bool, len(man.AllowedZones))
+	for _, z := range man.AllowedZones {
+		allowedZoneSet[z] = true
+	}
+	seenZipPaths := make(map[string]bool, len(man.Notes))
 	for _, n := range man.Notes {
 		if n.WireTier >= memengine.LockedNoteLevel {
 			return nil, ErrLockedVaultKeyRingForbidden
 		}
+		if len(allowedZoneSet) > 0 && !allowedZoneSet[accessZoneName(n.WireTier)] {
+			return nil, fmt.Errorf("verify-brain-zip: note seq %d zone %q not in manifest allowedZones", n.Seq, accessZoneName(n.WireTier))
+		}
+		if seenZipPaths[n.ZipPath] {
+			return nil, fmt.Errorf("verify-brain-zip: duplicate zipPath %q", n.ZipPath)
+		}
+		seenZipPaths[n.ZipPath] = true
 		if n.Epoch > 0 && (n.Epoch < man.MinEpoch || n.Epoch > man.MaxEpoch) {
 			return nil, fmt.Errorf("verify-brain-zip: note seq %d epoch %d outside KeyRing window [%d..%d]", n.Seq, n.Epoch, man.MinEpoch, man.MaxEpoch)
 		}
@@ -429,7 +441,17 @@ func validateBrainKeyRingGrant(kr *lattice.KeyRing, sp string) (*lattice.Clearan
 			}
 		}
 		if gr.Scope.Shard == sp {
-			matchedGrant = gr
+			if matchedGrant == nil {
+				copied := *gr
+				matchedGrant = &copied
+			} else {
+				if gr.Scope.MinEpoch < matchedGrant.Scope.MinEpoch {
+					matchedGrant.Scope.MinEpoch = gr.Scope.MinEpoch
+				}
+				if gr.Scope.MaxEpoch > matchedGrant.Scope.MaxEpoch {
+					matchedGrant.Scope.MaxEpoch = gr.Scope.MaxEpoch
+				}
+			}
 			for _, t := range gr.Scope.AllowedTiers {
 				allowedTierSet[t] = true
 			}

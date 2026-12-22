@@ -395,7 +395,7 @@ func (a *App) CloseAndArchiveHandoff(ctx context.Context, space, branch, slug, n
 	today := time.Now().Format("2006-01-02")
 	archPath := fmt.Sprintf("handoff/archive/%s-%s.md", today, cleanSlug)
 
-	if _, err := a.Engine.Remember(ctx, memengine.RememberInput{
+	if _, err := a.Remember(ctx, "owner", memengine.RememberInput{
 		Shard:         targetSpace,
 		Branch:        branch,
 		Path:          archPath,
@@ -414,7 +414,7 @@ func (a *App) CloseAndArchiveHandoff(ctx context.Context, space, branch, slug, n
 		today, archPath, strings.ReplaceAll(taskLine, "|", "/"), newFloor)
 	freshMD := fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Previous handoff archived to `%s`.\n", freshProg, archPath)
 
-	rem, err := a.Engine.Remember(ctx, memengine.RememberInput{
+	rem, err := a.Remember(ctx, "owner", memengine.RememberInput{
 		Shard:         targetSpace,
 		Branch:        branch,
 		Path:          mdsync.BrainHandoffPath,
@@ -459,7 +459,7 @@ func (a *App) ImportQuarantinedBrain(ctx context.Context, srcPath, sourceName, s
 	} else {
 		_ = filepath.WalkDir(srcPath, func(p string, d os.DirEntry, wErr error) error {
 			if wErr != nil || d.IsDir() {
-				return nil
+				return nil //nolint:nilerr // best-effort walk skips unreadable entries
 			}
 			if strings.Contains(filepath.ToSlash(p), "/.git/") || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
 				return nil
@@ -511,30 +511,14 @@ func (a *App) ImportQuarantinedBrain(ctx context.Context, srcPath, sourceName, s
 	}); err != nil {
 		return nil, err
 	}
-	// Append 1-line pointer to memory/MEMORY.md if present.
-	idxBase, _, _ := a.loadSpaceContextForProvenance(ctx, targetSpace, branch, mdsync.BrainIndexPath)
-	if !strings.Contains(idxBase, qRes.RelPath) {
-		newIdx := strings.TrimRight(idxBase, "\n")
-		if newIdx == "" {
-			newIdx = "# Memory Index\n"
-		}
-		newIdx += "\n" + qRes.IndexLine
-		_, _ = a.Remember(ctx, "import:"+sourceName, memengine.RememberInput{
-			Shard:         targetSpace,
-			Branch:        branch,
-			Path:          mdsync.BrainIndexPath,
-			Text:          newIdx,
-			CommitMessage: fmt.Sprintf("import: index %s", qRes.RelPath),
-			Level:         memengine.DefaultPrivateNoteLevel,
-		})
-	}
+	// Return qRes.IndexLine for owner review rather than attempting a blocked untrusted write to memory/MEMORY.md.
 	return qRes, nil
 }
 
-// ErrDoorEscalatedPending indicates the Robot Judge held the door unlock for attended operator approval.
-var ErrDoorEscalatedPending = errors.New("doors: held in Robot Judge Attended ESCALATE queue awaiting operator approval")
+// ErrDoorEscalatedPending indicates the Immune System held the door unlock for attended operator approval.
+var ErrDoorEscalatedPending = errors.New("doors: held in Immune System (:18420) Attended ESCALATE queue awaiting operator approval")
 
-// GovernedDoorUnlockRequest specifies a Robot-Judge-gated Just-in-Time `bsecret://` door unlock.
+// GovernedDoorUnlockRequest specifies an Immune-System-gated Just-in-Time `bsecret://` door unlock.
 type GovernedDoorUnlockRequest struct {
 	Space          string   `json:"space"`
 	Branch         string   `json:"branch,omitempty"`
@@ -632,7 +616,7 @@ func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequ
 		}, jErr
 	}
 	if jRes == nil || !strings.EqualFold(jRes.Verdict, "PROVEN") {
-		reason := "Robot Judge did not return PROVEN"
+		reason := "Immune System (:18420) did not return PROVEN"
 		if jRes != nil && jRes.Reason != "" {
 			reason = jRes.Reason
 		}
@@ -641,7 +625,7 @@ func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequ
 			Door:    de,
 			Reason:  reason,
 			Judge:   jRes,
-		}, fmt.Errorf("doors: unlock rejected by Robot Judge: %s", reason)
+		}, fmt.Errorf("doors: unlock rejected by Immune System (:18420): %s", reason)
 	}
 
 	secretBytes, unlockedEntry, uErr := mgr.UnlockDoor(ctx, hall.Vault, de.Name, callerPub)
@@ -717,7 +701,7 @@ func (a *App) HarvestSpaceSecrets(ctx context.Context, space, branch string, dry
 		}
 		sort.Strings(paths)
 		for _, relPath := range paths {
-			if _, rErr := a.Engine.Remember(ctx, memengine.RememberInput{
+			if _, rErr := a.Remember(ctx, "owner", memengine.RememberInput{
 				Shard:         targetSpace,
 				Branch:        branch,
 				Path:          relPath,

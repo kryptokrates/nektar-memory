@@ -35,7 +35,7 @@ func cmdMaterialize(args []string) error {
 	fs.StringVar(&format, "format", "auto", "Output renderer profile: auto | md | obsidian | txt | llms-txt")
 	fs.StringVar(&atRef, "at", "", "Optional historical commit hash prefix or tag name")
 	fs.StringVar(&actor, "actor", "owner", "Local operator identity for optional Judge policy gate")
-	fs.BoolVar(&unseal, "unseal", false, "Decrypt Level-80 locked fragments onto disk (local owner CLI only)")
+	fs.BoolVar(&unseal, "unseal", false, "Decrypt Locked Vault fragments onto disk (local owner CLI only)")
 	fs.BoolVar(&force, "force", false, "Overwrite target files even if manually modified on disk")
 	fs.BoolVar(&readOnlyChmod, "chmod-readonly", false, "Mark materialized files OS read-only (0444)")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
@@ -78,7 +78,7 @@ func cmdMaterialize(args []string) error {
 	fmt.Printf("✓ Materialized Space %q (%s) -> %s\n", res.Space, res.Format, res.OutPath)
 	fmt.Printf("  Written files : %d (unchanged: %d)\n", len(res.MaterializedFiles), len(res.UnchangedFiles))
 	if res.RedactedLocks > 0 || res.UnsealedLocks > 0 {
-		fmt.Printf("  Level-80 locks: %d redacted placeholder(s), %d unsealed\n", res.RedactedLocks, res.UnsealedLocks)
+		fmt.Printf("  Locked Vault  : %d redacted placeholder(s), %d unsealed\n", res.RedactedLocks, res.UnsealedLocks)
 	}
 	for _, sk := range res.SkippedModifiedOnDisk {
 		fmt.Printf("  ⚠ Skipped modified on disk: %s — %s\n", sk.Path, sk.Hint)

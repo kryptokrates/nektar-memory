@@ -455,27 +455,10 @@ func (d *DaemonHTTPBackend) SaveDirectives(ctx context.Context, clientID, sessio
 		_ = json.Unmarshal(raw, &resp)
 		return resp.Saved, nil
 	}
-	saved := 0
-	var derived []string
-	if derivedFromTraceID != "" {
-		derived = []string{derivedFromTraceID}
+	if err != nil {
+		return 0, err
 	}
-	for _, dir := range dirs {
-		lvl := memory.ResolveUserNoteLevel(dir.Level, false, "", dir.Locked)
-		_, rCode, rErr := d.doJSON(ctx, clientID, http.MethodPost, "/v1/remember", true, memory.RememberInput{
-			Shard:          dir.Space,
-			Text:           dir.QuarantinedText(),
-			Class:          dir.Class,
-			Level:          lvl,
-			Source:         "hook:" + clientID,
-			SessionID:      sessionID,
-			DerivedFromIDs: derived,
-		})
-		if rErr == nil && rCode == http.StatusOK {
-			saved++
-		}
-	}
-	return saved, nil
+	return 0, fmt.Errorf("hooks: /v1/hooks/autocapture returned HTTP %d", code)
 }
 
 func (d *DaemonHTTPBackend) CaptureSession(ctx context.Context, cap memindex.SessionCapsule) error {
@@ -657,7 +640,11 @@ func makeToolPreHandler(b Backend) func(context.Context, *agenthooks.ToolPreEven
 		if blocked, reason := CheckTDDPreTool(pCtx, b, sessionID, e.Tool); blocked {
 			return agenthooks.Deny(reason), nil
 		}
-		if e.Tool.Canonical != agenthooks.ToolShell && e.Tool.Canonical != agenthooks.ToolFetch {
+		if isFileMutatingTool(e.Tool) {
+			return agenthooks.NoDecision(), nil
+		}
+		switch strings.ToLower(strings.TrimSpace(string(e.Tool.Canonical))) {
+		case "read", "file_read", "search", "grep", "glob", "ls", "list_dir":
 			return agenthooks.NoDecision(), nil
 		}
 		_, guardSecrets, _ := b.ClientPolicy(pCtx, clientID)

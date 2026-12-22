@@ -23,25 +23,25 @@ func (a *App) buildActiveRulesMarkdown(ctx context.Context) []byte {
 	b.WriteString("> [!INFO] Read-Only Mirror from Nektar\n")
 	b.WriteString("> **Nektar is the single source of truth for your active rules.**\n")
 	b.WriteString("> This file is generated automatically for inspection in any Markdown editor (`_nektar/` is never imported back into memory).\n")
-	b.WriteString("> To add, change, or check a rule with a verifiable receipt, simply ask in **Hermes**.\n")
-	b.WriteString("> *(Only public/standard Tier ≤ 25 rules are shown here; private Tier-80 secrets never touch disk.)*\n\n")
+	b.WriteString("> To add, change, or check a rule with a verifiable receipt, simply ask in your connected agent (`Claude Code`, `Cursor`, `Codex`, `Hermes`, or `OpenClaw`).\n")
+	b.WriteString("> *(Only `Public` and `Working Memory` rules are shown here; `Locked Vault` secrets never touch disk.)*\n\n")
 
 	if a == nil || a.Judge == nil || !a.Judge.Configured() {
-		b.WriteString("_Robot Judge is not configured on this instance yet. Run `/nektar connect` in Hermes to link it._\n")
+		b.WriteString("_Immune System (:18420) is not configured on this instance yet. Run `nektar setup` (or `/nektar connect` in Hermes) to link it._\n")
 		return []byte(b.String())
 	}
 
 	schemas, err := a.Judge.ListRulebookSchemas(ctx, 25)
 	if err != nil {
-		fmt.Fprintf(&b, "> [!WARNING] Robot Judge Currently Unreachable\n> Could not query `%s` (%v). Run `/nektar start` in Hermes.\n", a.Judge.BaseURL(), err)
+		fmt.Fprintf(&b, "> [!WARNING] Immune System (:18420) Currently Unreachable\n> Could not query `%s` (%v). Run `nektar up` (or `/nektar start` in Hermes).\n", a.Judge.BaseURL(), err)
 		return []byte(b.String())
 	}
 	if len(schemas) == 0 {
-		b.WriteString("_No formal rules saved in Nektar yet. Tell Hermes e.g. **\"Make this a hard rule in Nektar: max 500 EUR per purchase, no gambling\"**._\n")
+		b.WriteString("_No formal rules saved in Nektar yet. Ask your agent e.g. **\"Make this a hard rule in Nektar: max 500 EUR per purchase, no gambling\"**._\n")
 		return []byte(b.String())
 	}
 
-	fmt.Fprintf(&b, "**Active Rulebooks:** %d · **Last synced:** `%s`\n\n", len(schemas), nowUTC)
+	fmt.Fprintf(&b, "**Active Law Books:** %d · **Last synced:** `%s`\n\n", len(schemas), nowUTC)
 	for _, sc := range schemas {
 		renderRulebookMirrorSection(&b, sc)
 	}
@@ -59,7 +59,7 @@ func renderRulebookMirrorSection(b *strings.Builder, sc judgebridge.RulebookSche
 		fmt.Fprintf(b, "- **Rules Root:** `%s`\n", shortRoot)
 	}
 	if len(sc.Prohibitions) > 0 {
-		b.WriteString("- **Hard Bans (Tier 0):** ")
+		b.WriteString("- **Hard Bans (`Public` zone):** ")
 		for i, p := range sc.Prohibitions {
 			if i > 0 {
 				b.WriteString(", ")
@@ -97,7 +97,11 @@ func renderRulebookMirrorSection(b *strings.Builder, sc judgebridge.RulebookSche
 					continue
 				}
 				seen[key] = true
-				fmt.Fprintf(b, "%% [Tier %d]\n%s\n", t, clean)
+				zone := "Working Memory"
+				if t <= 0 {
+					zone = "Public"
+				}
+				fmt.Fprintf(b, "%% [%s]\n%s\n", zone, clean)
 			}
 		}
 		b.WriteString("```\n")

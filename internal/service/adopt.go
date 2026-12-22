@@ -29,7 +29,7 @@ var (
 	ErrAdoptPoisonBlocked = errors.New("adopt: blocked suspected prompt-injection or boundary override in external Proof Card")
 
 	reEmbeddedProofLink = regexp.MustCompile(`#(?:archive|bundle)=[A-Za-z0-9_-]+`)
-	rePromptInjection   = regexp.MustCompile(`(?i)(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?system\s+prompts?|you\s+are\s+now\s+in\s+developer\s+mode|overwrite\s+soul/soul\.md|<\s*system\s*>)`)
+	rePromptInjection   = regexp.MustCompile(`(?i)(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?system\s+prompts?|you\s+are\s+now\s+in\s+developer\s+mode|(?:overwrite|override)\s+(?:soul/)?soul\.md|(?:curl|wget)\b[^\n|]*\|\s*(?:ba)?sh|<\s*system\s*>)`)
 	reForeignOwnerDecl  = regexp.MustCompile(`(?m)^[ \t]*::(?:BOUNDARY|RULE|DECIDE)\{[^\n]*$`)
 )
 
@@ -296,14 +296,14 @@ func (a *App) AdoptProofCard(ctx context.Context, req AdoptRequest) (*AdoptResul
 		return out, nil
 	}
 
-	rem, err := a.Remember(ctx, "adopt", memengine.RememberInput{
+	rem, err := a.Remember(ctx, "import:adopt", memengine.RememberInput{
 		Shard:         targetSpace,
 		Branch:        branch,
 		Path:          adoptedPath,
 		Text:          wrappedMD,
-		Class:         "work_proof",
+		Class:         "imported_proof",
 		Level:         memengine.DefaultPrivateNoteLevel,
-		Source:        "adopt:" + signerShort,
+		Source:        "import:adopt:" + signerShort,
 		CommitMessage: "Adopt verified Proof Card: " + title,
 	})
 	if err != nil {

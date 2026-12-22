@@ -157,6 +157,7 @@ func (a *App) BuildSessionBootPacket(ctx context.Context, space string, maxBytes
 	if err != nil {
 		return nil, err
 	}
+	recalled = a.applyRecallFreshnessPolicy(ctx, RecallOptions{Space: targetSpace}, recalled)
 
 	priorityPaths := []string{
 		mdsync.BrainHandoffPath,

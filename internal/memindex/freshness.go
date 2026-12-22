@@ -142,7 +142,7 @@ func safeResolveRepoFile(repoRoot, relKey string) (string, os.FileInfo, bool) {
 		}
 		return "", nil, false
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxFreshnessFileLen {
+	if !st.Mode().IsRegular() {
 		return "", nil, false
 	}
 	return full, st, true
@@ -156,7 +156,7 @@ func computeNormalizedBytesSHA256(raw []byte) string {
 
 func computeRepoFileSHA256(repoRoot, relKey string) string {
 	full, st, ok := safeResolveRepoFile(repoRoot, relKey)
-	if !ok || st == nil {
+	if !ok || st == nil || st.Size() > maxFreshnessFileLen {
 		return ""
 	}
 	raw, err := os.ReadFile(full)
@@ -263,6 +263,12 @@ func scanRepoFileAnchors(repoRoot string, fileAnchors []storedAnchorRow, created
 		}
 		res.checkedFiles++
 		res.existingFiles++
+		if st.Size() > maxFreshnessFileLen {
+			if fa.fileSHA256 != "" {
+				res.modifiedFiles = append(res.modifiedFiles, fa.key)
+			}
+			continue
+		}
 		raw, rErr := os.ReadFile(full)
 		if rErr != nil {
 			continue
@@ -286,10 +292,35 @@ func isAnchoredFileUnchanged(raw []byte, st os.FileInfo, recordedSHA string, cre
 	return createdAtUnix > 0 && st.ModTime().Unix() <= createdAtUnix
 }
 
+func containsSymbolWord(lowerCorpus []byte, lowerSym string) bool {
+	if lowerSym == "" {
+		return false
+	}
+	needle := []byte(lowerSym)
+	isWord := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+	}
+	off := 0
+	for {
+		idx := bytes.Index(lowerCorpus[off:], needle)
+		if idx < 0 {
+			return false
+		}
+		pos := off + idx
+		end := pos + len(needle)
+		leftOK := pos == 0 || !isWord(lowerCorpus[pos-1])
+		rightOK := end >= len(lowerCorpus) || !isWord(lowerCorpus[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = pos + 1
+	}
+}
+
 func findMissingSymbols(lowerCorpus []byte, checkSymbols []string) []string {
 	var missing []string
 	for _, sym := range checkSymbols {
-		if !bytes.Contains(lowerCorpus, []byte(sym)) {
+		if !containsSymbolWord(lowerCorpus, sym) {
 			missing = append(missing, sym)
 		}
 	}

@@ -24,6 +24,7 @@ func cmdBrainPack(args []string) error {
 	fs := flag.NewFlagSet("brain-pack "+sub, flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	space := fs.String("space", "personal", "Memory Space name")
+	domains := fs.String("domains", "", "Comma-separated topic Domains to unlock (default: default)")
 	publicOnly := fs.Bool("public-only", false, "Mint KeyRing for Public zone only (omit Working Memory)")
 	minEpoch := fs.Uint64("min-epoch", 0, "Minimum GGM epoch")
 	maxEpoch := fs.Uint64("max-epoch", 0, "Maximum GGM epoch")
@@ -56,13 +57,14 @@ func cmdBrainPack(args []string) error {
 	defer func() { _ = app.Close() }()
 
 	return runBrainPackAction(ctx, app, sub, brainPackCLIArgs{
-		space: *space, publicOnly: *publicOnly, minEpoch: *minEpoch, maxEpoch: *maxEpoch,
+		space: *space, domains: *domains, publicOnly: *publicOnly, minEpoch: *minEpoch, maxEpoch: *maxEpoch,
 		krPath: *krPath, zipPath: *zipPath, outPath: *outPath, issuerPub: *issuerPub,
 	})
 }
 
 type brainPackCLIArgs struct {
 	space      string
+	domains    string
 	publicOnly bool
 	minEpoch   uint64
 	maxEpoch   uint64
@@ -81,8 +83,14 @@ func runBrainPackAction(ctx context.Context, app *service.App, sub string, a bra
 		}
 		return printJSON(map[string]any{"ok": true, "space": a.space, "newEpoch": ep})
 	case "keyring":
+		var domList []string
+		for _, d := range strings.Split(a.domains, ",") {
+			if clean := strings.TrimSpace(d); clean != "" {
+				domList = append(domList, clean)
+			}
+		}
 		kr, err := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
-			Space: a.space, PublicOnly: a.publicOnly, MinEpoch: a.minEpoch, MaxEpoch: a.maxEpoch,
+			Space: a.space, AllowedDomains: domList, PublicOnly: a.publicOnly, MinEpoch: a.minEpoch, MaxEpoch: a.maxEpoch,
 		})
 		if err != nil {
 			return err

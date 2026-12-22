@@ -28,7 +28,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-var version = "1.2.4"
+var version = "0.8.0"
 
 type globalFlags struct {
 	dataDir          string
@@ -284,7 +284,7 @@ func cmdServe(args []string) error {
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
@@ -303,8 +303,8 @@ func cmdMCP(args []string) error {
 	var enableMarket bool
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	fs.StringVar(&clientID, "client", "mcp", "Client identifier for access logging (e.g. hermes, claude, cursor)")
-	fs.BoolVar(&enableMarket, "enable-market", false, "Accepted for dock config compatibility")
+	fs.StringVar(&clientID, "client", "mcp", "Client identifier for access logging (e.g. claude, cursor, codex, hermes)")
+	fs.BoolVar(&enableMarket, "enable-market", false, "Deprecated no-op flag retained for backwards CLI compatibility")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

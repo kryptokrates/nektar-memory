@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -141,32 +143,45 @@ func IngestPushedTree(
 			continue
 		}
 
-		// 3. Markdown files (memory/*.md, BRAIN.md, soul/**, *.dna.md, etc.) -> auto-siphon > [!LOCK] blocks to CLKA L80!
+		// 3. Markdown files (memory/*.md, BRAIN.md, soul/**, *.dna.md, etc.) -> auto-siphon inline lock blocks to Locked Vault!
 		storeText := string(data)
 		if isMarkdownPath(lowerPath) {
-			plan := mdsync.ParseMarkdownPlan(cleanPath, data)
-			if len(plan.OnlyMeBlocks) > 0 {
-				var reps []mdsync.StubReplacement
-				for _, blk := range plan.OnlyMeBlocks {
+			sh := materialize.ShatterDocument(cleanPath, "text/markdown", string(data))
+			if len(sh.Locks) > 0 {
+				lockRefs := make(map[int]string, len(sh.Locks))
+				for _, lk := range sh.Locks {
+					lockPath := fmt.Sprintf("%s#__lock_%d", sh.RelPath, lk.Index)
 					lRes, lErr := app.Remember(ctx, "git-remote-nektar", memengine.RememberInput{
 						Shard:         target.Space,
 						Branch:        branch,
-						Path:          blk.SectionPath,
-						Text:          blk.Plaintext,
-						CommitMessage: msg + " [CLKA L80 lock]",
+						Path:          lockPath,
+						Text:          lk.SecretText,
+						CommitMessage: msg + " [Locked Vault lock]",
 						Level:         memengine.LockedNoteLevel,
 					})
 					if lErr != nil {
 						return nil, lErr
 					}
-					reps = append(reps, mdsync.StubReplacement{
-						StartByte:   blk.StartByte,
-						EndByte:     blk.EndByte,
-						Replacement: mdsync.FormatLockedStub(target.Space, lRes.Seq, lRes.HDP),
-					})
+					stored, gErr := app.DB.GetFragment(target.Space, lRes.Seq)
+					if gErr != nil || len(stored.Ciphertext) == 0 {
+						return nil, fmt.Errorf("gitremote: locked fragment %s#%d missing ciphertext", target.Space, lRes.Seq)
+					}
+					ehHex := core.ToHex(core.ComputeEH(stored.Ciphertext))
+					eh16 := ehHex
+					if len(eh16) > 16 {
+						eh16 = eh16[:16]
+					}
+					lockRefs[lk.Index] = mdsync.FormatLockedStub(target.Space, lRes.Seq, eh16)
 					rep.LockedSiphoned++
 				}
-				storeText = string(mdsync.ApplyStubReplacements(data, reps))
+				var buf bytes.Buffer
+				for _, sl := range sh.Slots {
+					buf.WriteString(materialize.BindLockTokens(sl.BodyTemplate, func(idx int) string {
+						return lockRefs[idx]
+					}))
+					buf.WriteString(sl.SeparatorAfter)
+				}
+				storeText = buf.String()
 			}
 
 			// Optional Glass Wall fact bridge if Judge is configured and file has structured ```nektar-facts!

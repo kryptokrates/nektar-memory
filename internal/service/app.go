@@ -413,6 +413,9 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		in.Class = "agent_note"
 	}
 	in.Level = memengine.ResolveUserNoteLevel(in.Level, in.Public, in.BorgGroup, in.Level >= memengine.LockedNoteLevel)
+	if in.Level >= memengine.LockedNoteLevel {
+		in.PreserveTree = true
+	}
 	if in.BorgGroup == "" && !in.Public && in.Level > 0 {
 		in.UseGGM = true
 	}
@@ -434,6 +437,9 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		}
 	}
 	if err := a.siphonInlineLocksOnRemember(ctx, &in); err != nil {
+		return nil, err
+	}
+	if err := a.harvestInlineDoorsOnRemember(ctx, &in); err != nil {
 		return nil, err
 	}
 	res, err := a.Engine.Remember(ctx, in)
@@ -464,7 +470,7 @@ func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverr
 // (such as "soul/soul.md" or "memory/policy.md") can be compiled and synced without a local disk checkout.
 func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	if a.Judge == nil || !a.Judge.Configured() {
-		return nil, nil, errors.New("service: nektar Robot Judge URL is not configured (set --judge-url or NEKTAR_JUDGE_URL)")
+		return nil, nil, errors.New("service: nektar Immune System (:18420) URL is not configured (set --judge-url or NEKTAR_JUDGE_URL)")
 	}
 	var raw []byte
 	sourceLabel := strings.TrimSpace(filePath)
@@ -624,9 +630,15 @@ func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor strin
 	return zipBytes, res, nil
 }
 
-// ExportFlatMarkdown exports a Space branch as a single readable Markdown document.
+// ExportFlatMarkdown exports a Space branch as a single readable Markdown document (Public + Working Memory only; never Locked Vault).
 func (a *App) ExportFlatMarkdown(ctx context.Context, space, branch string) ([]byte, error) {
-	_, capObj, _, err := a.Engine.ExportCapsuleAuthorized(ctx, space, branch, "", memengine.OwnerPrincipal(), false)
+	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
+		if _, err := a.Judge.CheckPolicyGate(ctx, "export", "owner", space, branch); err != nil {
+			return nil, err
+		}
+	}
+	workingPrincipal := guard.Principal{Type: "Owner", ID: "flat-md-export", Level: memengine.LockedNoteLevel - 1}
+	_, capObj, _, err := a.Engine.ExportCapsuleAuthorized(ctx, space, branch, "", workingPrincipal, false)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +663,7 @@ func (a *App) VerifyArchiveBytes(ctx context.Context, zipBytes []byte) (*VerifyR
 		OfflineStructural: true,
 	})
 	if err != nil {
-		return &VerifyResult{
+		return &VerifyResult{ //nolint:nilerr // structured red VerifyResult is returned instead of RPC error
 			OK:        false,
 			Kind:      "archive",
 			Verdict:   "red",
@@ -723,7 +735,7 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 		}
 	}
 	if err != nil {
-		return &VerifyResult{OK: false, Kind: "receipt", Verdict: "red", Reason: err.Error(), TruthNote: receipt.TruthNote}, nil
+		return &VerifyResult{OK: false, Kind: "receipt", Verdict: "red", Reason: err.Error(), TruthNote: receipt.TruthNote}, nil //nolint:nilerr // structured red VerifyResult is returned instead of RPC error
 	}
 	return &VerifyResult{
 		OK:            ver.OK,
@@ -777,8 +789,17 @@ func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyRe
 	}, nil
 }
 
-// Ingest runs universal folder/file ingestion via internal/ingest.
+// Ingest runs universal folder/file ingestion via internal/ingest gated by the Immune System write policy.
 func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, error) {
+	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
+		repo := strings.TrimSpace(req.Repo)
+		if repo == "" {
+			repo = memengine.PersonalSpace
+		}
+		if _, err := a.Judge.CheckPolicyGate(ctx, "write", "ingest", repo, req.Source); err != nil {
+			return nil, err
+		}
+	}
 	return ingest.NewService(a.Engine).Run(ctx, req)
 }
 

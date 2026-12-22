@@ -29,10 +29,10 @@ func TestDoorsImportUnlockRevokeAndBlogsStream(t *testing.T) {
 	defer func() { _ = port.Close() }()
 
 	// 1. Fail-closed push checks reject env/ledger.env while allowing > [!LOCK] blocks for CLKA siphoning.
-	if err := CheckPushSecretSafety("env/ledger.env", []byte("GH_TOKEN=ghp_123456789012345678901234567890123456")); err == nil {
+	if err := CheckPushSecretSafety("env/ledger.env", []byte("GH_TOKEN="+"ghp_"+"123456789012345678901234567890123456")); err == nil {
 		t.Fatal("expected env/ledger.env push refused fail-closed")
 	}
-	lockedMD := []byte("# Notes\n\n> [!LOCK]\n> sk-ant-api03-secret-token-value-1234567890\n")
+	lockedMD := []byte("# Notes\n\n> [!LOCK]\n> " + "sk-" + "ant-api03-secret-token-value-1234567890\n")
 	if err := CheckPushSecretSafety("memory/notes.md", lockedMD); err != nil {
 		t.Fatalf("expected > [!LOCK] callout to pass through to CLKA L80 siphoning, got: %v", err)
 	}
@@ -109,5 +109,56 @@ func TestDoorsImportUnlockRevokeAndBlogsStream(t *testing.T) {
 	decoded, err := bstack.DecodeBlogsBatch(rawCBOR)
 	if err != nil || decoded.Seq != 2 || hex.EncodeToString(decoded.Prev[:]) != rec1.Commitment {
 		t.Fatalf("DecodeBlogsBatch hash-chain check failed: decoded=%+v err=%v", decoded, err)
+	}
+}
+
+func TestDoorsRejectTamperedSecretPushAndEnforceTopDoorOnceGrant(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	port, err := chain.Open(ctx, chain.Config{Network: "memory", DataDir: filepath.Join(tmp, "node")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = port.Close() }()
+
+	// Construct synthetic vendor token prefixes dynamically to respect GH013 push protection.
+	rawOpenAI := "sk-" + "proj-abcdefghijklmnopqrstuvwxyz1234567890"
+	rawStripe := "sk_" + "live_abcdefghijklmnopqrstuvwxyz123456"
+
+	// 1. Plaintext vendor token outside > [!LOCK] MUST be refused fail-closed.
+	if err := CheckPushSecretSafety("memory/deploy.md", []byte("token="+rawOpenAI+"\n")); err == nil {
+		t.Fatal("expected unencrypted vendor token outside [!LOCK] to be refused fail-closed")
+	}
+	// 2. Forbidden credential filenames (.env, *.cred.json, *.identity.json) MUST always be refused even if empty.
+	for _, badPath := range []string{".env", "configs/agent.cred.json", "keys/bot.identity.json"} {
+		if err := CheckPushSecretSafety(badPath, []byte("# comment only\n")); err == nil {
+			t.Fatalf("expected forbidden secret path %q to be refused fail-closed", badPath)
+		}
+	}
+
+	// 3. Payment / Top-kind doors force single-use GrantMode="once" even if caller requests "standing".
+	mgr := NewManager(db, port, bstack.NewGroupRegistry())
+	de, err := mgr.AddDoor(ctx, AddDoorInput{
+		Vault:     "prod",
+		Name:      "STRIPE_KEY",
+		Value:     []byte(rawStripe),
+		Kind:      "payment",
+		GrantMode: "standing", // attempt downgrade!
+	})
+	if err != nil {
+		t.Fatalf("AddDoor: %v", err)
+	}
+	if !de.Top || de.GrantMode != "once" {
+		t.Fatalf("expected payment door forced to Top=true GrantMode=once, got %+v", de)
+	}
+
+	// 4. Malformed / forged pubkey rejected on EnrollDevice & RevokeDevice.
+	if _, err := mgr.EnrollDevice("prod", "not-a-valid-pubkey", "bad"); err == nil {
+		t.Fatal("expected malformed pubkey rejected on EnrollDevice")
 	}
 }

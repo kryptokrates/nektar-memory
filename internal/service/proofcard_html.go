@@ -169,6 +169,30 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 		return nil
 	}
 	ts := time.Unix(res.TimestampUnix, 0).UTC().Format("2006-01-02 15:04 UTC")
+	recordedUnix := res.RecordedUnix
+	if recordedUnix == 0 {
+		recordedUnix = res.TimestampUnix
+	}
+	recordedTS := time.Unix(recordedUnix, 0).UTC().Format("2006-01-02 15:04 UTC")
+	observedEN := "unknown"
+	observedDE := "unbekannt"
+	if res.ObservedUnix > 0 {
+		obsTS := time.Unix(res.ObservedUnix, 0).UTC().Format("2006-01-02 15:04 UTC")
+		observedEN = obsTS
+		observedDE = obsTS
+	}
+	confirmedEN := "pending"
+	confirmedDE := "ausstehend"
+	if res.ConfirmedUnix > 0 {
+		confTS := time.Unix(res.ConfirmedUnix, 0).UTC().Format("2006-01-02 15:04 UTC")
+		confirmedEN = confTS
+		confirmedDE = confTS
+	} else if res.Anchored {
+		confirmedEN = "anchored"
+		confirmedDE = "verankert"
+	}
+	tsRowEN := fmt.Sprintf("Observed: %s · Recorded: %s · Confirmed: %s", observedEN, recordedTS, confirmedEN)
+	tsRowDE := fmt.Sprintf("Beobachtet: %s · Erfasst: %s · Bestätigt: %s", observedDE, recordedTS, confirmedDE)
 	anchorLabelEN := "Signed locally (ready for background timestamp)"
 	anchorLabelDE := "Lokal signiert (bereit für Hintergrund-Zeitstempel)"
 	if res.Anchored {
@@ -336,20 +360,20 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 
   <div class="ledger">
     <div class="lrow">
-      <div class="lk" data-en="1. What was done?" data-de="1. Was wurde getan?">1. Was wurde getan?</div>
+      <div class="lk" data-en="1. Claimed by source" data-de="1. Angabe von Agent / Quelle">1. Angabe von Agent / Quelle</div>
       <div class="lv">%s</div>
     </div>
     <div class="lrow">
-      <div class="lk" data-en="2. Sources &amp; files" data-de="2. Welche Quellen &amp; Dateien?">2. Welche Quellen &amp; Dateien?</div>
+      <div class="lk" data-en="2. Traced from record" data-de="2. Aus Nachweis belegt">2. Aus Nachweis belegt</div>
       <div class="lv" data-en="%s" data-de="%s">%s</div>
     </div>
     <div class="lrow">
-      <div class="lk" data-en="3. Verified result" data-de="3. Welches Ergebnis?">3. Welches Ergebnis?</div>
+      <div class="lk" data-en="3. Observed &amp; checked" data-de="3. Beobachtet &amp; geprüft">3. Beobachtet &amp; geprüft</div>
       <div class="lv" data-en="%s" data-de="%s">%s</div>
     </div>
     <div class="lrow">
-      <div class="lk" data-en="4. When anchored?" data-de="4. Wann verankert?">4. Wann verankert?</div>
-      <div class="lv" data-en="%s · %s" data-de="%s · %s">%s · %s</div>
+      <div class="lk" data-en="4. Timestamps" data-de="4. Zeitstempel">4. Zeitstempel</div>
+      <div class="lv" data-en="%s" data-de="%s">%s</div>
     </div>
   </div>
 
@@ -548,9 +572,7 @@ func RenderStandaloneProofCardHTML(res *ShareResult) []byte {
 		html.EscapeString(whatDone),
 		html.EscapeString(sourcesEN), html.EscapeString(sourcesDE), html.EscapeString(sourcesDE),
 		html.EscapeString(resultEN), html.EscapeString(resultDE), html.EscapeString(resultDE),
-		html.EscapeString(anchorLabelEN), html.EscapeString(ts),
-		html.EscapeString(anchorLabelDE), html.EscapeString(ts),
-		html.EscapeString(anchorLabelDE), html.EscapeString(ts),
+		html.EscapeString(tsRowEN), html.EscapeString(tsRowDE), html.EscapeString(tsRowDE),
 		html.EscapeString(evidenceSummary),
 		html.EscapeString(cleanMD),
 		privHTML.String(),

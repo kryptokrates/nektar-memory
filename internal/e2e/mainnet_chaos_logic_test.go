@@ -21,6 +21,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/gitremote"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
+	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -135,24 +136,32 @@ func TestChaos02_DeadJudgeFailClosedAndCorruptedBrainRecovery(t *testing.T) {
 	ctx := context.Background()
 	app := openChaosApp(t, func(c *service.Config) {
 		c.JudgeURL = "http://127.0.0.1:1" // guaranteed dead port
-		c.RequireJudgeGate = true
+		c.RequireJudgeGate = false
 		c.JudgePolicyShard = "governance"
 	})
 
-	// 1. Standalone Remember/Recall still works even while Judge is dead.
+	// 1. Standalone Remember/Recall/Ingest works while Judge is dead when RequireJudgeGate is false.
 	brainDir := filepath.Join(t.TempDir(), "resilience-brain")
 	if _, err := app.InitAndSyncBrain(ctx, brainDir, "resilience", "main", mdsync.BrainInitOptions{}); err != nil {
-		t.Fatalf("InitAndSyncBrain while judge dead: %v", err)
+		t.Fatalf("InitAndSyncBrain while judge dead (standalone): %v", err)
 	}
 	secretPath := filepath.Join(brainDir, "memory", "vault.md")
 	if err := os.WriteFile(secretPath, []byte("# Ops\n\nNormal note.\n\n> [!LOCK]\n> DEAD-JUDGE-VAULT-SECRET-777\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.Ingest(ctx, ingest.Request{Source: brainDir, Repo: "resilience", Branch: "main"}); err != nil {
-		t.Fatalf("Ingest while judge dead: %v", err)
+		t.Fatalf("Ingest while judge dead (standalone): %v", err)
 	}
 
-	// 2. Fail-closed gate MUST refuse MaterializeOperatorCLI(Unseal=true) & private ExportGitBrain when Judge is dead!
+	// 2. Arm RequirePolicyGate=true against dead Judge -> writes, unseal, and private export MUST fail closed!
+	app.Judge = judgebridge.New(judgebridge.Config{
+		BaseURL:           "http://127.0.0.1:1",
+		RequirePolicyGate: true,
+		PolicyShard:       "governance",
+	})
+	if _, err := app.Remember(ctx, "hermes", memengine.RememberInput{Shard: "resilience", Text: "blocked write"}); err == nil {
+		t.Fatal("SECURITY VIOLATION: Remember succeeded with dead Judge under RequireJudgeGate=true")
+	}
 	if _, err := app.MaterializeOperatorCLI(ctx, service.MaterializeInput{
 		Space:   "resilience",
 		OutPath: filepath.Join(t.TempDir(), "unsealed"),

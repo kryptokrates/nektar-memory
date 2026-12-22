@@ -92,7 +92,7 @@ func planScannedItem(
 	}
 
 	if item.Kind == KindRichBinary {
-		storeRaw := (!req.Public && !req.Sell) || req.IncludeRaw
+		storeRaw := !req.Public || req.IncludeRaw
 		return plannedFileOp{
 			normPath:      normPath,
 			absPath:       item.AbsPath,
@@ -139,6 +139,9 @@ func planExtractedDoc(
 	if err != nil || strings.TrimSpace(doc.Markdown) == "" {
 		return plannedFileOp{}, nil, true
 	}
+	if isGeneratedReadOnlyIndex(normPath, doc.Markdown) {
+		return plannedFileOp{}, nil, true
+	}
 	prev := stateMap[normPath]
 	srcSHA := strings.ToLower(strings.TrimSpace(doc.SourceSHA256))
 	if srcSHA == "" {
@@ -149,7 +152,7 @@ func planExtractedDoc(
 		srcSHA = hex.EncodeToString(sum[:])
 	}
 
-	md := doc.Markdown
+	md, priorNoteSeq := stripMaterializedProjectionWrapper(doc.Markdown)
 	if doc.Title != "" && !strings.HasPrefix(strings.TrimSpace(md), "# ") {
 		md = "# " + strings.TrimSpace(doc.Title) + "\n\n" + md
 	}
@@ -175,9 +178,9 @@ func planExtractedDoc(
 		return plannedFileOp{}, nil, true
 	}
 
-	preserveExistingRawBlob := prev.TreeCommitted && ((!req.Public && !req.Sell) || req.IncludeRaw)
+	preserveExistingRawBlob := prev.TreeCommitted && (!req.Public || req.IncludeRaw)
 	var treeBytes []byte
-	if !preserveExistingRawBlob {
+	if !preserveExistingRawBlob && !mustScrub && len(shattered.Locks) == 0 {
 		provHeader := fmt.Sprintf("<!-- nektar-source-sha256: %s -->\n", srcSHA)
 		treeBytes = []byte(provHeader + md)
 	}
@@ -193,6 +196,7 @@ func planExtractedDoc(
 		rawTreeBytes:  treeBytes,
 		shattered:     &shattered,
 		redactions:    totalRedactions,
+		priorNoteSeq:  priorNoteSeq,
 		modelOverride: modelID,
 		sourceTag:     "ingest:ai:" + shortSHA(srcSHA),
 	}, nil, false
@@ -227,7 +231,7 @@ func (s *Service) executeIngestPlan(
 	if cls == "" {
 		cls = "general"
 	}
-	distilled := req.Public || req.Sell || req.ScrubPrivate
+	distilled := req.Public || req.ScrubPrivate
 
 	const ingestBatchTarget = 64
 	type queuedFileSpan struct {
@@ -302,6 +306,7 @@ func (s *Service) executeIngestPlan(
 					Class:         cls,
 					Public:        req.Public,
 					BorgGroup:     req.BorgGroup,
+					UseGGM:        !req.Public && req.BorgGroup == "",
 					Principal:     req.Principal,
 					AutoAnchor:    false,
 				})

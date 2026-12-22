@@ -70,6 +70,9 @@ type ShareResult struct {
 	SignerPub        string             `json:"signerPub,omitempty"`
 	ReceiptToken     string             `json:"receiptToken,omitempty"`
 	TimestampUnix    int64              `json:"timestampUnix"`
+	ObservedUnix     int64              `json:"observedUnix,omitempty"`
+	RecordedUnix     int64              `json:"recordedUnix,omitempty"`
+	ConfirmedUnix    int64              `json:"confirmedUnix,omitempty"`
 	Anchored         bool               `json:"anchored"`
 	AnchorTxID       string             `json:"anchorTxid,omitempty"`
 	Shared           []SharePreviewItem `json:"shared"`
@@ -84,15 +87,22 @@ type ShareResult struct {
 	TruthNote        string             `json:"truthNote"`
 }
 
-var reLockCalloutBlock = regexp.MustCompile(`(?ms)^[ \t]*>\s*\[!(?:LOCK|ONLY-ME)\][^\n]*\n(?:[ \t]*>[^\n]*\n?)*`)
+var (
+	reLockCalloutBlock = regexp.MustCompile(`(?ms)^[ \t]*>\s*\[!(?:LOCK|ONLY[-_]ME)\][^\n]*(?:\n[ \t]*>[^\n]*)*\n?`)
+	reLockCommentBlock = regexp.MustCompile(`(?is)<!--\s*nektar:(?:lock|only-me)\s*-->.*?<!--\s*/nektar:(?:lock|only-me)\s*-->`)
+	reLockBracketBlock = regexp.MustCompile(`(?is)\[LOCK\].*?\[/LOCK\]`)
+)
 
 func stripLockedCalloutsForShare(md string) (cleaned string, count int) {
 	norm := strings.ReplaceAll(md, "\r\n", "\n")
-	cleaned = reLockCalloutBlock.ReplaceAllStringFunc(norm, func(match string) string {
+	replaceFn := func(match string) string {
 		count++
 		sum := sha256.Sum256([]byte(strings.TrimSpace(match)))
 		return fmt.Sprintf("> [!LOCKED] Private block kept on author's device (sha256:%s)\n", hex.EncodeToString(sum[:8]))
-	})
+	}
+	cleaned = reLockCalloutBlock.ReplaceAllStringFunc(norm, replaceFn)
+	cleaned = reLockCommentBlock.ReplaceAllStringFunc(cleaned, replaceFn)
+	cleaned = reLockBracketBlock.ReplaceAllStringFunc(cleaned, replaceFn)
 	return cleaned, count
 }
 
@@ -314,6 +324,7 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		Title:             firstHeadingOrStem("", cleanMD),
 		SignerPub:         signerPub,
 		TimestampUnix:     now,
+		RecordedUnix:      now,
 		SecretsScrubbed:   len(findings) + extraRedactions,
 		LockedBlocksKept:  inlineLocks + lockedNotes,
 		PrivateNotesKept:  privNotes,
@@ -325,6 +336,9 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 	}
 	if cap != nil {
 		out.SessionID = cap.SessionID
+		if cap.UpdatedUnix > 0 {
+			out.ObservedUnix = cap.UpdatedUnix
+		}
 		goalNoLocks, _ := stripLockedCalloutsForShare(cap.PromptGoal)
 		cleanGoal, _, _, _ := scrubAndHarvestShareMarkdown(ctx, a, space, goalNoLocks, req.CWD, false)
 		outcomeNoLocks, _ := stripLockedCalloutsForShare(cap.OutcomeSummary)

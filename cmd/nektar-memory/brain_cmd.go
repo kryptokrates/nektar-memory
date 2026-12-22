@@ -390,7 +390,7 @@ func cmdBrainTurnSync(args []string) error {
 	branch := fs.String("branch", "main", "Branch name")
 	role := fs.String("role", "owner", "Speaker role: owner | agent")
 	kind := fs.String("kind", "turn", "Entry kind: turn | decision | lesson | note | memory_write")
-	client := fs.String("client", "hermes", "Client identifier for access log")
+	client := fs.String("client", "auto", "Client identifier for access log")
 	textFlag := fs.String("text", "", "Verbatim text (reads stdin when empty or '-')")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -546,7 +546,7 @@ func cmdBrainExportGit(args []string) error {
 	space := fs.String("space", "", "Space name (required)")
 	branch := fs.String("branch", "main", "Branch name")
 	outDir := fs.String("out", "", "Target directory for pure-Go standard .git workspace (required)")
-	includePrivate := fs.Bool("include-private", false, "Include Private L25 notes (still never plaintext [!LOCK] secrets)")
+	includePrivate := fs.Bool("include-private", false, "Include Working Memory notes (still never plaintext [!LOCK] secrets)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

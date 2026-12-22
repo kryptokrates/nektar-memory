@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
@@ -18,8 +20,35 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
+const (
+	kvHandoffDispatches  = "handoff:dispatches:v1"
+	maxHandoffDispatches = 128
+)
+
+type handoffDispatchRecord struct {
+	HandoffID  string `json:"handoffId"`
+	Space      string `json:"space"`
+	SessionID  string `json:"sessionId,omitempty"`
+	FromAgent  string `json:"fromAgent,omitempty"`
+	ToAgent    string `json:"toAgent,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	BaseHead   string `json:"baseHead,omitempty"`
+	Status     string `json:"status"` // "in_transit" | "accepted"
+	RecordedAt string `json:"recordedAt"`
+	AcceptedBy string `json:"acceptedBy,omitempty"`
+	AcceptedAt string `json:"acceptedAt,omitempty"`
+}
+
 type handoffPacketResult struct {
 	OK               bool     `json:"ok"`
+	HandoffID        string   `json:"handoffId,omitempty"`
+	Status           string   `json:"status,omitempty"`
+	FromAgent        string   `json:"fromAgent,omitempty"`
+	ToAgent          string   `json:"toAgent,omitempty"`
+	BaseHead         string   `json:"baseHead,omitempty"`
+	RecordedAt       string   `json:"recordedAt,omitempty"`
+	AcceptedBy       string   `json:"acceptedBy,omitempty"`
+	AcceptedAt       string   `json:"acceptedAt,omitempty"`
 	Space            string   `json:"space"`
 	Branch           string   `json:"branch,omitempty"`
 	SessionID        string   `json:"sessionId,omitempty"`
@@ -38,11 +67,95 @@ type handoffPacketResult struct {
 	Markdown         string   `json:"markdown"`
 }
 
+func newHandoffID() string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "hf-" + hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("hf-%d", time.Now().UnixNano())
+}
+
+func normalizeAgentSlug(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func recordHandoffDispatch(app *service.App, pkt *handoffPacketResult) {
+	if app == nil || app.DB == nil || pkt == nil || pkt.HandoffID == "" {
+		return
+	}
+	var list []handoffDispatchRecord
+	_, _ = app.DB.GetJSON(kvHandoffDispatches, &list)
+	list = append(list, handoffDispatchRecord{
+		HandoffID:  pkt.HandoffID,
+		Space:      pkt.Space,
+		SessionID:  pkt.SessionID,
+		FromAgent:  pkt.FromAgent,
+		ToAgent:    pkt.ToAgent,
+		Branch:     pkt.Branch,
+		BaseHead:   pkt.BaseHead,
+		Status:     pkt.Status,
+		RecordedAt: pkt.RecordedAt,
+	})
+	if len(list) > maxHandoffDispatches {
+		list = list[len(list)-maxHandoffDispatches:]
+	}
+	_ = app.DB.SetJSON(kvHandoffDispatches, list)
+}
+
+func acceptHandoffDispatch(ctx context.Context, app *service.App, handoffID, asAgent, cwd string, allowMovedHead bool) (*handoffDispatchRecord, error) {
+	id := strings.ToLower(strings.TrimSpace(handoffID))
+	agent := normalizeAgentSlug(asAgent)
+	if id == "" {
+		return nil, fmt.Errorf("handoff -accept requires a handoffId")
+	}
+	if agent == "" {
+		return nil, fmt.Errorf("handoff -accept requires -as <agent> (e.g. codex, cursor, claude)")
+	}
+	if app == nil || app.DB == nil {
+		return nil, fmt.Errorf("handoff database unavailable")
+	}
+	var list []handoffDispatchRecord
+	if _, err := app.DB.GetJSON(kvHandoffDispatches, &list); err != nil {
+		return nil, fmt.Errorf("read handoff ledger: %w", err)
+	}
+	idx := -1
+	for i := range list {
+		if strings.EqualFold(list[i].HandoffID, id) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("REFUSED-UNKNOWN-HANDOFF: handoff %q was not found in this node's ledger", id)
+	}
+	rec := list[idx]
+	if rec.Status == "accepted" {
+		return &rec, fmt.Errorf("REFUSED-DUPLICATE-HANDOFF: handoff %s was already accepted by %s at %s", rec.HandoffID, rec.AcceptedBy, rec.AcceptedAt)
+	}
+	if rec.ToAgent != "" && !strings.EqualFold(rec.ToAgent, agent) {
+		return &rec, fmt.Errorf("REFUSED-WRONG-RECIPIENT: handoff %s was addressed to %s, not %s", rec.HandoffID, rec.ToAgent, agent)
+	}
+	if !allowMovedHead && rec.BaseHead != "" {
+		_, curHead, _ := inspectGitWorkingTreeForHandoff(ctx, cwd)
+		if curHead != "" && !strings.EqualFold(curHead, rec.BaseHead) {
+			return &rec, fmt.Errorf("REFUSED-STALE-HEAD: handoff %s was created at commit %s, but current HEAD is %s (re-run nektar handoff or pass -allow-moved-head)", rec.HandoffID, rec.BaseHead, curHead)
+		}
+	}
+	rec.Status = "accepted"
+	rec.AcceptedBy = agent
+	rec.AcceptedAt = time.Now().UTC().Format(time.RFC3339)
+	list[idx] = rec
+	if err := app.DB.SetJSON(kvHandoffDispatches, list); err != nil {
+		return nil, fmt.Errorf("persist handoff acceptance: %w", err)
+	}
+	return &rec, nil
+}
+
 func cmdHandoff(args []string) error {
 	var g globalFlags
-	var space, sessionID, nextAction, outFile, cwdOverride string
+	var space, sessionID, nextAction, outFile, cwdOverride, toAgent, acceptID, asAgent string
 	var limit int
-	var copyMD, asJSON bool
+	var copyMD, asJSON, allowMovedHead bool
 
 	fs := flag.NewFlagSet("handoff", flag.ContinueOnError)
 	fs.Usage = func() {
@@ -59,6 +172,10 @@ Flags:
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", "", "Source Space (auto-detected from current repo or linked Git worktree)")
 	fs.StringVar(&sessionID, "session", "", "Specific coding-session ID (defaults to latest session in Space)")
+	fs.StringVar(&toAgent, "to", "", "Optional intended recipient agent (e.g. codex, cursor, hermes)")
+	fs.StringVar(&acceptID, "accept", "", "Accept an existing in_transit handoffId instead of creating a new packet")
+	fs.StringVar(&asAgent, "as", "", "Accepting agent identity (required with -accept)")
+	fs.BoolVar(&allowMovedHead, "allow-moved-head", false, "Allow -accept even if git HEAD moved since handoff creation")
 	fs.StringVar(&nextAction, "next", "", "Explicit next-step instruction for the incoming agent")
 	fs.StringVar(&outFile, "out", "", "Write Markdown handoff packet to file (e.g. HANDOFF.md)")
 	fs.StringVar(&cwdOverride, "cwd", "", "Working directory override")
@@ -88,13 +205,27 @@ Flags:
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+	if strings.TrimSpace(acceptID) != "" {
+		rec, aErr := acceptHandoffDispatch(ctx, app, acceptID, asAgent, cwd, allowMovedHead)
+		if aErr != nil {
+			return aErr
+		}
+		if asJSON {
+			return printJSON(rec)
+		}
+		fmt.Printf("Accepted handoff %s as %s (from %s, base %s). No duplicate pickup is allowed. Continue from the packet's Next Action.\n",
+			rec.HandoffID, rec.AcceptedBy, rec.FromAgent, rec.BaseHead)
+		return nil
+	}
 	pkt := buildHandoffPacket(ctx, app, handoffBuildOpts{
 		cwd:        cwd,
 		space:      space,
 		sessionID:  sessionID,
+		toAgent:    toAgent,
 		nextAction: nextAction,
 		noteLimit:  limit,
 	})
+	recordHandoffDispatch(app, pkt)
 
 	if strings.TrimSpace(outFile) != "" {
 		cleanOut := filepath.Clean(strings.TrimSpace(outFile))
@@ -162,9 +293,9 @@ func scrubHandoffLine(raw string, scrubbedCount *int) string {
 	}
 }
 
-func inspectGitWorkingTreeForHandoff(ctx context.Context, cwd string) (branch string, dirty []string) {
+func inspectGitWorkingTreeForHandoff(ctx context.Context, cwd string) (branch, head string, dirty []string) {
 	if strings.TrimSpace(cwd) == "" {
-		return "", nil
+		return "", "", nil
 	}
 	gitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -172,6 +303,10 @@ func inspectGitWorkingTreeForHandoff(ctx context.Context, cwd string) (branch st
 	bCmd := exec.CommandContext(gitCtx, "git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD") //nolint:gosec // read-only local git status
 	if out, err := bCmd.Output(); err == nil {
 		branch = strings.TrimSpace(string(out))
+	}
+	hCmd := exec.CommandContext(gitCtx, "git", "-C", cwd, "rev-parse", "--short", "HEAD") //nolint:gosec // read-only local git HEAD
+	if out, err := hCmd.Output(); err == nil {
+		head = strings.TrimSpace(string(out))
 	}
 	sCmd := exec.CommandContext(gitCtx, "git", "-C", cwd, "status", "--porcelain") //nolint:gosec // read-only local git status
 	if out, err := sCmd.Output(); err == nil {
@@ -186,7 +321,7 @@ func inspectGitWorkingTreeForHandoff(ctx context.Context, cwd string) (branch st
 			}
 		}
 	}
-	return branch, dirty
+	return branch, head, dirty
 }
 
 func selectHandoffSessions(
@@ -372,23 +507,30 @@ type handoffBuildOpts struct {
 	cwd        string
 	space      string
 	sessionID  string
+	toAgent    string
 	nextAction string
 	noteLimit  int
 }
 
 func buildHandoffPacket(ctx context.Context, app *service.App, opts handoffBuildOpts) *handoffPacketResult {
 	initialSpace := resolveHandoffSpace(app, opts.cwd, opts.space)
-	gitBranch, dirtyFiles := inspectGitWorkingTreeForHandoff(ctx, opts.cwd)
+	gitBranch, gitHead, dirtyFiles := inspectGitWorkingTreeForHandoff(ctx, opts.cwd)
 	space, activeCap, recentCaps := selectHandoffSessions(ctx, app, initialSpace, opts.space, opts.sessionID)
 
 	scrubbed := 0
 	pkt := &handoffPacketResult{
 		OK:               true,
+		HandoffID:        newHandoffID(),
+		Status:           "in_transit",
+		ToAgent:          normalizeAgentSlug(opts.toAgent),
+		BaseHead:         gitHead,
+		RecordedAt:       time.Now().UTC().Format(time.RFC3339),
 		Space:            space,
 		Branch:           gitBranch,
 		UncommittedFiles: scrubUniqueBounded(dirtyFiles, 12, &scrubbed),
 	}
 	populateActiveSessionHandoff(pkt, activeCap, &scrubbed)
+	pkt.FromAgent = normalizeAgentSlug(pkt.Client)
 	pkt.DeadEnds = collectHandoffDeadEnds(activeCap, recentCaps, &scrubbed)
 	pkt.RepoNotes = collectHandoffRepoNotes(ctx, app, space, pkt.Goal, opts.noteLimit, &scrubbed)
 
@@ -413,7 +555,24 @@ func renderHandoffMarkdown(pkt *handoffPacketResult) string {
 		headerBranch = " · branch `" + pkt.Branch + "`"
 	}
 	fmt.Fprintf(&b, "# Nektar Agent Handoff (`%s`%s)\n", pkt.Space, headerBranch)
-	b.WriteString("> Secret-scrubbed context packet. Reuse `[VERIFIED]` facts; do NOT repeat quarantined dead-ends.\n\n")
+	b.WriteString("> Secret-scrubbed context packet. Reuse `[VERIFIED]` facts; do NOT repeat quarantined dead-ends.\n")
+	if pkt.HandoffID != "" {
+		toLabel := pkt.ToAgent
+		if toLabel == "" {
+			toLabel = "any-agent"
+		}
+		fromLabel := pkt.FromAgent
+		if fromLabel == "" {
+			fromLabel = "agent"
+		}
+		headPart := ""
+		if pkt.BaseHead != "" {
+			headPart = " · base `" + pkt.BaseHead + "`"
+		}
+		fmt.Fprintf(&b, "> Handoff `%s` · from `%s` -> `%s`%s · status `%s` · accept: `nektar handoff -accept %s -as <agent>`\n",
+			pkt.HandoffID, fromLabel, toLabel, headPart, pkt.Status, pkt.HandoffID)
+	}
+	b.WriteByte('\n')
 
 	if pkt.SessionID != "" {
 		shortID := pkt.SessionID

@@ -36,8 +36,8 @@ var ErrPlaintextSecretRefused = errors.New("doors: plaintext secret file refused
 // ErrDeviceRevokedOrUnauthorized is returned when an unenrolled or SMT-revoked device tries to unlock a door.
 var ErrDeviceRevokedOrUnauthorized = errors.New("doors: device key is revoked or not admitted to borg hall")
 
-// ErrJudgeRequiredForDoorUnlock is returned fail-closed when UnlockDoorGoverned runs without a live Robot Judge (:18420).
-var ErrJudgeRequiredForDoorUnlock = errors.New("doors: Robot Judge (:18420) is required for governed door unlock (fail-closed)")
+// ErrJudgeRequiredForDoorUnlock is returned fail-closed when UnlockDoorGoverned runs without a live Immune System (:18420).
+var ErrJudgeRequiredForDoorUnlock = errors.New("doors: Immune System (:18420) is required for governed door unlock (fail-closed)")
 
 // DoorEntry is the secret-free metadata stored for a bsecret:// door.
 type DoorEntry struct {

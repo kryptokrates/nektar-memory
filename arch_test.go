@@ -162,13 +162,16 @@ func TestArchDRYAndPurityBoundaries(t *testing.T) {
 func TestArchFileSizeRatchet(t *testing.T) {
 	const (
 		hardMaxProdLines    = 1200
-		defaultMaxProdLines = 800
+		defaultMaxProdLines = 750
 	)
 	legacyFileLineCeilings := map[string]int{
 		"cmd/nektar-memory/main.go":            881,
 		"internal/gitremote/hub_sync.go":       841,
 		"internal/hooks/runner.go":             936,
 		"internal/ilang/provenance.go":         842,
+		"internal/judgebridge/client.go":       765,
+		"internal/memindex/graph.go":           795,
+		"internal/memindex/sessions.go":        760,
 		"internal/service/app.go":              973,
 		"internal/service/brain_provenance.go": 916,
 	}
@@ -202,6 +205,49 @@ func TestArchFileSizeRatchet(t *testing.T) {
 	for relPath := range legacyFileLineCeilings {
 		if !seen[relPath] {
 			t.Errorf("%s: stale entry in legacyFileLineCeilings (file removed/renamed); delete it to tighten ratchet", relPath)
+		}
+	}
+}
+
+// TestArchPackageSizeRatchet prevents lateral God-package sprawl across nektar-memory.
+func TestArchPackageSizeRatchet(t *testing.T) {
+	const defaultMaxPkgProdLines = 5000
+	legacyPkgCeilings := map[string]int{
+		"internal/service": 8400,
+	}
+
+	got := make(map[string]int)
+	walkProdGoFiles(t, []string{"internal", "cmd"}, func(relPath string, _ *ast.File) {
+		pkgDir := filepath.ToSlash(filepath.Dir(relPath))
+		raw, err := os.ReadFile(relPath)
+		if err != nil {
+			t.Errorf("read %s: %v", relPath, err)
+			return
+		}
+		lines := bytes.Count(raw, []byte("\n"))
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		got[pkgDir] += lines
+	})
+
+	for pkgDir, lines := range got {
+		if ceiling, pinned := legacyPkgCeilings[pkgDir]; pinned {
+			if lines > ceiling {
+				t.Errorf("%s: package grew to %d prod LOC (exceeds anti-calcification ceiling %d LOC) — extract focused subpackage or prune dead code", pkgDir, lines, ceiling)
+			}
+			if lines <= defaultMaxPkgProdLines {
+				t.Errorf("%s: shrunk to %d prod LOC (<= %d); remove from legacyPkgCeilings to tighten ratchet", pkgDir, lines, defaultMaxPkgProdLines)
+			}
+			continue
+		}
+		if lines > defaultMaxPkgProdLines {
+			t.Errorf("%s: package grew to %d prod LOC (exceeds default package cap %d LOC); carve clean subpackage boundary", pkgDir, lines, defaultMaxPkgProdLines)
+		}
+	}
+	for pkgDir := range legacyPkgCeilings {
+		if _, ok := got[pkgDir]; !ok {
+			t.Errorf("%s: stale entry in legacyPkgCeilings; delete it", pkgDir)
 		}
 	}
 }

@@ -134,7 +134,7 @@ func BindLockTokens(bodyTemplate string, bind func(idx int) string) string {
 // FormatRedactedPlaceholder renders a safe Level-80 stub for disk/MCP output with zero secret leakage.
 func FormatRedactedPlaceholder(isMD bool, space string, seq int64, eh16 string) string {
 	if isMD {
-		return fmt.Sprintf("> [!LOCKED]\n> Sealed in Nektar Vault (`%s#%d` · `eh:%s`). Run `nektar materialize --unseal` locally as owner to restore.", space, seq, eh16)
+		return fmt.Sprintf("> [!LOCKED]\n> Sealed in Nektar Vault (`%s#%d` · `eh:%s`). Run `nektar-memory materialize --unseal` locally as owner to restore.", space, seq, eh16)
 	}
 	return fmt.Sprintf("[LOCKED: %s#%d eh:%s]", space, seq, eh16)
 }

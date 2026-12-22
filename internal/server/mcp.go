@@ -32,7 +32,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "nektar-memory manages encrypted, Git-versioned Markdown Memory Spaces (notes, plans, drafts, branches, diffs, merges, tags, time-travel recall, and signed nektarr1.* receipts) plus 100% offline iLang v5.0 tools. Use `remember` to save a note (branch-aware, L0/L25/L80), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|status|judge_status`). For formal yes/no rule enforcement (PROVEN/DENIED verdicts), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Robot Judge."
+	instructions := "nektar-memory manages your Shared Brain: encrypted, Git-versioned Markdown Spaces shared across Claude Code, Cursor, Codex, Gemini, Obsidian, Hermes, and OpenClaw — with <2 ms drift checks, Locked Vault secret isolation, and signed nektarr1.* receipts. Access Zones: Public, Working Memory (default), and Locked Vault (secrets hidden from search, chat bots, and exports). Use `remember` to save a note (branch-aware), `recall` to search or time-travel (`atCommit`), `groundedAnswer` to issue a signed receipt over cited notes, and `memory` for Space & Git operations (`list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|status|judge_status`). For deterministic Immune System rules (`PROVEN`/`DENIED`/`UNPROVABLE`), promote facts via `memory(action='promote_to_judge')` or use the connected Nektar Immune System (:18420)."
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -92,7 +92,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonToolResult(res), res, nil
+		return jsonToolResult(res)
 	})
 
 	// 2. recall
@@ -130,7 +130,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 			return nil, nil, err
 		}
 		out := map[string]any{"count": len(items), "notes": items}
-		return jsonToolResult(out), out, nil
+		return jsonToolResult(out)
 	})
 
 	// 3. groundedAnswer
@@ -160,7 +160,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonToolResult(res), res, nil
+		return jsonToolResult(res)
 	})
 
 	// 4. verify
@@ -169,18 +169,18 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "verify",
-		Description: "Verify a nektarr1.* receipt token locally (or via a connected nektar Robot Judge).",
+		Description: "Verify a nektarr1.* receipt token locally (or via a connected nektar Immune System at :18420).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args verifyArgs) (*mcp.CallToolResult, any, error) {
 		res, err := app.VerifyToken(ctx, args.Token)
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonToolResult(res), res, nil
+		return jsonToolResult(res)
 	})
 
 	// 5. memory (Git-versioned Spaces, branches, diffs, merges, tags, read, ingest, materialize, anchor, promote_to_judge, sessions, graph, consolidate)
 	type memoryArgs struct {
-		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|status|judge_status"`
+		Action      string            `json:"action" jsonschema:"list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|promote_session|share|share_preview|adopt|graph|backlinks|consolidate|issue_keyring|rotate_epoch|export_zip|verify_zip|import_zip|status|judge_status"`
 		Memory      string            `json:"memory,omitempty" jsonschema:"Space name"`
 		Branch      string            `json:"branch,omitempty"`
 		Path        string            `json:"path,omitempty"`
@@ -205,6 +205,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "memory",
 		Description: "Manage Git-versioned Memory Spaces (list, log, branches, read, diff, merge, ingest, materialize, sessions, graph, consolidate, status).",
+		InputSchema: compactMemoryToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args memoryArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var out any
@@ -416,7 +417,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonToolResult(out), out, nil
+		return jsonToolResult(out)
 	})
 
 	// 6. ilang (100% offline MIT canon, validators, deterministic f_v5, and Mem-Forever brain boot/paste/handoff tools)
@@ -435,6 +436,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
 		Description: "Offline iLang v5.0 validator, lookup, f_v5 evaluator, and boot/paste/handoff packets.",
+		InputSchema: compactILangToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))
 		var (
@@ -473,7 +475,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonToolResult(out), out, nil
+		return jsonToolResult(out)
 	})
 
 	return srv
@@ -490,11 +492,48 @@ func normalizeMergeStrategy(raw string) string {
 	}
 }
 
-func jsonToolResult(v any) *mcp.CallToolResult {
-	b, _ := json.MarshalIndent(v, "", "  ")
+func compactMemoryToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action":   map[string]any{"type": "string", "description": "list|log|branches|read|diff|branch|merge|tag|tags|forget|anchor|ingest|materialize|promote_to_judge|sessions|share|adopt|graph|consolidate|status|judge_status"},
+			"memory":   map[string]any{"type": "string", "description": "Space name"},
+			"branch":   map[string]any{"type": "string"},
+			"path":     map[string]any{"type": "string"},
+			"format":   map[string]any{"type": "string"},
+			"atCommit": map[string]any{"type": "string"},
+			"source":   map[string]any{"type": "string"},
+			"from":     map[string]any{"type": "string"},
+			"to":       map[string]any{"type": "string"},
+			"strategy": map[string]any{"type": "string"},
+		},
+	}
+}
+
+func compactILangToolSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"action"},
+		"properties": map[string]any{
+			"action": map[string]any{"type": "string", "description": "manifest|runtime|full|validate|lookup|soul|fv5|boot_packet|paste_packet|handoff_review"},
+			"text":   map[string]any{"type": "string"},
+			"query":  map[string]any{"type": "string"},
+			"space":  map[string]any{"type": "string"},
+			"strict": map[string]any{"type": "boolean"},
+		},
+	}
+}
+
+func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
+	// Compact single-copy JSON (no indentation bloat, no duplicate StructuredContent wire payload).
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
 			&mcp.TextContent{Text: string(b)},
 		},
-	}
+	}, nil, nil
 }

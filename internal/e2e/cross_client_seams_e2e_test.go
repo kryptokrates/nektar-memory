@@ -445,6 +445,8 @@ func TestCrossClientSeams_CodexClaudeObsidianHermes(t *testing.T) {
 	// SEAM 4: Hermes Plugin & Judge Operator-Token Auto-Discovery
 	// =========================================================================
 	// 4a. SyncMarkdownFactsToJudgeExt + SyncVerifiedILang MUST auto-discover operator-token (not plain http-token -> zero HTTP 403!).
+	factsBefore := syncedFactCalls
+	rulesBefore := syncedRuleCalls
 	if _, _, err := app.SyncMarkdownFactsToJudgeExt(ctx, "obsidianvault", treasuryNote, "finance", false); err != nil {
 		t.Fatalf("SyncMarkdownFactsToJudgeExt failed (operator-token handoff broken?): %v", err)
 	}
@@ -455,8 +457,8 @@ func TestCrossClientSeams_CodexClaudeObsidianHermes(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Judge.SyncVerifiedILang failed (operator-token handoff broken?): %v", err)
 	}
-	if syncedFactCalls != 1 || syncedRuleCalls != 1 {
-		t.Fatalf("expected 1 fact sync + 1 rule sync with operator-token, got facts=%d rules=%d", syncedFactCalls, syncedRuleCalls)
+	if syncedFactCalls-factsBefore != 1 || syncedRuleCalls-rulesBefore != 1 {
+		t.Fatalf("expected 1 fact sync + 1 rule sync with operator-token, got facts=%d rules=%d", syncedFactCalls-factsBefore, syncedRuleCalls-rulesBefore)
 	}
 
 	// 4b. Verify generated Hermes plugin uses English conditional proof attribution (zero hardcoded German).

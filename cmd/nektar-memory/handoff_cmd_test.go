@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,5 +131,99 @@ func TestCmdHandoff_IncludesVerifiedStateQuarantinedDeadEndsDirectivesAndScrubsS
 	diskBytes, err := os.ReadFile(outMDPath)
 	if err != nil || string(diskBytes) != pkt.Markdown {
 		t.Fatalf("expected written %s to match packet Markdown (err=%v)", outMDPath, err)
+	}
+	if !strings.HasPrefix(pkt.HandoffID, "hf-") || pkt.Status != "in_transit" || pkt.FromAgent != "claude" {
+		t.Fatalf("expected handoffId/in_transit/fromAgent metadata, got %+v", pkt)
+	}
+}
+
+func runHandoffCLIForTest(args []string) (string, error) {
+	origOut := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	os.Stdout = w
+	runErr := cmdHandoff(args)
+	_ = w.Close()
+	os.Stdout = origOut
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+	return buf.String(), runErr
+}
+
+func TestCmdHandoff_FaultMatrixWrongRecipientDuplicatePickupAndStaleHead(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "mem-data")
+	repoRoot := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repoRoot}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(repoRoot, "a.txt"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "a.txt")
+	git("commit", "-m", "init")
+
+	// 1. Emit handoff addressed specifically to codex at HEAD #1.
+	emitOut, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-to", "codex", "-json"})
+	if err != nil {
+		t.Fatalf("emit handoff: %v", err)
+	}
+	var pkt handoffPacketResult
+	if err := json.Unmarshal([]byte(emitOut), &pkt); err != nil {
+		t.Fatalf("decode emit JSON: %v\n%s", err, emitOut)
+	}
+	if pkt.ToAgent != "codex" || pkt.BaseHead == "" || pkt.Status != "in_transit" {
+		t.Fatalf("unexpected emitted handoff: %+v", pkt)
+	}
+
+	// 2. Wrong recipient (Case A) MUST fail closed.
+	if _, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-accept", pkt.HandoffID, "-as", "cursor"}); err == nil || !strings.Contains(err.Error(), "REFUSED-WRONG-RECIPIENT") {
+		t.Fatalf("expected REFUSED-WRONG-RECIPIENT, got %v", err)
+	}
+
+	// 3. Valid accept succeeds once.
+	accOut, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-accept", pkt.HandoffID, "-as", "codex", "-json"})
+	if err != nil {
+		t.Fatalf("valid accept failed: %v", err)
+	}
+	var rec handoffDispatchRecord
+	if err := json.Unmarshal([]byte(accOut), &rec); err != nil || rec.Status != "accepted" || rec.AcceptedBy != "codex" {
+		t.Fatalf("unexpected accept record: %+v err=%v", rec, err)
+	}
+
+	// 4. Duplicate pickup (Case D) MUST fail closed.
+	if _, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-accept", pkt.HandoffID, "-as", "codex"}); err == nil || !strings.Contains(err.Error(), "REFUSED-DUPLICATE-HANDOFF") {
+		t.Fatalf("expected REFUSED-DUPLICATE-HANDOFF, got %v", err)
+	}
+
+	// 5. Stale predecessor HEAD mismatch MUST fail closed unless -allow-moved-head is passed.
+	emitOut2, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-to", "hermes", "-json"})
+	if err != nil {
+		t.Fatalf("emit handoff #2: %v", err)
+	}
+	var pkt2 handoffPacketResult
+	if err := json.Unmarshal([]byte(emitOut2), &pkt2); err != nil {
+		t.Fatalf("decode emit #2: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoRoot, "a.txt"), []byte("v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "a.txt")
+	git("commit", "-m", "advance head")
+	if _, err := runHandoffCLIForTest([]string{"-data-dir", dataDir, "-memory-net", "-cwd", repoRoot, "-accept", pkt2.HandoffID, "-as", "hermes"}); err == nil || !strings.Contains(err.Error(), "REFUSED-STALE-HEAD") {
+		t.Fatalf("expected REFUSED-STALE-HEAD, got %v", err)
 	}
 }

@@ -38,6 +38,9 @@ func (b *InProcessBackend) rememberNote(ctx context.Context, clientID string, in
 	if b.RememberNote != nil {
 		return b.RememberNote(ctx, clientID, in)
 	}
+	if in.BorgGroup == "" && !in.Public && in.Level > 0 {
+		in.UseGGM = true
+	}
 	return b.Mem.Remember(ctx, in)
 }
 
@@ -152,7 +155,7 @@ func (b *InProcessBackend) AutoPromoteSession(ctx context.Context, clientID, ses
 	}
 	cap, err := b.Index.GetSessionCapsule(ctx, sessionID)
 	if err != nil || cap == nil {
-		return &AutoPromoteSummary{SessionID: sessionID}, nil
+		return &AutoPromoteSummary{SessionID: sessionID}, nil //nolint:nilerr // missing session capsule is a no-op promotion
 	}
 	if allowFn != nil && !allowFn(cap.Space) {
 		return &AutoPromoteSummary{SessionID: sessionID}, nil

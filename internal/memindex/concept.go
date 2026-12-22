@@ -77,23 +77,75 @@ func addClusterIdx(key string, ci int) {
 	termToClusterIndices[key] = append(existing, ci)
 }
 
-// stripInlineLockedCallouts strips `> [!LOCK]`, `> [!LOCKED]`, and `> [!ONLY-ME]` callouts
-// while preserving code blocks so unlocked code symbols remain searchable and locked secrets never enter indexes.
+// stripInlineLockedCallouts strips `> [!LOCK]`, `> [!LOCKED]`, `> [!ONLY-ME]`, `> [!ONLY_ME]`,
+// `<!-- nektar:lock -->...<!-- /nektar:lock -->`, `<!-- nektar:only-me -->`, and `[LOCK]...[/LOCK]`
+// while preserving fenced code blocks so unlocked code symbols remain searchable and locked secrets never enter indexes.
 func stripInlineLockedCallouts(body string) string {
 	norm := strings.ReplaceAll(body, "\r\n", "\n")
-	if !strings.Contains(norm, "[!") {
+	if !strings.Contains(norm, "[!") && !strings.Contains(strings.ToUpper(norm), "[LOCK]") &&
+		!strings.Contains(strings.ToLower(norm), "nektar:lock") && !strings.Contains(strings.ToLower(norm), "nektar:only-me") {
 		return norm
 	}
 	lines := strings.Split(norm, "\n")
 	out := make([]string, 0, len(lines))
+	inFence := false
+	fenceChar := byte(0)
 	inLock := false
+	inCommentLock := false
+	inBracketLock := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if inLock && !strings.HasPrefix(trimmed, ">") {
+			inLock = false
+		}
+		if !inCommentLock && !inBracketLock && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
+			ch := trimmed[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+			} else if ch == fenceChar {
+				inFence = false
+				fenceChar = 0
+			}
+			out = append(out, line)
+			continue
+		}
+		if inFence {
+			out = append(out, line)
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		upper := strings.ToUpper(trimmed)
+		if inCommentLock {
+			if strings.Contains(lower, "<!-- /nektar:lock -->") || strings.Contains(lower, "<!-- /nektar:only-me -->") {
+				inCommentLock = false
+			}
+			continue
+		}
+		if inBracketLock {
+			if strings.Contains(upper, "[/LOCK]") {
+				inBracketLock = false
+			}
+			continue
+		}
+		if strings.Contains(lower, "<!-- nektar:lock -->") || strings.Contains(lower, "<!-- nektar:only-me -->") {
+			if !strings.Contains(lower, "<!-- /nektar:lock -->") && !strings.Contains(lower, "<!-- /nektar:only-me -->") {
+				inCommentLock = true
+			}
+			continue
+		}
+		if strings.Contains(upper, "[LOCK]") && !strings.Contains(upper, "[LOCKED") {
+			if !strings.Contains(upper, "[/LOCK]") {
+				inBracketLock = true
+			}
+			continue
+		}
 		if after, ok := strings.CutPrefix(trimmed, ">"); ok {
 			inner := strings.ToUpper(strings.TrimSpace(after))
 			if strings.HasPrefix(inner, "[!LOCK]") || strings.HasPrefix(inner, "[!LOCK ") ||
 				strings.HasPrefix(inner, "[!LOCKED]") || strings.HasPrefix(inner, "[!LOCKED ") ||
-				strings.HasPrefix(inner, "[!ONLY-ME]") || strings.HasPrefix(inner, "[!ONLY-ME ") {
+				strings.HasPrefix(inner, "[!ONLY-ME]") || strings.HasPrefix(inner, "[!ONLY-ME ") ||
+				strings.HasPrefix(inner, "[!ONLY_ME]") || strings.HasPrefix(inner, "[!ONLY_ME ") {
 				inLock = true
 				continue
 			}

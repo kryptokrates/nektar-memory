@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/materialize"
 )
 
@@ -58,18 +60,18 @@ func (a *App) commitInlineRememberLocks(
 		return nil, err
 	}
 	if len(lockRes) != len(sh.Locks) {
-		return nil, fmt.Errorf("remember: incomplete Level-80 inline lock commit (%d/%d)", len(lockRes), len(sh.Locks))
+		return nil, fmt.Errorf("remember: incomplete Locked Vault inline lock commit (%d/%d)", len(lockRes), len(sh.Locks))
 	}
 
 	refs := make([]inlineLockRef, len(sh.Locks))
 	for i, lk := range sh.Locks {
 		r := lockRes[i]
 		if r == nil || r.Seq <= 0 {
-			return nil, fmt.Errorf("remember: missing Level-80 sequence for inline lock #%d", i)
+			return nil, fmt.Errorf("remember: missing Locked Vault sequence for inline lock #%d", i)
 		}
 		stored, gErr := a.DB.GetFragment(in.Shard, r.Seq)
 		if gErr != nil || stored.Level < materialize.LockVaultLevel || len(stored.Ciphertext) == 0 {
-			return nil, fmt.Errorf("remember: Level-80 encryption check failed for %s#%d", in.Shard, r.Seq)
+			return nil, fmt.Errorf("remember: Locked Vault encryption check failed for %s#%d", in.Shard, r.Seq)
 		}
 		eh := core.ToHex(core.ComputeEH(stored.Ciphertext))
 		if len(eh) > 16 {
@@ -106,7 +108,10 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 			mt = "text/markdown"
 		}
 	}
-	sh := materialize.ShatterDocument(virtPath, mt, in.Text)
+	// Always scan using Markdown AST lock detection so > [!LOCK] and <!-- nektar:lock -->
+	// cannot slip through on .txt, .log, .yaml, or extensionless files.
+	detectMT := "text/markdown"
+	sh := materialize.ShatterDocument(virtPath, detectMT, in.Text)
 	if len(sh.Locks) == 0 {
 		return nil
 	}
@@ -116,7 +121,7 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 		return err
 	}
 
-	isMD := materialize.IsMarkdownFile(virtPath, sh.MediaType)
+	isMD := materialize.IsMarkdownFile(virtPath, mt)
 	var boundBuf, redactedBuf bytes.Buffer
 	for _, sl := range sh.Slots {
 		boundBuf.WriteString(materialize.BindLockTokens(sl.BodyTemplate, func(idx int) string {
@@ -139,10 +144,63 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 	}
 
 	in.Text = boundBuf.String()
-	if strings.TrimSpace(in.Path) != "" && !in.PreserveTree && len(in.TreeFileBytes) == 0 {
+	if strings.TrimSpace(in.Path) != "" && !in.PreserveTree {
 		in.TreeFileBytes = redactedBuf.Bytes()
 		if in.TreeFileMediaType == "" {
-			in.TreeFileMediaType = sh.MediaType
+			if mt != "" {
+				in.TreeFileMediaType = mt
+			} else {
+				in.TreeFileMediaType = sh.MediaType
+			}
+		}
+	}
+	return nil
+}
+
+// harvestInlineDoorsOnRemember automatically vaults forgotten inline API keys/tokens
+// outside `> [!LOCK]` blocks into `bsecret://` Secret Doors (`{{DOOR_NAME}}`) before
+// Engine.Remember, FTS5 indexing, or LawBook summary sync — skipping Locked Vault (>= 80),
+// handoff packets (`handoff/**`, masked on paste preview), `soul/evidence.md`, and `log/**`.
+func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.RememberInput) error {
+	if a == nil || a.DB == nil || a.Port == nil || in == nil {
+		return nil
+	}
+	if in.Level >= memengine.LockedNoteLevel || in.Text == "" {
+		return nil
+	}
+	normPath := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(in.Path), "\\", "/"), "./")
+	lowPath := strings.ToLower(normPath)
+	if lowPath == "soul/evidence.md" || strings.HasPrefix(lowPath, "log/") || strings.HasPrefix(lowPath, "handoff/") || strings.HasPrefix(lowPath, ".git/") {
+		return nil
+	}
+	scanKey := "memory/remember.md"
+	if strings.HasSuffix(lowPath, ".md") && (strings.HasPrefix(lowPath, "memory/") || strings.HasPrefix(lowPath, "soul/") || lowPath == "brain.md") {
+		scanKey = normPath
+	} else if normPath != "" {
+		scanKey = "memory/" + strings.TrimLeft(normPath, "/") + ".md"
+	}
+	dm := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
+	rewritten, rep, err := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: in.Text}, false)
+	if err != nil {
+		return err
+	}
+	if rep == nil || len(rep.Findings) == 0 {
+		return nil
+	}
+	updated, ok := rewritten[scanKey]
+	if !ok || updated == "" || updated == in.Text {
+		return nil
+	}
+	in.Text = updated
+	if strings.TrimSpace(in.Path) != "" && !in.PreserveTree {
+		if len(in.TreeFileBytes) > 0 {
+			if treeMap, _, tErr := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: string(in.TreeFileBytes)}, true); tErr == nil {
+				if upTree, okT := treeMap[scanKey]; okT && upTree != "" {
+					in.TreeFileBytes = []byte(upTree)
+				}
+			}
+		} else {
+			in.TreeFileBytes = []byte(updated)
 		}
 	}
 	return nil

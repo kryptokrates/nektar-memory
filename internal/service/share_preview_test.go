@@ -207,10 +207,13 @@ func TestAutoPromoteWritesZeroDirtyGitLatestProofCardWithFourQuestions(t *testin
 	}
 	htmlStr := string(rawCard)
 	for _, want := range []string{
-		"1. Was wurde getan?",
-		"2. Welche Quellen &amp; Dateien?",
-		"3. Welches Ergebnis?",
-		"4. Wann verankert?",
+		"1. Angabe von Agent / Quelle",
+		"2. Aus Nachweis belegt",
+		"3. Beobachtet &amp; geprüft",
+		"4. Zeitstempel",
+		"Beobachtet:",
+		"Erfasst:",
+		"Bestätigt:",
 		"internal/pool/worker.go",
 	} {
 		if !strings.Contains(htmlStr, want) {

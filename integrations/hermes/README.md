@@ -10,4 +10,4 @@ The legacy standalone `nektar-memory` Hermes plugin previously hosted in this fo
 hermes plugins install kryptokrates/nektar-hermes --enable
 ```
 
-Then inside Hermes, run `/nektar connect` to connect your local `nektar-memory` (`http://127.0.0.1:18422/mcp`) alongside the Nektar Robot Judge (`:18420`) with unified verification, branch-isolated Git-DAG memory (`branches`, `read`, `diff`, `merge`, `tag`, `promote_to_judge`), and zero duplicate tools.
+Then inside Hermes, run `/nektar connect` to connect your local `nektar-memory` (`http://127.0.0.1:18422/mcp`) alongside the Nektar Immune System (`:18420`) with unified verification, branch-isolated Git-DAG memory (`branches`, `read`, `diff`, `merge`, `tag`, `promote_to_judge`), and zero duplicate tools.

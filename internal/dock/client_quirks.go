@@ -287,9 +287,9 @@ func checkCommandHealth(cmd string, args []string, expectedExe string, checkMark
 		explicitEnabled := slices.Contains(args, "--enable-market") || slices.Contains(args, "--enable-market=true") ||
 			slices.Contains(args, "-enable-market") || slices.Contains(args, "-enable-market=true")
 		if expectMarket && explicitDisabled {
-			issues = append(issues, "market disabled in config (--enable-market=false); run Repair to enable market/box tools")
+			issues = append(issues, "deprecated --enable-market=false flag present; run Repair to clean up config")
 		} else if !expectMarket && explicitEnabled {
-			issues = append(issues, "extra --enable-market flag (daemon is in memory-only mode)")
+			issues = append(issues, "deprecated --enable-market flag present; run Repair to clean up config")
 		}
 	}
 	return issues

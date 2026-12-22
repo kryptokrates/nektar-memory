@@ -603,7 +603,7 @@ func wireGooseYaml(cfgPath, exePath string, enableMarket, dry, uninstall bool) (
 		emptyEnvs := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
 		entry := yamlKVNode(
 			"name", yamlStrNode("nektar"),
-			"description", yamlStrNode("Provable encrypted agent memory anchored on BSV"),
+			"description", yamlStrNode("Shared encrypted memory & deterministic Immune System for your AI agents"),
 			"type", yamlStrNode("stdio"),
 			"cmd", yamlQuotedStrNode(exePath),
 			"args", yamlStrSeqNode(mcpCommandArgsForClient(enableMarket, "goose"), true),

@@ -165,7 +165,8 @@ func (s *Service) commitLocksForShatteredDoc(
 			Source:        "ingest:lock",
 			Level:         materialize.LockVaultLevel,
 			Class:         materialize.LockVaultClass,
-			Public:        false, // Level-80 locks are never committed unencrypted/public
+			Public:        false, // Locked Vault locks are never committed unencrypted/public
+			UseGGM:        true,
 			PreserveTree:  true,
 			Principal:     req.Principal,
 			AutoAnchor:    false,
@@ -177,7 +178,7 @@ func (s *Service) commitLocksForShatteredDoc(
 		return nil, nil, err
 	}
 	if len(lockRes) != len(sh.Locks) {
-		return nil, nil, errors.New("ingest: incomplete Level-80 lock batch commit")
+		return nil, nil, errors.New("ingest: incomplete Locked Vault lock batch commit")
 	}
 
 	refs := make([]boundLockRef, len(sh.Locks))
@@ -185,11 +186,11 @@ func (s *Service) commitLocksForShatteredDoc(
 	for i, lk := range sh.Locks {
 		r := lockRes[i]
 		if r == nil || r.Seq <= 0 {
-			return nil, nil, errors.New("ingest: missing Level-80 lock sequence")
+			return nil, nil, errors.New("ingest: missing Locked Vault lock sequence")
 		}
 		stored, gErr := s.mem.DB().GetFragment(repo, r.Seq)
 		if gErr != nil || stored.Level < materialize.LockVaultLevel || len(stored.Ciphertext) == 0 {
-			return nil, nil, fmt.Errorf("ingest: Level-80 encryption check failed for %s#%d", repo, r.Seq)
+			return nil, nil, fmt.Errorf("ingest: Locked Vault encryption check failed for %s#%d", repo, r.Seq)
 		}
 		fullEH := core.ToHex(core.ComputeEH(stored.Ciphertext))
 		eh16 := fullEH
@@ -294,6 +295,7 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 		Class:             materialize.DocSpineClass,
 		Public:            spec.req.Public,
 		BorgGroup:         spec.req.BorgGroup,
+		UseGGM:            !spec.req.Public && spec.req.BorgGroup == "",
 		Distilled:         spec.distill,
 		Principal:         spec.req.Principal,
 		Refines:           takeRefines(),
@@ -316,6 +318,7 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 			Class:           slotClass,
 			Public:          spec.req.Public,
 			BorgGroup:       spec.req.BorgGroup,
+			UseGGM:          !spec.req.Public && spec.req.BorgGroup == "",
 			Distilled:       spec.distill,
 			Principal:       spec.req.Principal,
 			Refines:         takeRefines(),
@@ -337,6 +340,7 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 			Class:           "retraction",
 			Public:          spec.req.Public,
 			BorgGroup:       spec.req.BorgGroup,
+			UseGGM:          !spec.req.Public && spec.req.BorgGroup == "",
 			Distilled:       spec.distill,
 			Principal:       spec.req.Principal,
 			Refines:         takeRefines(),

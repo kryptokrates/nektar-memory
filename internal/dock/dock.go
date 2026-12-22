@@ -329,10 +329,7 @@ func detectJSONSpec(home string, t TargetSpec, binFound bool, opts DetectOptions
 	}
 }
 
-func mcpCommandArgs(enableMarket bool) []string {
-	if enableMarket {
-		return []string{"mcp", "--enable-market"}
-	}
+func mcpCommandArgs(_ bool) []string {
 	return []string{"mcp"}
 }
 

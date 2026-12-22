@@ -286,7 +286,7 @@ func TestIngest_MarketSellScrubGateAndOfflineVerifiableCapsule(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(leakyDir, "a_clean.md"), []byte("# Clean Guide\n\nSafe Kubernetes horizontal pod autoscaler configuration guide."), 0o600)
 	_ = os.WriteFile(filepath.Join(leakyDir, "b_leaky.md"), []byte("# Leaky\n\nOPENAI_API_KEY="+secretKey), 0o600)
 
-	blkRes, err := svc.Run(ctx, Request{Source: leakyDir, Repo: "blocked-market", Sell: true})
+	blkRes, err := svc.Run(ctx, Request{Source: leakyDir, Repo: "blocked-market", Public: true})
 	if err == nil {
 		t.Fatal("expected fail-closed error on secret in Sell mode")
 	}
@@ -302,7 +302,7 @@ func TestIngest_MarketSellScrubGateAndOfflineVerifiableCapsule(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(pubDir, "runbook.md"), []byte("# Postgres Failover\n\nContact ops lead alice@example.com after promoting standby replica with pg_ctl promote."), 0o600)
 	_ = os.WriteFile(filepath.Join(pubDir, "diagram.pdf"), []byte("%PDF-1.7\x00\x01\x02binary"), 0o600)
 
-	sellRes, err := svc.Run(ctx, Request{Source: pubDir, Repo: "pg-capsule", Sell: true, AutoAnchor: true})
+	sellRes, err := svc.Run(ctx, Request{Source: pubDir, Repo: "pg-capsule", Public: true, AutoAnchor: true})
 	if err != nil {
 		t.Fatalf("Sell ingest failed: %v", err)
 	}

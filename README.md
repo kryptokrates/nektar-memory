@@ -2,11 +2,11 @@
 
 **One shared, drift-free Brain for your AI agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
 
-Works quietly behind **Hermes, OpenClaw, Claude Code, Cursor, Codex, and Gemini** so your 24/7 assistants and daytime coding tools share one encrypted local memory — never isolated text files that drift or leak secrets.  
+Works quietly behind **Claude Code, Cursor, Codex, Gemini**, zero-plugin **Obsidian**, and 24/7 assistants (**Hermes, OpenClaw**) so all your agents share one encrypted local memory — never isolated text files that drift or leak secrets.  
 No cloud database. No account. No wallet required.
 
-> **Want the full shared Brain + Immune System + BSV Brain-Pack Exchange in one installer?**  
-> Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (it includes `nektar-memory` automatically). Use this repo directly if you only want the lightweight memory engine.
+> **Want the full Shared Brain + Immune System in one installer?**  
+> Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (it includes `nektar-memory` automatically; creators can also opt into BSV Live Oracles & Community Pools later). Use this repo directly if you only want the lightweight memory engine.
 
 <p align="center">
   <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
@@ -38,7 +38,7 @@ CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 # 1. Watch the 60-second two-agent demo & open the offline .proof.html card
 nektar-memory demo -open
 
-# 2. Auto-connect Claude Code, Cursor, Codex & OpenBot
+# 2. Auto-connect Claude Code, Cursor, Codex, Gemini & OpenBot
 nektar-memory setup
 
 # 3. Preview what is Shared vs. Private and export a .proof.html card
@@ -61,7 +61,7 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 | Command | What it does |
 |---|---|
 | `nektar-memory` | Shows live status (connected agents, today's verified fixes, active undo window). |
-| `nektar-memory setup` | Connects Claude Code, Cursor, Codex & OpenBot and starts the background service. |
+| `nektar-memory setup` | Connects Claude Code, Cursor, Codex, Gemini & OpenBot and starts the background service. |
 | `nektar-memory demo` | Runs the 60-second two-agent demo (`-open` opens the offline `.proof.html` card). |
 | `nektar-memory ask` | Searches your verified memories in ~10 ms (`-include-discarded` also shows failed dead-ends). |
 | `nektar-memory remember` | Saves a private Markdown note manually. |

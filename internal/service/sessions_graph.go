@@ -264,7 +264,7 @@ func (a *App) AutoPromoteWorkIfEligible(ctx context.Context, clientID, sessionID
 	}
 	cap, err := a.Index.GetSessionCapsule(ctx, sessionID)
 	if err != nil || cap == nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // missing capsule is ineligible, not an error
 	}
 	if strings.TrimSpace(cap.CWD) != "" {
 		_ = a.Index.BindSpaceRepoRoot(ctx, cap.Space, cap.CWD)
@@ -506,7 +506,7 @@ func (a *App) ConsolidateDir(rootDir, space string, threshold float64) (*ilang.C
 	files := make(map[string]string)
 	err = filepath.WalkDir(absRoot, func(p string, d os.DirEntry, wErr error) error {
 		if wErr != nil {
-			return nil
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 		if d.IsDir() {
 			name := d.Name()

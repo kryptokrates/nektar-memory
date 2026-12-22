@@ -155,7 +155,7 @@ func TestRealGitPushAndClone_MemForeverNoHooks_FailClosedLedgerEnv(t *testing.T)
 	if errPush != nil {
 		t.Fatalf("real git push nektar main failed: %v\n%s", errPush, outPush)
 	}
-	if !strings.Contains(outPush, "1 [!LOCK] L80") || !strings.Contains(outPush, "1 blogs L80") || !strings.Contains(outPush, "handoff receipt: nektarr1.") {
+	if !strings.Contains(outPush, "1 [!LOCK] Locked Vault") || !strings.Contains(outPush, "1 logs Locked Vault") || !strings.Contains(outPush, "handoff receipt: nektarr1.") {
 		t.Fatalf("expected RFC-007 mapping telemetry on push stderr, got:\n%s", outPush)
 	}
 

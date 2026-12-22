@@ -146,7 +146,7 @@ func cmdDown(args []string) error {
 	raw, err := os.ReadFile(pidPath)
 	if err != nil {
 		fmt.Println("Background memory service is not running.")
-		return nil
+		return nil //nolint:nilerr // missing pid file means service is already stopped
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err == nil && pid > 0 {

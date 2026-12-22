@@ -41,17 +41,23 @@ func TestYAMLCommentPreservingASTHermesAndGoose(t *testing.T) {
 	}
 
 	hAfter, _ := os.ReadFile(hermesCfg)
-	for _, want := range []string{"# User Hermes settings comment", "# Keep existing sqlite server", "sqlite:", "nektar-memory:", "--enable-market"} {
+	for _, want := range []string{"# User Hermes settings comment", "# Keep existing sqlite server", "sqlite:", "nektar-memory:"} {
 		if !strings.Contains(string(hAfter), want) {
 			t.Fatalf("hermes YAML lost %q:\n%s", want, string(hAfter))
 		}
 	}
+	if strings.Contains(string(hAfter), "--enable-market") {
+		t.Fatalf("hermes YAML should no longer emit deprecated --enable-market:\n%s", string(hAfter))
+	}
 
 	gAfter, _ := os.ReadFile(gooseCfg)
-	for _, want := range []string{"# User Goose config", "GOOSE_PROVIDER: anthropic", "nektar:", "type: stdio", "--enable-market"} {
+	for _, want := range []string{"# User Goose config", "GOOSE_PROVIDER: anthropic", "nektar:", "type: stdio"} {
 		if !strings.Contains(string(gAfter), want) {
 			t.Fatalf("goose YAML lost %q:\n%s", want, string(gAfter))
 		}
+	}
+	if strings.Contains(string(gAfter), "--enable-market") {
+		t.Fatalf("goose YAML should no longer emit deprecated --enable-market:\n%s", string(gAfter))
 	}
 
 	// Uninstall cleans nektar without clobbering comments or sibling entries!

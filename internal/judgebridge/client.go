@@ -336,7 +336,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, body any, extraHeaders map[string]string, out any) error {
 	base := c.resolveActiveBaseURL()
 	if c == nil || base == "" {
-		return errors.New("judgebridge: nektar Robot Judge URL is not configured")
+		return errors.New("judgebridge: nektar Immune System (:18420) URL is not configured")
 	}
 	var bodyBytes []byte
 	if body != nil {
@@ -615,7 +615,7 @@ type DoorAdjudicateResponse struct {
 func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateRequest) (*DoorAdjudicateResponse, error) {
 	base, bearer, authCli, hc, polShard, _ := c.snapshotTransport()
 	if c == nil || base == "" {
-		return nil, errors.New("judgebridge: nektar Robot Judge URL is not configured — door unlock requires active Robot Judge (fail-closed)")
+		return nil, errors.New("judgebridge: nektar Immune System (:18420) URL is not configured — door unlock requires active Immune System (fail-closed)")
 	}
 	if strings.TrimSpace(req.Shard) == "" {
 		req.Shard = polShard

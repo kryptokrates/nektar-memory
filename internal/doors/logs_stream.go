@@ -136,6 +136,9 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 	}
 	recRaw, _ := json.Marshal(rec)
 	_ = db.SetKV(fmt.Sprintf("blogs_batch:%s:%d", streamName, nextSeq), string(recRaw))
+	if nextSeq > 256 {
+		_ = db.DeleteKV(fmt.Sprintf("blogs_batch:%s:%d", streamName, nextSeq-256))
+	}
 	return rec, nil
 }
 

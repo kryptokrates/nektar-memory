@@ -53,7 +53,6 @@ type Request struct {
 	Class              string            `json:"class,omitempty"`
 	Level              int               `json:"level,omitempty"`
 	Public             bool              `json:"public,omitempty"`
-	Sell               bool              `json:"sell,omitempty"`
 	IncludeRaw         bool              `json:"includeRaw,omitempty"`
 	ScrubPrivate       bool              `json:"scrubPrivate,omitempty"`
 	DryRun             bool              `json:"dryRun,omitempty"`
@@ -117,9 +116,6 @@ func (s *Service) Run(ctx context.Context, req Request) (*Result, error) {
 	if src == "" && len(req.ExtractedDocs) == 0 {
 		return nil, errors.New("ingest: provide `source` (file, folder, or https:// URL) and/or `extractedDocs`")
 	}
-	if req.Sell {
-		req.Public = true
-	}
 	repo := resolveIngestRepoName(req.Repo, src, req.ExtractedDocs)
 	if err := memory.ValidateShardName(repo, false); err != nil {
 		return nil, err
@@ -153,7 +149,7 @@ func (s *Service) Run(ctx context.Context, req Request) (*Result, error) {
 		return res, nil
 	}
 
-	mustScrub := req.Public || req.Sell || req.ScrubPrivate
+	mustScrub := req.Public || req.ScrubPrivate
 	planned, blocked := prepareIngestPlan(req, scanned, stateMap, mustScrub)
 	if len(blocked) > 0 {
 		res.OK = false

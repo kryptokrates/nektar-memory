@@ -5,12 +5,12 @@ description: >
   Nektar Glass Wall (RFC-007): 100% offline MIT iLang tools, CLKA v3 encrypted
   Git sync via git-remote-nektar (nektar://), bsecret+borg cryptographic doors,
   Locked Vault audit streams, Cryptographic Selective Forgetting, and tighten-only
-  Nektar Immune System + 2-of-2 BSV Spend Vault enforcement.
+  Nektar Immune System enforcement.
 ---
 
-# Nektar Glass Wall Skill (`RFC-007` — `ilang` × `nektar-memory` × `nektar` v0.5.5)
+# Nektar Glass Wall Skill (`RFC-007` — `ilang` × `nektar-memory` × `nektar`)
 
-Use this skill when operating an AI agent (Hermes, Claude Code, Cursor, Codex, Antigravity) that combines **iLang v5.0 / `Mem-Forever`** working memory *outside* the Glass Wall with **Nektar + LightBSV** cryptographic proofs and enforcement *inside* the Glass Wall.
+Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, Hermes, OpenClaw) that combines **iLang v5.0 / `Mem-Forever`** working memory *outside* the Glass Wall with **Nektar** cryptographic proofs and deterministic Immune System rules *inside* the Glass Wall.
 
 ## 1. Zero-Central-Dependency Rule
 - **Never** call `https://mcp.ilang.ai/mcp` or external LLM scoring APIs (`TYPESAFE_API_KEY`).
@@ -20,9 +20,9 @@ Use this skill when operating an AI agent (Hermes, Claude Code, Cursor, Codex, A
 
 | iLang Operation | Tool / Command | Effect |
 |---|---|---|
-| `[BOOT:@BRAIN]` | `ilang {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with `L80` Locked secrets withheld). |
+| `[BOOT:@BRAIN]` | `ilang {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with **Locked Vault** secrets withheld). |
 | `[PASTE:@BRAIN]` | `ilang {action: "paste_packet", space: "..."}` or `nektar-memory brain paste` | Builds the ~800-token single-message bundle (`GRAMMAR-CARD` + `handoff` blocks + secret-free doors summary + `{{UNHARVESTED ...}}` masking) for zero-tool web chats; merge fenced replies via `nektar-memory brain handoff -overlay`. |
-| `[WRIT:@MEMORY\|tier=private] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts under CLKA v3 (`L25` Private; `> [!LOCK]` auto-siphoned to `L80`), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
+| `[WRIT:@MEMORY\|tier=private] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts in **Working Memory** (`> [!LOCK]` auto-siphoned to **Locked Vault**), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
 | `[READ:@MEMORY\|asOf=block] => [PROVE:@NEKTAR]` | `recall` → `groundedAnswer` | Recalls via SQLite FTS5 + verifiable decryption and emits a signed `nektarr1.*` receipt footer. |
 | `[HANDOFF:@CURRENT]` | `ilang {action: "handoff_review", space: "...", text: "..."}` | Compares candidate `handoff/CURRENT.md` block-by-block against HEAD (blocks dropped `unverified` items as `for_owner`), commits `TransitionRecord`, and stamps a checkable `nektarr1.*` receipt. |
 | `[CONFIRM:@EXCLUDE]` | `ilang {action: "confirm_exclude", space: "...", query: "<id>"}` | Promotes `::EXCLUDE{<id>|...|left:<val>}` into a BRC-100-owner-signed `::FACT{key:<id>|...|by:owner_confirmed}` while preserving the `::EXCLUDE` line as the elimination trail. |
@@ -33,9 +33,9 @@ Use this skill when operating an AI agent (Hermes, Claude Code, Cursor, Codex, A
 ## 3. Local-First (`v3.4`), Zero Second-Copy Drift & Filtered Remote Rules
 - **Local-First (`v3.4`):** Local files on disk and the local `nektar-memory` store are authoritative; read remotes second only to cross-check, and report remote-only deltas as a sync gap rather than blindly overwriting local state.
 - **Zero Second-Copy Drift ($M \cap \operatorname{live}(S) = \varnothing$):** Never store file paths, function behavior, or live server state that `HEAD` or a live tool can read directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
-- **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into `> [!LOCKED]` stubs and withholds `L80` `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
+- **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into `> [!LOCKED]` stubs and withholds **Locked Vault** `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
 
 ## 4. Tighten-Only Safety Boundary (`nektar` Immune System)
-- High-stakes actions (shell execution, credential paths, API calls, BSV spends) cross into **`nektar` v0.5.5** (`adjudicate`, `nektar gate`, 2-of-2 BSV Spend Vaults).
-- `::JUDGE{v5.0}` vectors are deterministically recomputed via `f_v5(V)` in pure Go; restrictive modes (`M5`/`M6`/`M7`/`M8`) may **only tighten** (block or trigger Console `ESCALATE`), while `M1` can **never** bypass a Mangle rule, L0 prohibition, or BRC-181 spend limit.
+- High-stakes actions (shell execution, credential paths, API calls) cross into **`nektar`** (`adjudicate`, `nektar gate`, `nektar protect`).
+- `::JUDGE{v5.0}` vectors are deterministically recomputed via `f_v5(V)` in pure Go; restrictive modes (`M5`/`M6`/`M7`/`M8`) may **only tighten** (block or trigger operator approval), while `M1` can **never** bypass a Mangle rule or base `Public`-zone prohibition.
 - Never fabricate a `nektarr1.*` receipt token or omit `UNPROVABLE` epistemic silence.

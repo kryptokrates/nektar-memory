@@ -130,3 +130,91 @@ func TestExtractFrontmatterFacts_CompilesILangBlocksAndSkipsQuarantined(t *testi
 		t.Fatalf("expected compiled L0 forbid_verb + deontic_violation rules, got %+v", ex.LawBookRulesL0)
 	}
 }
+
+func TestJudgeBridgeRejectsUnreachableUnprovableAndPreventsVerifyLoop(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. RequirePolicyGate=true with empty BaseURL MUST fail closed (never silently bypass!).
+	unconfigured := New(Config{BaseURL: "", RequirePolicyGate: true})
+	if _, err := unconfigured.CheckPolicyGate(ctx, "write", "agent", "personal", "soul/SOUL.md"); err == nil {
+		t.Fatal("expected unconfigured RequirePolicyGate=true to fail closed")
+	}
+	if _, err := unconfigured.AdjudicateDoorUnlock(ctx, DoorAdjudicateRequest{Space: "brain", DoorName: "KEY"}); err == nil {
+		t.Fatal("expected unconfigured AdjudicateDoorUnlock to fail closed")
+	}
+
+	// 2. UNPROVABLE verdict MUST be rejected by CheckPolicyGate (strictly PROVEN required), and VerifyRemote MUST send loop-breaker header.
+	var sawNoForwardHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/adjudicate":
+			_ = json.NewEncoder(w).Encode(AdjudicateResponse{Verdict: "UNPROVABLE", Reason: "no rule matched"})
+		case strings.HasPrefix(r.URL.Path, "/v1/verify/"):
+			sawNoForwardHeader = r.Header.Get(HeaderNoCompanionForward)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "reason": "unknown token"})
+		default:
+			http.Error(w, "boom", http.StatusServiceUnavailable)
+		}
+	}))
+	client := New(Config{BaseURL: srv.URL, RequirePolicyGate: true})
+
+	if _, err := client.CheckPolicyGate(ctx, "write", "agent", "personal", "MEMORY.md"); err == nil {
+		t.Fatal("expected UNPROVABLE verdict rejected fail-closed by CheckPolicyGate")
+	}
+	if _, err := client.VerifyRemote(ctx, "nektarr1.unknown"); err != nil {
+		t.Fatalf("VerifyRemote: %v", err)
+	}
+	if sawNoForwardHeader != "1" {
+		t.Fatalf("expected %s=1 header to prevent cross-daemon verification loop, got %q", HeaderNoCompanionForward, sawNoForwardHeader)
+	}
+
+	// 3. Shut down server -> CheckPolicyGate and AdjudicateDoorUnlock MUST fail closed on unreachable Judge.
+	srv.Close()
+	if _, err := client.CheckPolicyGate(ctx, "write", "agent", "personal", "MEMORY.md"); err == nil {
+		t.Fatal("expected unreachable Judge to fail closed on CheckPolicyGate")
+	}
+	if _, err := client.AdjudicateDoorUnlock(ctx, DoorAdjudicateRequest{Space: "brain", DoorName: "KEY"}); err == nil {
+		t.Fatal("expected unreachable Judge to fail closed on AdjudicateDoorUnlock")
+	}
+}
+
+func TestAdjudicateDoorUnlockStatusCodes(t *testing.T) {
+	ctx := context.Background()
+	var statusToReturn int
+	var payloadToReturn DoorAdjudicateResponse
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/doors/adjudicate" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(statusToReturn)
+		_ = json.NewEncoder(w).Encode(payloadToReturn)
+	}))
+	defer srv.Close()
+
+	cli := New(Config{BaseURL: srv.URL, RequirePolicyGate: true})
+
+	// 1. HTTP 403 DENIED MUST return an error (fail-closed).
+	statusToReturn = http.StatusForbidden
+	payloadToReturn = DoorAdjudicateResponse{Verdict: "DENIED", Reason: "expired nktotp1"}
+	res, err := cli.AdjudicateDoorUnlock(ctx, DoorAdjudicateRequest{Space: "brain", DoorName: "PROD_KEY"})
+	if err == nil || res == nil || res.Verdict != "DENIED" {
+		t.Fatalf("expected HTTP 403 DENIED to return error, got res=%+v err=%v", res, err)
+	}
+
+	// 2. HTTP 500 server error MUST return an error (fail-closed).
+	statusToReturn = http.StatusInternalServerError
+	payloadToReturn = DoorAdjudicateResponse{}
+	if _, err := cli.AdjudicateDoorUnlock(ctx, DoorAdjudicateRequest{Space: "brain", DoorName: "PROD_KEY"}); err == nil {
+		t.Fatal("expected HTTP 500 to fail closed on AdjudicateDoorUnlock")
+	}
+
+	// 3. HTTP 202 ESCALATED_PENDING_APPROVAL decodes cleanly without masquerading as PROVEN.
+	statusToReturn = http.StatusAccepted
+	payloadToReturn = DoorAdjudicateResponse{EscalationID: "esc-1"}
+	res202, err := cli.AdjudicateDoorUnlock(ctx, DoorAdjudicateRequest{Space: "brain", DoorName: "PROD_KEY"})
+	if err != nil || res202 == nil || res202.Verdict != "ESCALATED_PENDING_APPROVAL" {
+		t.Fatalf("expected HTTP 202 ESCALATED_PENDING_APPROVAL, got res=%+v err=%v", res202, err)
+	}
+}
