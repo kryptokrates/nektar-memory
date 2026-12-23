@@ -102,7 +102,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
+		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -339,7 +339,7 @@ func wrapMCPErrorHint(toolName, action string, err error) error {
 	case errors.Is(err, service.ErrNoPendingUndo) || strings.Contains(low, "no pending"):
 		return fmt.Errorf("%w (hint: call hygiene(action=\"list_undo\") to check active grace-window captures, or hygiene(action=\"forget\", space=\"...\", seq=N) for committed notes)", err)
 	case strings.Contains(low, "policy gate"):
-		return fmt.Errorf("%w (hint: this action was blocked by an active Immune System rule; inspect rules(action=\"schema\") or ensure `nektar up` is running)", err)
+		return fmt.Errorf("%w (hint: this action was blocked by an active Rules rule; inspect rules(action=\"schema\") or ensure `nektar up` is running)", err)
 	case strings.Contains(low, "unsupported") && strings.Contains(low, "action"):
 		return fmt.Errorf("%w (hint: check %s tool description for valid `action` names)", err, toolName)
 	case strings.Contains(low, "not found") && toolName == "spaces":
@@ -447,7 +447,7 @@ func compactHandoffToolSchema() map[string]any {
 			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},
 			"expectedIssuerPubHex": map[string]any{"type": "string", "description": "Optional pinned issuer pubkey hex (for import_zip)"},
 			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
-			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Immune System Law Book (defaults to space, for promote_to_judge)"},
+			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Law Book (defaults to space, for promote_to_judge)"},
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
 			"minEpoch":             map[string]any{"type": "integer"},
 			"maxEpoch":             map[string]any{"type": "integer"},

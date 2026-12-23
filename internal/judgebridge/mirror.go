@@ -27,7 +27,7 @@ type RulebookSchemaSummary struct {
 	SampleFacts    []string         `json:"sampleFacts,omitempty"`
 }
 
-// ListRulebookSchemas fetches all non-system Law Book schemas from the connected Immune System,
+// ListRulebookSchemas fetches all non-system Law Book schemas from the connected Rules,
 // strictly capped at maxTier (clamped to <= 25 so private Tier-80 facts/rules never touch disk).
 func (c *Client) ListRulebookSchemas(ctx context.Context, maxTier int) ([]RulebookSchemaSummary, error) {
 	if c == nil || !c.Configured() {

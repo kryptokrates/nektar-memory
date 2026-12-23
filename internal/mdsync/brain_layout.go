@@ -102,7 +102,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 `, proj, today, proj),
 		BrainHandoffPath: fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Project: %s\n- Status: Ready for multi-agent handoff with verifiable receipts.\n", initProg, proj),
 		BrainSoulPath:    fmt.Sprintf("# Owner Soul\n\n- Owner: %s\n- Principle: Human sets direction; AI executes within deterministic Nektar rules.\n", owner),
-		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar Shared Brain & Immune System.\n", agent),
+		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar Brain & Rules.\n", agent),
 		BrainIndexPath:   "# Memory Index\n\nOne file per durable topic under `memory/`. Keep this index compact (~1 line per memory).\n",
 		".gitignore":     "__pycache__/\n*.pyc\n*.tmp\n.nektar-local/\nenv/otp.json\n",
 		"log/.gitkeep":   "",

@@ -49,7 +49,7 @@ type Config struct {
 
 // App is the top-level universal Markdown memory service composing nektar-core's
 // verifiable engine with SQLite FTS5 indexing, AST Markdown sync, ingestion,
-// directive undo grace queues, and the optional Nektar Immune System bridge.
+// directive undo grace queues, and the optional Nektar Rules bridge.
 type App struct {
 	DataDir   string
 	Network   string
@@ -214,7 +214,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	return app, nil
 }
 
-// SetJudgePolicyGate toggles the fail-closed Immune System write/unseal/export gate at runtime
+// SetJudgePolicyGate toggles the fail-closed Rules write/unseal/export gate at runtime
 // and persists the setting in SQLite so it survives daemon restarts.
 // Returns an error if the gate was locked on via CLI/env -require-judge-gate and caller attempts to disable it.
 func (a *App) SetJudgePolicyGate(ctx context.Context, enabled bool, policyShard string) (judgebridge.HealthStatus, error) {
@@ -449,7 +449,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 
 // SyncMarkdownFactsToJudge extracts structured YAML frontmatter, ```nektar-facts blocks, AND canonical
 // iLang v5.0 blocks (::FACT, ::STATE, ::DECIDE, ::BOUNDARY, ::EXCLUDE, ::RULE, [VERB:...]) from a disk or
-// Space Markdown file and pushes both typed facts/assertions and Public-zone boundaries/rules to the Immune System Law Book.
+// Space Markdown file and pushes both typed facts/assertions and Public-zone boundaries/rules to the Law Book.
 func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
 }
@@ -458,7 +458,7 @@ func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverr
 // (such as "soul/soul.md" or "memory/policy.md") can be compiled and synced without a local disk checkout.
 func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	if a.Judge == nil || !a.Judge.Configured() {
-		return nil, nil, errors.New("service: nektar Immune System (:18420) URL is not configured (set --judge-url or NEKTAR_JUDGE_URL)")
+		return nil, nil, errors.New("service: nektar Rules (:18420) URL is not configured (set --judge-url or NEKTAR_JUDGE_URL)")
 	}
 	var raw []byte
 	sourceLabel := strings.TrimSpace(filePath)
@@ -538,7 +538,7 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 
 	// Trap 3 Zero-Trust Rule: Whenever the Space Markdown file contains canonical iLang blocks
 	// (especially L0 ::BOUNDARY / ::EXCLUDE / ::RULE in soul/soul.md), transmit the RAW Markdown +
-	// OwnerPubHex to the Immune System's POST /v1/lawbook/{shard}/sync-ilang endpoint so the Immune System itself
+	// OwnerPubHex to the Rules' POST /v1/lawbook/{shard}/sync-ilang endpoint so the Rules itself
 	// verifies the BRC-100 ECDSA signature on every L0 governance block!
 	if hasILangDecls {
 		ownerPub := ""
@@ -713,7 +713,7 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 			TruthNote:     receipt.TruthNote,
 		}, nil
 	}
-	// If local store does not hold this receipt (e.g. an Immune System verdict receipt), delegate to connected nektar daemon!
+	// If local store does not hold this receipt (e.g. Rules verdict receipt), delegate to connected nektar daemon!
 	if allowJudgeFallback && a.Judge != nil && a.Judge.Configured() {
 		if remote, rErr := a.Judge.VerifyRemote(ctx, tok); rErr == nil && remote != nil {
 			ok, _ := remote["ok"].(bool)
@@ -785,7 +785,7 @@ func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyRe
 	}, nil
 }
 
-// Ingest runs universal folder/file ingestion via internal/ingest gated by the Immune System write policy,
+// Ingest runs universal folder/file ingestion via internal/ingest gated by the Rules write policy,
 // Secret Door harvesting, and Judge auto-sync on every committed fragment.
 func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, error) {
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {

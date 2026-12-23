@@ -7,7 +7,7 @@ import (
 )
 
 // ApplyProjectMemory writes (or removes) portable, team-shareable `nektar-memory` docking files
-// inside projectDir WITHOUT clobbering any existing `nektar` (Immune System) MCP entry:
+// inside projectDir WITHOUT clobbering any existing `nektar` (Rules) MCP entry:
 //   - <projectDir>/.mcp.json (under mcpServers["nektar-memory"], command "nektar-memory")
 //   - <projectDir>/.agents/skills/nektar-memory/SKILL.md (universal agentskills.io skill)
 //   - <projectDir>/.cursor/rules/nektar-memory.mdc

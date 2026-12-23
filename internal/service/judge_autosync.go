@@ -114,7 +114,7 @@ func (a *App) enforceUntrustedChannelShield(clientID string, in *memengine.Remem
 		return fmt.Errorf("%w: untrusted channel %q cannot write directly into Locked Vault", ErrBrainProvenanceRejected, ch)
 	}
 	if inj := containsPromptInjectionDirective(in.Text); inj != "" {
-		return fmt.Errorf("%w: untrusted channel %q blocked by Immune System anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
+		return fmt.Errorf("%w: untrusted channel %q blocked by Rules anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
 	}
 	if !isQuarantinedNotePath(in.Path) {
 		low := strings.ToLower(in.Text)

@@ -23,12 +23,12 @@ func (a *App) buildActiveRulesMarkdown(ctx context.Context) []byte {
 	nowUTC := time.Now().UTC().Format("2006-01-02 15:04:05 UTC")
 	fmt.Fprintf(&b, activeRulesHeaderTmpl, nowUTC)
 	if a == nil || a.Judge == nil || !a.Judge.Configured() {
-		b.WriteString("_Immune System (:18420) is not configured on this instance yet. Run `nektar setup` (or `/nektar connect` in Hermes) to link it._\n")
+		b.WriteString("_Rules (:18420) is not configured on this instance yet. Run `nektar setup` (or `/nektar connect` in Hermes) to link it._\n")
 		return []byte(b.String())
 	}
 	schemas, err := a.Judge.ListRulebookSchemas(ctx, 25)
 	if err != nil {
-		fmt.Fprintf(&b, "> [!WARNING] Immune System (:18420) Currently Unreachable\n> Could not query `%s` (%v). Run `nektar up` (or `/nektar start` in Hermes).\n", a.Judge.BaseURL(), err)
+		fmt.Fprintf(&b, "> [!WARNING] Rules (:18420) Currently Unreachable\n> Could not query `%s` (%v). Run `nektar up` (or `/nektar start` in Hermes).\n", a.Judge.BaseURL(), err)
 		return []byte(b.String())
 	}
 	if len(schemas) == 0 {

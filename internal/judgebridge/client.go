@@ -23,10 +23,10 @@ import (
 	"github.com/kryptokrates/nektar-core/lattice"
 )
 
-// DefaultJudgeURL is the default loopback endpoint for a co-located nektar Immune System daemon.
+// DefaultJudgeURL is the default loopback endpoint for a co-located nektar Rules daemon.
 const DefaultJudgeURL = "http://127.0.0.1:18420"
 
-// Config configures the optional Nektar Immune System HTTP/BRC-104 bridge.
+// Config configures the optional Nektar Rules HTTP/BRC-104 bridge.
 type Config struct {
 	BaseURL               string
 	AutoDiscoverCandidate string
@@ -39,7 +39,7 @@ type Config struct {
 	Timeout               time.Duration
 }
 
-// HealthStatus summarizes connectivity to a co-located or remote nektar Immune System.
+// HealthStatus summarizes connectivity to a co-located or remote nektar Rules.
 type HealthStatus struct {
 	Configured  bool   `json:"configured"`
 	Connected   bool   `json:"connected"`
@@ -64,7 +64,7 @@ type SyncFactsRequest struct {
 	Anchor     bool                      `json:"anchor,omitempty"`
 }
 
-// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Immune System's
+// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Rules'
 // zero-trust POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself verifies BRC-100 ECDSA signatures
 // on every L0 ::BOUNDARY / ::EXCLUDE / ::RULE block (Trap 3 — never pre-verified over HTTP).
 type SyncVerifiedILangRequest struct {
@@ -110,7 +110,7 @@ type AdjudicateRequest struct {
 }
 
 // AttachILangTightenAttrs attaches the verified canonical ::JUDGE{v5.0} block extracted from mdBytes
-// (or a synthesized M8 abort block if mdBytes contained a forged M: header!) so nektar's Immune System
+// (or a synthesized M8 abort block if mdBytes contained a forged M: header!) so nektar's Rules
 // recomputes EvalFV5Fixed with server-side action-dimension clamping (Trap 1: zero bare ContextAttrs["ilang_mode"]).
 func AttachILangTightenAttrs(req *AdjudicateRequest, mdBytes []byte) {
 	if req == nil || len(mdBytes) == 0 {
@@ -123,7 +123,7 @@ func AttachILangTightenAttrs(req *AdjudicateRequest, mdBytes []byte) {
 	req.ILangJudgeBlock = ex.ILangJudgeBlock
 }
 
-// AdjudicateResponse captures the deterministic Immune System verdict (PROVEN | DENIED | UNPROVABLE).
+// AdjudicateResponse captures the deterministic Rules verdict (PROVEN | DENIED | UNPROVABLE).
 type AdjudicateResponse struct {
 	Verdict        string                    `json:"verdict"`
 	ReceiptToken   string                    `json:"receiptToken,omitempty"`
@@ -152,7 +152,7 @@ func (c *Client) snapshotTransport() (baseURL, bearer string, authCli *authhttp.
 	return baseURL, bearer, authCli, hc, polShard, gate
 }
 
-// Client speaks BRC-104 authenticated HTTP to an optional nektar Immune System sidecar.
+// Client speaks BRC-104 authenticated HTTP to an optional nektar Rules sidecar.
 type Client struct {
 	mu                    sync.RWMutex
 	baseURL               string
@@ -247,7 +247,7 @@ func (c *Client) PolicyShard() string {
 	return c.policyShard
 }
 
-// SetPolicyGate updates the fail-closed Immune System gate state and optional policy shard at runtime.
+// SetPolicyGate updates the fail-closed Rules gate state and optional policy shard at runtime.
 // When the daemon was launched with CLI/env -require-judge-gate, runtime HTTP toggles cannot disarm it.
 func (c *Client) SetPolicyGate(enabled bool, policyShard string) (bool, string) {
 	if c == nil {
@@ -275,7 +275,7 @@ func (c *Client) CLIEnforcedGate() bool {
 	return c.cliEnforcedGate
 }
 
-// Health probes the configured nektar Immune System endpoint without failing normal standalone workflows.
+// Health probes the configured nektar Rules endpoint without failing normal standalone workflows.
 func (c *Client) Health(ctx context.Context) HealthStatus {
 	base := c.resolveActiveBaseURL()
 	if c == nil || base == "" {
@@ -335,7 +335,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, body any, extraHeaders map[string]string, out any) error {
 	base := c.resolveActiveBaseURL()
 	if c == nil || base == "" {
-		return errors.New("judgebridge: nektar Immune System (:18420) URL is not configured")
+		return errors.New("judgebridge: nektar Rules (:18420) URL is not configured")
 	}
 	var bodyBytes []byte
 	if body != nil {
@@ -421,7 +421,7 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 }
 
 // SyncVerifiedILang sends raw Working Brain iLang declarations + OwnerPubHex to nektar's
-// POST /v1/lawbook/{shard}/sync-ilang so the Immune System verifies BRC-100 ECDSA signatures directly (Trap 3).
+// POST /v1/lawbook/{shard}/sync-ilang so the Rules verifies BRC-100 ECDSA signatures directly (Trap 3).
 func (c *Client) SyncVerifiedILang(ctx context.Context, req SyncVerifiedILangRequest) (*SyncFactsResult, error) {
 	sh := strings.TrimSpace(req.Shard)
 	if sh == "" {
@@ -453,7 +453,7 @@ func (c *Client) Adjudicate(ctx context.Context, req AdjudicateRequest) (*Adjudi
 	return &res, nil
 }
 
-// CheckPolicyGate enforces an optional fail-closed Immune System gate for high-sensitivity
+// CheckPolicyGate enforces an optional fail-closed Rules gate for high-sensitivity
 // memory operations (e.g., "unseal", "export", "write").
 // When RequirePolicyGate is false, returns (nil, nil) immediately.
 // When RequirePolicyGate is true, proceeds ONLY when nektar returns verdict == "PROVEN".
@@ -495,7 +495,7 @@ func (c *Client) CheckPolicyGate(ctx context.Context, op, actor, space, target s
 	return res, nil
 }
 
-// VerifyRemote asks a connected nektar Immune System to verify a nektarr1.* token or full Datalog receipt.
+// VerifyRemote asks a connected nektar Rules to verify a nektarr1.* token or full Datalog receipt.
 func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any, error) {
 	tok := strings.TrimSpace(token)
 	var out map[string]any
@@ -518,7 +518,7 @@ func (c *Client) VerifyRemote(ctx context.Context, token string) (map[string]any
 	return out, nil
 }
 
-// DoorAdjudicateRequest carries raw, zero-trusted-boolean evidence to the Immune System's
+// DoorAdjudicateRequest carries raw, zero-trusted-boolean evidence to the Rules'
 // POST /v1/doors/adjudicate gate (Fix #1 + Fix #2). The Judge recomputes `Top || IsTopDoorKind`,
 // `NextNamesDoor`, `DoorScopeSatisfied`, ECDSA signature validity against its pinned Owner key,
 // and the monotonic `handoff_seq` floor server-side.
@@ -541,7 +541,7 @@ type DoorAdjudicateRequest struct {
 	EscalationID      string   `json:"escalationId,omitempty"`
 }
 
-// DoorAdjudicateResponse reports the Immune System's formal Secret Door verdict (`PROVEN` | `DENIED` | `ESCALATED_PENDING_APPROVAL`).
+// DoorAdjudicateResponse reports the Rules' formal Secret Door verdict (`PROVEN` | `DENIED` | `ESCALATED_PENDING_APPROVAL`).
 type DoorAdjudicateResponse struct {
 	Verdict        string                    `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
 	Status         string                    `json:"status,omitempty"`
@@ -557,12 +557,12 @@ type DoorAdjudicateResponse struct {
 	Failure        *core.FailurePresentation `json:"failure,omitempty"`
 }
 
-// AdjudicateDoorUnlock calls POST /v1/doors/adjudicate on the Immune System (fail-closed on network/HTTP error;
+// AdjudicateDoorUnlock calls POST /v1/doors/adjudicate on the Rules (fail-closed on network/HTTP error;
 // decodes structured `DENIED` 403 and `ESCALATED_PENDING_APPROVAL` 202 payloads cleanly).
 func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateRequest) (*DoorAdjudicateResponse, error) {
 	base, bearer, authCli, hc, polShard, _ := c.snapshotTransport()
 	if c == nil || base == "" {
-		return nil, errors.New("judgebridge: nektar Immune System (:18420) URL is not configured — door unlock requires active Immune System (fail-closed)")
+		return nil, errors.New("judgebridge: nektar Rules (:18420) URL is not configured — door unlock requires active Rules (fail-closed)")
 	}
 	if strings.TrimSpace(req.Shard) == "" {
 		req.Shard = polShard
@@ -623,7 +623,7 @@ func (c *Client) AdjudicateDoorUnlock(ctx context.Context, req DoorAdjudicateReq
 	}
 }
 
-// AdvanceDoorHandoffSeq monotonically ratchets the Immune System's anti-replay `handoff_seq` floor
+// AdvanceDoorHandoffSeq monotonically ratchets the Rules' anti-replay `handoff_seq` floor
 // (and pins `ownerPubHex` on operator-authenticated calls when not yet pinned).
 func (c *Client) AdvanceDoorHandoffSeq(ctx context.Context, space string, minSeq uint64, ownerPubHex string) error {
 	base, _, _, _, _, _ := c.snapshotTransport()

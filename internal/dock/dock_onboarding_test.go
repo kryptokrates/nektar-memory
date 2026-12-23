@@ -85,7 +85,7 @@ func TestDockAntigravityAndOpenAISDKIdempotentAndUninstall(t *testing.T) {
 		t.Fatalf("unexpected openai-mcp.json:\n%s", string(openaiMCPRaw))
 	}
 
-	// Verify OpenClaw embedded bundle exposes Shared Brain + Immune System tools with zero retired .zip sale tools.
+	// Verify OpenClaw embedded bundle exposes Brain + Rules tools with zero retired .zip sale tools.
 	foundOC := false
 	for _, f := range BundleFiles("openclaw") {
 		if f.Path == "index.mjs" {
@@ -97,7 +97,7 @@ func TestDockAntigravityAndOpenAISDKIdempotentAndUninstall(t *testing.T) {
 		}
 	}
 	if !foundOC {
-		t.Fatal("embedded OpenClaw index.mjs missing Shared Brain / Immune System tools or still contains retired capsule sale tools")
+		t.Fatal("embedded OpenClaw index.mjs missing Brain / Rules tools or still contains retired capsule sale tools")
 	}
 
 	// 3. Idempotent second run reports Changed=false.

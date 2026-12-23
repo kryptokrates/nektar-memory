@@ -5,12 +5,12 @@ description: >
   Nektar Glass Wall (RFC-007): 100% offline MIT iLang tools, CLKA v3 encrypted
   Git sync via git-remote-nektar (nektar://), bsecret+borg cryptographic doors,
   Locked Vault audit streams, Cryptographic Selective Forgetting, and tighten-only
-  Nektar Immune System enforcement.
+  Nektar Rules enforcement.
 ---
 
 # Nektar Glass Wall Skill (`RFC-007` — `ilang` × `nektar-memory` × `nektar`)
 
-Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, Hermes, OpenClaw) that combines **iLang v5.0 / `Mem-Forever`** working memory *outside* the Glass Wall with **Nektar** cryptographic proofs and deterministic Immune System rules *inside* the Glass Wall.
+Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, Hermes, OpenClaw) that combines **iLang v5.0 / `Mem-Forever`** working memory *outside* the Glass Wall with **Nektar** cryptographic proofs and deterministic Rules *inside* the Glass Wall.
 
 ## 1. Zero-Central-Dependency Rule
 - **Never** call `https://mcp.ilang.ai/mcp` or external LLM scoring APIs (`TYPESAFE_API_KEY`).
@@ -35,7 +35,7 @@ Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, H
 - **Zero Second-Copy Drift ($M \cap \operatorname{live}(S) = \varnothing$):** Never store file paths, function behavior, or live server state that `HEAD` or a live tool can read directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
 - **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into redacted `> [!LOCKED]` placeholder stubs and withholds **Locked Vault** `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
 
-## 4. Tighten-Only Safety Boundary (`nektar` Immune System)
+## 4. Tighten-Only Safety Boundary (`nektar` Rules)
 - High-stakes actions (shell execution, credential paths, API calls) cross into **`nektar`** (`adjudicate`, `nektar gate`, `nektar protect`).
 - `::JUDGE{v5.0}` vectors are deterministically recomputed via `f_v5(V)` in pure Go; restrictive modes (`M5`/`M6`/`M7`/`M8`) may **only tighten** (block or trigger operator approval), while `M1` can **never** bypass a Mangle rule or base `Public`-zone prohibition.
 - Never fabricate a `nektarr1.*` receipt token or omit `UNPROVABLE` epistemic silence.

@@ -28,7 +28,7 @@ type MaterializeInput struct {
 	Actor         string `json:"actor,omitempty"`
 }
 
-// MaterializeOutput wraps materialize.Result with optional Immune System policy-gate metadata.
+// MaterializeOutput wraps materialize.Result with optional Rules policy-gate metadata.
 type MaterializeOutput struct {
 	*materialize.Result
 	JudgeGate *judgebridge.AdjudicateResponse `json:"judgeGate,omitempty"`

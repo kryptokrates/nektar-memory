@@ -19,6 +19,9 @@ import (
 )
 
 func TestDaemonHookFastPathPassiveSessionCaptureGraphRecallAndConsolidate(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
 	ctx := context.Background()
 	app, err := service.Open(ctx, service.Config{
 		DataDir: t.TempDir(),

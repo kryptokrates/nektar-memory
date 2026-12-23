@@ -38,8 +38,8 @@ var ErrPlaintextSecretRefused = errors.New("doors: plaintext secret file refused
 // ErrDeviceRevokedOrUnauthorized is returned when an unenrolled or SMT-revoked device tries to unlock a door.
 var ErrDeviceRevokedOrUnauthorized = errors.New("doors: device key is revoked or not admitted to borg hall")
 
-// ErrJudgeRequiredForDoorUnlock is returned fail-closed when UnlockDoorGoverned runs without a live Immune System (:18420).
-var ErrJudgeRequiredForDoorUnlock = errors.New("doors: Immune System (:18420) is required for governed door unlock (fail-closed)")
+// ErrJudgeRequiredForDoorUnlock is returned fail-closed when UnlockDoorGoverned runs without a live Rules (:18420).
+var ErrJudgeRequiredForDoorUnlock = errors.New("doors: Rules (:18420) is required for governed door unlock (fail-closed)")
 
 // DoorEntry is the secret-free metadata stored for a bsecret:// door.
 type DoorEntry struct {
@@ -563,7 +563,7 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 }
 
 // VerifyMemberAndLookup checks active `borg` device membership + 256-bit SMT non-revocation and returns
-// the secret-free `DoorEntry` + `HallState` BEFORE contacting the Immune System (zero secret decryption yet!).
+// the secret-free `DoorEntry` + `HallState` BEFORE contacting the Rules (zero secret decryption yet!).
 func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*DoorEntry, *HallState, string, error) {
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()

@@ -64,7 +64,7 @@ func (a *App) GetHandoffSeqFloor(space string) uint64 {
 }
 
 // AdvanceHandoffSeqFloor monotonically advances the Space's active handoff_seq floor (burning all lower sequences)
-// and synchronizes the new floor to the connected Immune System (`POST /v1/doors/handoff-seq/advance`).
+// and synchronizes the new floor to the connected Rules (`POST /v1/doors/handoff-seq/advance`).
 func (a *App) AdvanceHandoffSeqFloor(ctx context.Context, space string, minSeq uint64) (uint64, error) {
 	if a == nil || a.DB == nil {
 		return minSeq, nil
@@ -301,7 +301,7 @@ func (a *App) SignBrainDocument(
 }
 
 // SignAndCommitHandoff signs handoff/CURRENT.md (either supplied markdownText or the latest committed CURRENT.md)
-// with the Owner's BRC-100 wallet, bumps `handoff_seq` monotonically, pins the Owner key on the Immune System,
+// with the Owner's BRC-100 wallet, bumps `handoff_seq` monotonically, pins the Owner key on the Rules,
 // and commits the signed handoff into the Space.
 func (a *App) SignAndCommitHandoff(
 	ctx context.Context,
@@ -369,7 +369,7 @@ type HandoffCloseResult struct {
 
 // CloseAndArchiveHandoff archives `handoff/CURRENT.md` to `handoff/archive/YYYY-MM-DD-<slug>.md`,
 // advances `handoff_seq_floor` to `closed_seq + 1` (permanently invalidating old signed ::PROGRESS blocks
-// against replay in both nektar-memory and the Immune System), and opens a fresh unsigned `handoff/CURRENT.md`.
+// against replay in both nektar-memory and the Rules), and opens a fresh unsigned `handoff/CURRENT.md`.
 func (a *App) CloseAndArchiveHandoff(ctx context.Context, space, branch, slug, nextTask string) (*HandoffCloseResult, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
@@ -529,10 +529,10 @@ func (a *App) ImportQuarantinedBrain(ctx context.Context, srcPath, sourceName, s
 	return qRes, nil
 }
 
-// ErrDoorEscalatedPending indicates the Immune System held the door unlock for attended operator approval.
-var ErrDoorEscalatedPending = errors.New("doors: held in Immune System (:18420) Attended ESCALATE queue awaiting operator approval")
+// ErrDoorEscalatedPending indicates the Rules held the door unlock for attended operator approval.
+var ErrDoorEscalatedPending = errors.New("doors: held in Rules (:18420) Attended ESCALATE queue awaiting operator approval")
 
-// GovernedDoorUnlockRequest specifies an Immune-System-gated Just-in-Time `bsecret://` door unlock.
+// GovernedDoorUnlockRequest specifies Rules-gated Just-in-Time `bsecret://` door unlock.
 type GovernedDoorUnlockRequest struct {
 	Space          string   `json:"space"`
 	Branch         string   `json:"branch,omitempty"`
@@ -557,7 +557,7 @@ type GovernedDoorUnlockResult struct {
 	Judge          *judgebridge.DoorAdjudicateResponse `json:"judge,omitempty"`
 }
 
-// UnlockDoorGoverned enforces mandatory Immune System (:18420) Mangle + Just-in-Time `next:` + `scope:` +
+// UnlockDoorGoverned enforces mandatory Rules (:18420) Mangle + Just-in-Time `next:` + `scope:` +
 // BRC-100 signed `::PROGRESS` + Top-Door Attended ESCALATE gating (zero local bypass!).
 func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequest) (*GovernedDoorUnlockResult, error) {
 	if a == nil || a.Judge == nil || !a.Judge.Configured() {
@@ -630,7 +630,7 @@ func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequ
 		}, jErr
 	}
 	if jRes == nil || !strings.EqualFold(jRes.Verdict, "PROVEN") {
-		reason := "Immune System (:18420) did not return PROVEN"
+		reason := "Rules (:18420) did not return PROVEN"
 		if jRes != nil && jRes.Reason != "" {
 			reason = jRes.Reason
 		}
@@ -639,7 +639,7 @@ func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequ
 			Door:    de,
 			Reason:  reason,
 			Judge:   jRes,
-		}, fmt.Errorf("doors: unlock rejected by Immune System (:18420): %s", reason)
+		}, fmt.Errorf("doors: unlock rejected by Rules (:18420): %s", reason)
 	}
 
 	secretBytes, unlockedEntry, uErr := mgr.UnlockDoor(ctx, hall.Vault, de.Name, callerPub)
@@ -675,7 +675,7 @@ func (a *App) IssueDoorOTP(ctx context.Context, space, vault, doorName string, t
 	var nonce [8]byte
 	_, _ = rand.Read(nonce[:])
 	if a.Judge != nil && a.Judge.Configured() {
-		// Ensure Owner provenance key is pinned on the Immune System before OTP verification.
+		// Ensure Owner provenance key is pinned on the Rules before OTP verification.
 		_, _ = a.AdvanceHandoffSeqFloor(ctx, space, a.GetHandoffSeqFloor(space))
 	}
 	return mgr.IssueOwnerOTPTicket(ctx, space, vault, doorName, ttl, hex.EncodeToString(nonce[:]))

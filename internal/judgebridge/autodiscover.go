@@ -18,7 +18,7 @@ const (
 	autoDiscoverRetryTTL     = 4 * time.Second
 )
 
-// DefaultJudgeURLForNetwork returns the standard local loopback URL for the nektar Immune System.
+// DefaultJudgeURLForNetwork returns the standard local loopback URL for the nektar Rules.
 func DefaultJudgeURLForNetwork(network string) string {
 	if strings.EqualFold(strings.TrimSpace(network), "testnet") {
 		return "http://127.0.0.1:18430"
