@@ -8,6 +8,8 @@ import (
 )
 
 type HygieneSummaryReport = spacesync.HygieneSummaryReport
+type SpaceCounts = spacesync.SpaceCounts
+type SpaceNotesStats = spacesync.SpaceNotesStats
 
 func (a *App) attachAutoSupersessionEdges(ctx context.Context, clientID string, in *memengine.RememberInput) []int64 {
 	if a == nil {
@@ -28,4 +30,18 @@ func (a *App) HygieneSummary(ctx context.Context) (*HygieneSummaryReport, error)
 		return &HygieneSummaryReport{}, nil
 	}
 	return spacesync.HygieneSummary(ctx, a.Engine, a.DB, a.Index)
+}
+
+func (a *App) AllSpaceCounts(ctx context.Context) map[string]SpaceCounts {
+	if a == nil {
+		return nil
+	}
+	return spacesync.ComputeAllSpaceCounts(ctx, a.DB)
+}
+
+func (a *App) SpaceNotesStats(ctx context.Context, space string, readable []memengine.RecalledFragment) SpaceNotesStats {
+	if a == nil {
+		return SpaceNotesStats{ReadableNotes: len(readable)}
+	}
+	return spacesync.ComputeSpaceNotesStats(ctx, a.Engine, a.DB, a.Port, space, readable)
 }

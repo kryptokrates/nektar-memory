@@ -181,7 +181,7 @@ func accumulateShardHygiene(
 	sup := eng.CollectSupersededSeqs(sh)
 	frags, _ := db.ListFragments(sh)
 	for _, f := range frags {
-		if f.Forgotten || f.Class == "retraction" || f.Class == materialize.DocSpineClass {
+		if f.Forgotten || core.NormalizeRecordClass(f.RecordClass) == core.RecordClassTrace || f.Class == "retraction" || f.Class == materialize.DocSpineClass {
 			continue
 		}
 		if sup[f.Seq] > 0 {

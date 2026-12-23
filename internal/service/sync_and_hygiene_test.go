@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-memory/internal/spacesync"
 )
 
 func mustDecodeSyncCapB64(t *testing.T, s string) []byte {
@@ -188,5 +191,85 @@ func TestBranchAwareHybridFastPathAutoSupersessionAndRepeatUnlockAudit(t *testin
 	}
 	if sum.WorkingMemoryNotes != 1 || sum.LockedVaultNotes != 1 || sum.SupersededNotes != 1 || sum.VaultAuditEvents < 2 {
 		t.Fatalf("unexpected hygiene summary: %+v", sum)
+	}
+}
+
+func TestHygieneAndSpaceCountsExcludeToolTraces(t *testing.T) {
+	ctx := context.Background()
+	app := openTestMemoryApp(t)
+	const space = "project/trace-heavy"
+
+	if _, err := app.Remember(ctx, "owner", memengine.RememberInput{
+		Shard: space,
+		Path:  "notes/fix.md",
+		Text:  "Keep SQLite WAL mode enabled on Windows.",
+		Level: 25,
+	}); err != nil {
+		t.Fatalf("Remember note: %v", err)
+	}
+	// Append 3 background tool-call trace fragments via the real AppendTrace path.
+	for i := 0; i < 3; i++ {
+		if _, err := app.Engine.AppendTrace(ctx, memengine.AppendTraceInput{
+			Space:       space,
+			SessionID:   "sess-trace-1",
+			Client:      "claude-code",
+			EventKind:   core.TraceEventPostTool,
+			ToolName:    "Bash",
+			InputBytes:  []byte("go test ./..."),
+			OutputBytes: []byte("ok"),
+			Summary:     "tool trace payload",
+			Level:       25,
+		}); err != nil {
+			t.Fatalf("AppendTrace %d: %v", i, err)
+		}
+	}
+
+	sum, err := app.HygieneSummary(ctx)
+	if err != nil {
+		t.Fatalf("HygieneSummary: %v", err)
+	}
+	if sum.WorkingMemoryNotes != 1 {
+		t.Fatalf("expected HygieneSummary to exclude trace rows and count only 1 Working Memory note, got %+v", sum)
+	}
+
+	counts := spacesync.ComputeAllSpaceCounts(ctx, app.DB)
+	got := counts[space]
+	if got.NoteCount != 1 || got.TraceCount != 3 {
+		t.Fatalf("expected NoteCount=1 TraceCount=3, got %+v", got)
+	}
+
+	notes, err := app.Recall(ctx, RecallOptions{Space: space, Limit: 50, OwnerView: true, AllowUnanchoredDraft: true, IncludeLocked: true})
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("expected 1 recalled note, got %d err=%v", len(notes), err)
+	}
+	stats := spacesync.ComputeSpaceNotesStats(ctx, app.Engine, app.DB, app.Port, space, notes)
+	if stats.ActiveNotes != 1 || stats.ReadableNotes != 1 || stats.TraceCount != 3 || stats.OtherWalletNotes != 0 {
+		t.Fatalf("unexpected SpaceNotesStats: %+v", stats)
+	}
+
+	// Simulate an active note sealed under a different wallet/signer key (e.g. Metanet Desktop vs embedded):
+	// SpaceNotesStats must count it under OtherWalletNotes with its short signer prefix.
+	otherPub := "03cb60410881000000000000000000000000000000000000000000000000000001"
+	otherProv := core.SerializeProvenance(core.Provenance{
+		Source:    "client-wallet",
+		Time:      1797349641,
+		SignerPub: otherPub,
+	})
+	if _, _, err := app.DB.AppendFragment(store.FragmentRecord{
+		Shard:       space,
+		HDP:         strings.Repeat("a", 64),
+		Leaf:        strings.Repeat("b", 64),
+		Provenance:  otherProv,
+		Level:       80,
+		Class:       "general",
+		RecordClass: string(core.RecordClassNote),
+		BatchN:      -1,
+		LeafIndex:   -1,
+	}); err != nil {
+		t.Fatalf("AppendFragment other-wallet: %v", err)
+	}
+	statsAfter := spacesync.ComputeSpaceNotesStats(ctx, app.Engine, app.DB, app.Port, space, notes)
+	if statsAfter.ActiveNotes != 2 || statsAfter.ReadableNotes != 1 || statsAfter.OtherWalletNotes != 1 || len(statsAfter.OtherWalletSigners) != 1 || statsAfter.OtherWalletSigners[0] != "03cb60410881" {
+		t.Fatalf("expected OtherWalletNotes=1 with signer prefix 03cb60410881, got %+v", statsAfter)
 	}
 }

@@ -191,6 +191,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
 	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
 	s.registerSyncAndHygieneRoutes()
+	s.registerSpaceTreeRoutes()
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -238,52 +239,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"judge":        s.App.Judge.Health(r.Context()),
 		"ilangCanon":   canonPin,
 	})
-}
-
-func (s *Server) handleListSpaces(w http.ResponseWriter, r *http.Request) {
-	repos, err := s.App.Engine.ListRepos(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	states, _ := s.App.Index.ListSpaceStates(r.Context())
-	type spaceItem struct {
-		memengine.RepoSummary
-		State string `json:"state"`
-	}
-	out := make([]spaceItem, 0, len(repos))
-	for _, rp := range repos {
-		st := states[rp.Repo]
-		if st == "" {
-			st = "active"
-		}
-		out = append(out, spaceItem{RepoSummary: rp, State: st})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"spaces": out})
-}
-
-func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {
-	space := strings.TrimSpace(r.PathValue("space"))
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 50
-	}
-	items, err := s.App.Recall(r.Context(), service.RecallOptions{
-		Space:                space,
-		Query:                q,
-		Branch:               branch,
-		Limit:                limit,
-		AllowUnanchoredDraft: true,
-		IncludeLocked:        true,
-		OwnerView:            true,
-	})
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"space": space, "notes": items})
 }
 
 func (s *Server) handleSpaceLog(w http.ResponseWriter, r *http.Request) {

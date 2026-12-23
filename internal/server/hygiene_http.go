@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 func (s *Server) registerSyncAndHygieneRoutes() {
@@ -12,6 +15,65 @@ func (s *Server) registerSyncAndHygieneRoutes() {
 	s.mux.HandleFunc("POST /v1/sync/import", s.handleSyncImportSpace)
 	s.mux.HandleFunc("GET /v1/hygiene/summary", s.handleHygieneSummary)
 	s.mux.HandleFunc("GET /v1/vault/audit", s.handleVaultAuditList)
+}
+
+func (s *Server) handleListSpaces(w http.ResponseWriter, r *http.Request) {
+	repos, err := s.App.Engine.ListRepos(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	states, _ := s.App.Index.ListSpaceStates(r.Context())
+	counts := s.App.AllSpaceCounts(r.Context())
+	type spaceItem struct {
+		memengine.RepoSummary
+		State      string `json:"state"`
+		NoteCount  int    `json:"noteCount"`
+		TraceCount int    `json:"traceCount"`
+	}
+	out := make([]spaceItem, 0, len(repos))
+	for _, rp := range repos {
+		st := states[rp.Repo]
+		if st == "" {
+			st = "active"
+		}
+		cnt := counts[rp.Repo]
+		out = append(out, spaceItem{
+			RepoSummary: rp,
+			State:       st,
+			NoteCount:   cnt.NoteCount,
+			TraceCount:  cnt.TraceCount,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"spaces": out})
+}
+
+func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {
+	space := strings.TrimSpace(r.PathValue("space"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	items, err := s.App.Recall(r.Context(), service.RecallOptions{
+		Space:                space,
+		Query:                q,
+		Branch:               branch,
+		Limit:                limit,
+		AllowUnanchoredDraft: true,
+		IncludeLocked:        true,
+		OwnerView:            true,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	resp := map[string]any{"space": space, "notes": items}
+	if q == "" {
+		resp["stats"] = s.App.SpaceNotesStats(r.Context(), space, items)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleHygieneSummary(w http.ResponseWriter, r *http.Request) {
