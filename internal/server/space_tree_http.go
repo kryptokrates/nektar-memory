@@ -9,6 +9,19 @@ import (
 func (s *Server) registerSpaceTreeRoutes() {
 	s.mux.HandleFunc("GET /v1/spaces/{space}/tree", s.handleSpaceTree)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/file", s.handleSpaceFile)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/sync-public", s.handleSpaceSyncPublic)
+}
+
+// handleSpaceSyncPublic pushes ONLY Public-zone (level 0) files of a Space to its Rules Law Book shard.
+func (s *Server) handleSpaceSyncPublic(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	space := strings.TrimSpace(r.PathValue("space"))
+	res, err := s.App.SyncPublicSpaceToJudge(r.Context(), space)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // handleSpaceTree returns the GitHub-style file tree + recent "who edited what" history of a Space.
