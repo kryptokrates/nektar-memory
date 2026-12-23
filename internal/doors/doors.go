@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -165,6 +166,8 @@ func CheckPushSecretSafety(relPath string, content []byte) error {
 	return nil
 }
 
+var reBracketLockStrip = regexp.MustCompile(`(?is)\[!?LOCK\].*?\[/!?LOCK\]`)
+
 func stripLockCalloutsForScan(text string) string {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	out := make([]string, 0, len(lines))
@@ -183,7 +186,7 @@ func stripLockCalloutsForScan(text string) string {
 		}
 		out = append(out, line)
 	}
-	return strings.Join(out, "\n")
+	return reBracketLockStrip.ReplaceAllString(strings.Join(out, "\n"), "")
 }
 
 // ParseLedgerEnv parses Mem-Forever `env/ledger.env` (KEY=VALUE lines; decodes optional base64: values).

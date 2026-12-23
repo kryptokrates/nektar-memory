@@ -24,6 +24,7 @@ var (
 	reSlugNonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
 	reHTMLOnlyMeOpen    = regexp.MustCompile(`(?i)<!--\s*nektar:(?:only[-_]me|lock)\s*-->`)
 	reHTMLOnlyMeClose   = regexp.MustCompile(`(?i)<!--\s*/nektar:(?:only[-_]me|lock)\s*-->`)
+	reBracketOnlyMe     = regexp.MustCompile(`(?is)\[!?LOCK\](.*?)\[/!?LOCK\]`)
 )
 
 // OnlyMeBlock represents one sensitive `[!ONLY-ME]` (or `<!-- nektar:only-me -->`) block located via CommonMark AST.
@@ -142,6 +143,7 @@ func ParseMarkdownPlan(relPath string, src []byte) ParsedPlan {
 
 	extractAlertBlocksFromBlockquotes(normSrc, blockquotes, headings, cleanRel, &plan)
 	extractHTMLCommentOnlyMeBlocks(normSrc, codeSpans, headings, cleanRel, &plan)
+	extractBracketOnlyMeBlocks(normSrc, codeSpans, headings, cleanRel, &plan)
 	sortOnlyMeBlocks(plan.OnlyMeBlocks)
 	plan.Sections = buildParsedSections(normSrc, cleanRel, fmEnd, headings, plan.OnlyMeBlocks)
 	return plan

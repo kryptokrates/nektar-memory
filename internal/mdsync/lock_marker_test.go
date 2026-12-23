@@ -29,6 +29,19 @@ func TestLockMarkerAliasesAndStubs(t *testing.T) {
 		t.Fatalf("HTML nektar:lock block: want 1, got %d", got)
 	}
 
+	for _, pair := range [][2]string{{"[!LOCK]", "[/!LOCK]"}, {"[LOCK]", "[/LOCK]"}} {
+		brSrc := "# Secrets\n\nPublic line.\n\n" + pair[0] + "\nRECOVERY_CODE_7788\n" + pair[1] + "\n"
+		brPlan := ParseMarkdownPlan("PLAN.md", []byte(brSrc))
+		if len(brPlan.OnlyMeBlocks) != 1 || !strings.Contains(brPlan.OnlyMeBlocks[0].Plaintext, "RECOVERY_CODE_7788") {
+			t.Fatalf("bracket %s..%s: want 1 locked block, got %+v", pair[0], pair[1], brPlan.OnlyMeBlocks)
+		}
+		for _, s := range brPlan.Sections {
+			if strings.Contains(s.PublicText, "RECOVERY_CODE_7788") {
+				t.Fatalf("bracket %s..%s: secret leaked into public section text", pair[0], pair[1])
+			}
+		}
+	}
+
 	fm := "---\nvisibility: locked\n---\n# Private\n\nEverything here is locked.\n"
 	if !ParseMarkdownPlan("PLAN.md", []byte(fm)).WholeFileOnlyMe {
 		t.Fatal("frontmatter visibility: locked must lock the whole file")

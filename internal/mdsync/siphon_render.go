@@ -49,6 +49,41 @@ func extractHTMLCommentOnlyMeBlocks(src []byte, codeSpans []byteSpan, headings [
 	}
 }
 
+func extractBracketOnlyMeBlocks(src []byte, codeSpans []byteSpan, headings []rawHeadingSpan, relPath string, plan *ParsedPlan) {
+	masked := make([]byte, len(src))
+	copy(masked, src)
+	for _, c := range codeSpans {
+		for i := max(0, c.start); i < min(len(masked), c.end); i++ {
+			masked[i] = ' '
+		}
+	}
+	for _, b := range plan.OnlyMeBlocks {
+		for i := max(0, b.StartByte); i < min(len(masked), b.EndByte); i++ {
+			masked[i] = ' '
+		}
+	}
+	for _, m := range reBracketOnlyMe.FindAllSubmatchIndex(masked, -1) {
+		if len(m) < 4 {
+			continue
+		}
+		st, en, innerSt, innerEn := m[0], m[1], m[2], m[3]
+		inner := strings.TrimSpace(string(src[innerSt:innerEn]))
+		if inner == "" {
+			continue
+		}
+		blockStart := lineStartOffset(src, st)
+		blockEnd := lineEndOffset(src, en)
+		slug := enclosingSectionSlug(headings, blockStart)
+		plan.OnlyMeBlocks = append(plan.OnlyMeBlocks, OnlyMeBlock{
+			StartByte:   blockStart,
+			EndByte:     blockEnd,
+			SectionSlug: slug,
+			SectionPath: relPath + "#" + slug,
+			Plaintext:   inner,
+		})
+	}
+}
+
 func insideAnySpan(offset int, spans []byteSpan) bool {
 	for _, sp := range spans {
 		if offset >= sp.start && offset < sp.end {

@@ -38,7 +38,7 @@ var (
 	reMDLockedAlertHeader = regexp.MustCompile(`(?i)^\[\!LOCKED\]\s*`)
 	reHTMLLockOpen        = regexp.MustCompile(`(?i)<!--\s*nektar:(?:lock|only[-_]me)\s*-->`)
 	reHTMLLockClose       = regexp.MustCompile(`(?i)<!--\s*/nektar:(?:lock|only[-_]me)\s*-->`)
-	reBracketLock         = regexp.MustCompile(`(?is)\[LOCK\](.*?)\[/LOCK\]`)
+	reBracketLock         = regexp.MustCompile(`(?is)\[!?LOCK\](.*?)\[/!?LOCK\]`)
 	reBracketLockedStub   = regexp.MustCompile(`\[LOCKED:\s*([a-zA-Z0-9._/-]+)#([0-9]+)\s+eh:([0-9a-fA-F]+)\]`)
 	reMDStubRef           = regexp.MustCompile("`([a-zA-Z0-9._/-]+)#([0-9]+)`")
 	reMDStubEH            = regexp.MustCompile("`eh:([0-9a-fA-F]+)`")
@@ -335,16 +335,25 @@ func detectHTMLCommentLocks(src []byte, codes []codeSpan, existing []LockBlock) 
 }
 
 func detectBracketLocks(src []byte, codes []codeSpan, existing []LockBlock) []LockBlock {
+	masked := make([]byte, len(src))
+	copy(masked, src)
+	for _, c := range codes {
+		for i := max(0, c.start); i < min(len(masked), c.end); i++ {
+			masked[i] = ' '
+		}
+	}
+	for _, l := range existing {
+		for i := max(0, l.startByte); i < min(len(masked), l.endByte); i++ {
+			masked[i] = ' '
+		}
+	}
 	var out []LockBlock
-	matches := reBracketLock.FindAllSubmatchIndex(src, -1)
+	matches := reBracketLock.FindAllSubmatchIndex(masked, -1)
 	for _, m := range matches {
 		if len(m) < 4 {
 			continue
 		}
 		st, en, innerSt, innerEn := m[0], m[1], m[2], m[3]
-		if inCodeOrLock(st, codes, existing) {
-			continue
-		}
 		secret := string(src[innerSt:innerEn])
 		if strings.TrimSpace(secret) == "" {
 			continue

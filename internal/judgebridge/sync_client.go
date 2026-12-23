@@ -36,7 +36,22 @@ func (c *Client) SyncStatus(ctx context.Context) (map[string]any, error) {
 	if out == nil {
 		out = map[string]any{"ok": true, "paired": false}
 	}
+	if _, hasTop := out["paired"]; !hasTop {
+		out["paired"] = syncStatusPaired(out)
+	}
 	return out, nil
+}
+
+func syncStatusPaired(out map[string]any) bool {
+	if p, ok := out["paired"].(bool); ok {
+		return p
+	}
+	if st, ok := out["status"].(map[string]any); ok {
+		if p, ok := st["paired"].(bool); ok {
+			return p
+		}
+	}
+	return false
 }
 
 // TriggerPairedSync triggers an immediate sync cycle across ALREADY-paired devices via POST /v1/sync/now.
@@ -46,8 +61,7 @@ func (c *Client) TriggerPairedSync(ctx context.Context) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	paired, _ := st["paired"].(bool)
-	if !paired {
+	if !syncStatusPaired(st) {
 		return nil, ErrSyncNotPaired
 	}
 	var out map[string]any
