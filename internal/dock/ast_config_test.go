@@ -363,3 +363,41 @@ func TestNativeEcosystemManifestsAndPackMCPB(t *testing.T) {
 		t.Fatalf("unexpected mcpb server spec: %+v", srv)
 	}
 }
+
+func TestWireAntigravityHooksPreservesSiblingGateHook(t *testing.T) {
+	hooksPath := filepath.Join(t.TempDir(), ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{
+  "nektar": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "nektar gate -client claude -mode guardrail -shard safety", "timeout": 5}]
+      }
+    ]
+  }
+}
+`
+	if err := os.WriteFile(hooksPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := wireAntigravityHooks(hooksPath, "nektar-memory", false, false)
+	if err != nil {
+		t.Fatalf("wireAntigravityHooks: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected hooks.json change")
+	}
+	got, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"nektar gate -client claude", "nektar-memory hook run --provider=antigravity --event=PreToolUse"} {
+		if !strings.Contains(string(got), want) {
+			t.Fatalf("hooks.json lost %q:\n%s", want, string(got))
+		}
+	}
+}

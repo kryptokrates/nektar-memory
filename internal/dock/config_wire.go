@@ -285,7 +285,9 @@ func wireAntigravityHooks(hooksPath, exePath string, dry, uninstall bool) (bool,
 		return false, nil
 	}
 	if !uninstall {
-		root["nektar"] = antigravityHookHandlerForExe(exePath)
+		handler := antigravityHookHandlerForExe(exePath)
+		mergePreservedAntigravityPreToolUse(root, handler)
+		root["nektar"] = handler
 		return writeJSONIfChanged(hooksPath, raw, root, dry)
 	}
 	delete(root, "nektar")
@@ -299,6 +301,41 @@ func wireAntigravityHooks(hooksPath, exePath string, dry, uninstall bool) (bool,
 		return false, nil
 	}
 	return true, os.Remove(hooksPath)
+}
+
+func mergePreservedAntigravityPreToolUse(root, handler map[string]any) {
+	existing, ok := root["nektar"].(map[string]any)
+	if !ok {
+		return
+	}
+	prevPre, okP := existing["PreToolUse"].([]any)
+	if !okP {
+		return
+	}
+	var preserved []any
+	for _, item := range prevPre {
+		m, okM := item.(map[string]any)
+		if !okM {
+			continue
+		}
+		low := strings.ToLower(fmt.Sprint(m))
+		if !strings.Contains(low, "hook run") && !strings.Contains(low, "nektar-memory") {
+			preserved = append(preserved, item)
+		}
+	}
+	if len(preserved) == 0 {
+		return
+	}
+	nextPre, okN := handler["PreToolUse"].([]map[string]any)
+	if !okN {
+		return
+	}
+	merged := make([]any, 0, len(preserved)+len(nextPre))
+	merged = append(merged, preserved...)
+	for _, g := range nextPre {
+		merged = append(merged, g)
+	}
+	handler["PreToolUse"] = merged
 }
 
 // wireContinueYaml writes Continue's official v1 YAML schema into ~/.continue/mcpServers/nektar.yaml
