@@ -192,6 +192,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
 	s.registerSyncAndHygieneRoutes()
 	s.registerSpaceTreeRoutes()
+	s.registerTodoRoutes()
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{

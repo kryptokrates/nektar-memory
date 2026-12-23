@@ -30,6 +30,7 @@ var packageLayer = map[string]int{
 	"ingest":      1,
 	"hooks":       1,
 	"spacesync":   1,
+	"todos":       1,
 
 	// Layer 2: composed MemoryApp service.
 	"service": 2,
@@ -269,7 +270,8 @@ func TestArchAllowedDependencies(t *testing.T) {
 		"ingest":      {"materialize": true},
 		"hooks":       {"dock": true, "extract": true, "memindex": true},
 		"spacesync":   {"materialize": true, "memindex": true},
-		"service":     {"doors": true, "extract": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true},
+		"todos":       {"ilang": true},
+		"service":     {"doors": true, "extract": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true, "todos": true},
 		"gitremote":   {"doors": true, "judgebridge": true, "materialize": true, "mdsync": true, "service": true},
 		"server":      {"dock": true, "doors": true, "extract": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true},
 		"e2e":         {"dock": true, "doors": true, "extract": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true},
