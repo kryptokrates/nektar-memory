@@ -138,7 +138,7 @@ func ApplyProject(projectDir string, opts Options) ApplyResult {
 	}
 	if !opts.Uninstall {
 		if planFiles := discoverStandardPlanMarkdown(dir); len(planFiles) > 0 {
-			res.Notes = append(res.Notes, "plan .md detected ("+strings.Join(planFiles, ", ")+") — sync & seal [!ONLY-ME] blocks via `nektar mem watch`")
+			res.Notes = append(res.Notes, "plan .md detected ("+strings.Join(planFiles, ", ")+") — keep > [!LOCK] blocks sealed in your Locked Vault via `nektar-memory`")
 		}
 	}
 	return res

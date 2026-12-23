@@ -112,8 +112,9 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.StringVar(&g.addr, "listen", "", "Alias for -addr")
 	fs.StringVar(&g.judgeURL, "judge-url", "", "Optional co-located/remote Nektar Immune System URL (e.g. http://127.0.0.1:18420)")
 	fs.StringVar(&g.judgeBearerToken, "judge-token", "", "Optional bearer token for local Nektar engine")
-	fs.BoolVar(&g.requireJudgeGate, "require-judge-gate", false, "Require Nektar Immune System PROVEN verdict before unsealing [!LOCKED] blocks or private exports")
-	fs.StringVar(&g.judgePolicyShard, "judge-policy-shard", "governance", "Law Book shard queried by policy gates")
+	fs.BoolVar(&g.requireJudgeGate, "require-judge-gate", false, "Require Nektar Immune System PROVEN verdict before unsealing > [!LOCK] blocks or private exports")
+	fs.StringVar(&g.judgePolicyShard, "judge-policy-space", "governance", "Immune System Space queried by policy gates")
+	fs.StringVar(&g.judgePolicyShard, "judge-policy-shard", "governance", "Alias for -judge-policy-space")
 }
 
 func run(args []string) error {

@@ -19,7 +19,7 @@ type EmbeddedReceiptRef struct {
 }
 
 // FormatReceiptCallout formats a human-readable, machine-checkable Markdown callout block
-// for embedding a verifiable nektarr1.* receipt or Robot Judge verdict inside a .md document.
+// for embedding a verifiable nektarr1.* receipt or Immune System verdict inside a .md document.
 func FormatReceiptCallout(verdict, receiptToken, verifyURL string) string {
 	v := strings.ToUpper(strings.TrimSpace(verdict))
 	if v == "" {

@@ -57,7 +57,7 @@ type hermesWireSpec struct {
 }
 
 // wireHermesConfigYaml merges or removes mcp_servers.nektar-memory in Hermes config.yaml via comment-preserving yaml.v3 AST,
-// preserving any co-located mcp_servers.nektar (Robot Judge) entry and any memory.provider setting.
+// preserving any co-located mcp_servers.nektar (Immune System) entry and any memory.provider setting.
 func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	if err != nil && !os.IsNotExist(err) {
@@ -174,7 +174,7 @@ func dockHermes(home, hermesDir, exePath, liveURL string, opts Options) ApplyRes
 		Level:  "L1",
 		Files:  []string{cfgPath, skillDst},
 	}
-	// Only clean the obsolete pre-v0.4 shim directory; NEVER touch active plugins/nektar (Robot Judge)
+	// Only clean the obsolete pre-v0.4 shim directory; NEVER touch active plugins/nektar (Immune System)
 	// or plugins/nektar-memory (native MemoryProvider).
 	legacy := filepath.Join(hermesDir, "plugins", "hermes-memory-nektar")
 	if dirExists(legacy) {

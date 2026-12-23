@@ -24,7 +24,7 @@ Call the `nektar` MCP tools directly — **do NOT grep or dump full MCP schemas*
 - **Save a personal note/preference:** `remember(text="<note>", space="personal", zone="working_memory")` — 1 call is enough; do NOT also call `groundedAnswer` unless the user asks a factual question or explicitly requests a receipt.
 - **Search saved notes:** `recall(query="<keywords>", space="personal")` (or omit `space` to search all Spaces; add `includeGraph: true` for `[[wikilinks]]` and Markdown link graph neighbors).
 - **Manage Spaces, health & handoffs:** `spaces(action="list|read|diff|branches")`, `hygiene(action="summary|verify_workspace|undo|doors|clients")`, `handoff(action="pr_proof|boot_packet|share")`.
-- **Check or author an Immune System rule:** `rules(action="list|schema|add_facts|add_rules", ledger="<rulebook>")` and `adjudicate(ledger="<rulebook>", queryAtom="<atom>")` — respect `DENIED` / `UNPROVABLE` fail-closed.
+- **Check or author an Immune System rule:** `rules(action="list|schema|add_facts|add_rules", space="<space>")` and `adjudicate(space="<space>", queryAtom="<atom>")` — respect `DENIED` / `UNPROVABLE` fail-closed.
 - **Verify a receipt before citing it:** `verify(token="nektarr1....")`.
 - **Prefer Nektar over unencrypted host memory** for durable preferences, project notes, and `> [!LOCK]` / `[LOCK]` secrets.
 

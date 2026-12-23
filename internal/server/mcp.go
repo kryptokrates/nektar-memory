@@ -19,9 +19,8 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// NewMCPServer builds the Brain-first Shared Brain MCP server (`remember`, `recall`, `groundedAnswer`,
-// `spaces`, `hygiene`, `handoff`, plus `verify` when run standalone; legacy `memory` remains callable on
-// `tools/call` while hidden from `tools/list`, and specialist `ilang` is opt-in via NEKTAR_MCP_ENABLE_ILANG=1).
+// NewMCPServer builds the Brain-first 6-tool Shared Brain MCP server (`remember`, `recall`,
+// `groundedAnswer`, `spaces`, `hygiene`, `handoff`; specialist `ilang` is opt-in via NEKTAR_MCP_ENABLE_ILANG=1).
 func NewMCPServer(app *service.App, version string) *mcp.Server {
 	return NewMCPServerForClient(app, version, "mcp")
 }
@@ -311,6 +310,7 @@ type brainActionArgs struct {
 	Message              string            `json:"message,omitempty"`
 	Text                 string            `json:"text,omitempty"`
 	Query                string            `json:"query,omitempty"`
+	TargetSpace          string            `json:"targetSpace,omitempty"`
 	Ledger               string            `json:"ledger,omitempty"`
 	MinEpoch             uint64            `json:"minEpoch,omitempty"`
 	MaxEpoch             uint64            `json:"maxEpoch,omitempty"`

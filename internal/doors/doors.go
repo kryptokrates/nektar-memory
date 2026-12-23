@@ -563,7 +563,7 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 }
 
 // VerifyMemberAndLookup checks active `borg` device membership + 256-bit SMT non-revocation and returns
-// the secret-free `DoorEntry` + `HallState` BEFORE contacting the Robot Judge (zero secret decryption yet!).
+// the secret-free `DoorEntry` + `HallState` BEFORE contacting the Immune System (zero secret decryption yet!).
 func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*DoorEntry, *HallState, string, error) {
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()

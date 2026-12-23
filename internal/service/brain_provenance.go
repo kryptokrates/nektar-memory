@@ -64,7 +64,7 @@ func (a *App) GetHandoffSeqFloor(space string) uint64 {
 }
 
 // AdvanceHandoffSeqFloor monotonically advances the Space's active handoff_seq floor (burning all lower sequences)
-// and synchronizes the new floor to the connected Robot Judge (`POST /v1/doors/handoff-seq/advance`).
+// and synchronizes the new floor to the connected Immune System (`POST /v1/doors/handoff-seq/advance`).
 func (a *App) AdvanceHandoffSeqFloor(ctx context.Context, space string, minSeq uint64) (uint64, error) {
 	if a == nil || a.DB == nil {
 		return minSeq, nil
@@ -301,7 +301,7 @@ func (a *App) SignBrainDocument(
 }
 
 // SignAndCommitHandoff signs handoff/CURRENT.md (either supplied markdownText or the latest committed CURRENT.md)
-// with the Owner's BRC-100 wallet, bumps `handoff_seq` monotonically, pins the Owner key on the Robot Judge,
+// with the Owner's BRC-100 wallet, bumps `handoff_seq` monotonically, pins the Owner key on the Immune System,
 // and commits the signed handoff into the Space.
 func (a *App) SignAndCommitHandoff(
 	ctx context.Context,
@@ -369,7 +369,7 @@ type HandoffCloseResult struct {
 
 // CloseAndArchiveHandoff archives `handoff/CURRENT.md` to `handoff/archive/YYYY-MM-DD-<slug>.md`,
 // advances `handoff_seq_floor` to `closed_seq + 1` (permanently invalidating old signed ::PROGRESS blocks
-// against replay in both nektar-memory and the Robot Judge), and opens a fresh unsigned `handoff/CURRENT.md`.
+// against replay in both nektar-memory and the Immune System), and opens a fresh unsigned `handoff/CURRENT.md`.
 func (a *App) CloseAndArchiveHandoff(ctx context.Context, space, branch, slug, nextTask string) (*HandoffCloseResult, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
@@ -557,7 +557,7 @@ type GovernedDoorUnlockResult struct {
 	Judge          *judgebridge.DoorAdjudicateResponse `json:"judge,omitempty"`
 }
 
-// UnlockDoorGoverned enforces mandatory Robot Judge (:18420) Mangle + Just-in-Time `next:` + `scope:` +
+// UnlockDoorGoverned enforces mandatory Immune System (:18420) Mangle + Just-in-Time `next:` + `scope:` +
 // BRC-100 signed `::PROGRESS` + Top-Door Attended ESCALATE gating (zero local bypass!).
 func (a *App) UnlockDoorGoverned(ctx context.Context, req GovernedDoorUnlockRequest) (*GovernedDoorUnlockResult, error) {
 	if a == nil || a.Judge == nil || !a.Judge.Configured() {
@@ -675,7 +675,7 @@ func (a *App) IssueDoorOTP(ctx context.Context, space, vault, doorName string, t
 	var nonce [8]byte
 	_, _ = rand.Read(nonce[:])
 	if a.Judge != nil && a.Judge.Configured() {
-		// Ensure Owner provenance key is pinned on the Robot Judge before OTP verification.
+		// Ensure Owner provenance key is pinned on the Immune System before OTP verification.
 		_, _ = a.AdvanceHandoffSeqFloor(ctx, space, a.GetHandoffSeqFloor(space))
 	}
 	return mgr.IssueOwnerOTPTicket(ctx, space, vault, doorName, ttl, hex.EncodeToString(nonce[:]))

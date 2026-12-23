@@ -102,7 +102,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, ledger?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
+		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -154,11 +154,12 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 	case "handoff_review":
 		return app.ReviewAndCommitHandoff(ctx, clientID, sp, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
 	case "promote_to_judge":
-		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, args.Ledger, false)
+		targetSp := firstNonEmptyMCP(args.TargetSpace, args.Ledger, sp)
+		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, targetSp, false)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "space": sp, "ledger": args.Ledger, "extracted": extracted, "result": res}, nil
+		return map[string]any{"ok": true, "space": sp, "targetSpace": targetSp, "extracted": extracted, "result": res}, nil
 	case "issue_keyring":
 		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
 		if err != nil {
@@ -419,7 +420,7 @@ func compactHygieneToolSchema() map[string]any {
 		"required": []string{"action"},
 		"properties": map[string]any{
 			"action":    map[string]any{"type": "string", "enum": []string{"summary", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
-			"space":     map[string]any{"type": "string", "description": "Optional Space or Secret Door vault name"},
+			"space":     map[string]any{"type": "string", "description": "Optional Space name (also selects the matching Secret Door namespace for action=doors)"},
 			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
 			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},
 			"cwd":       map[string]any{"type": "string", "description": "Workspace directory (for verify_workspace)"},
@@ -446,7 +447,7 @@ func compactHandoffToolSchema() map[string]any {
 			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},
 			"expectedIssuerPubHex": map[string]any{"type": "string", "description": "Optional pinned issuer pubkey hex (for import_zip)"},
 			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
-			"ledger":               map[string]any{"type": "string", "description": "Destination Law Book name (for promote_to_judge)"},
+			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Immune System Law Book (defaults to space, for promote_to_judge)"},
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
 			"minEpoch":             map[string]any{"type": "integer"},
 			"maxEpoch":             map[string]any{"type": "integer"},

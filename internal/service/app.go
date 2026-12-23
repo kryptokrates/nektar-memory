@@ -49,7 +49,7 @@ type Config struct {
 
 // App is the top-level universal Markdown memory service composing nektar-core's
 // verifiable engine with SQLite FTS5 indexing, AST Markdown sync, ingestion,
-// directive undo grace queues, and the optional Nektar Robot Judge bridge.
+// directive undo grace queues, and the optional Nektar Immune System bridge.
 type App struct {
 	DataDir   string
 	Network   string
@@ -449,7 +449,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 
 // SyncMarkdownFactsToJudge extracts structured YAML frontmatter, ```nektar-facts blocks, AND canonical
 // iLang v5.0 blocks (::FACT, ::STATE, ::DECIDE, ::BOUNDARY, ::EXCLUDE, ::RULE, [VERB:...]) from a disk or
-// Space Markdown file and pushes both typed facts/assertions and L0 boundaries/rules to the Robot Judge Law Book.
+// Space Markdown file and pushes both typed facts/assertions and Public-zone boundaries/rules to the Immune System Law Book.
 func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
 }
@@ -538,7 +538,7 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 
 	// Trap 3 Zero-Trust Rule: Whenever the Space Markdown file contains canonical iLang blocks
 	// (especially L0 ::BOUNDARY / ::EXCLUDE / ::RULE in soul/soul.md), transmit the RAW Markdown +
-	// OwnerPubHex to the Robot Judge's POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself
+	// OwnerPubHex to the Immune System's POST /v1/lawbook/{shard}/sync-ilang endpoint so the Immune System itself
 	// verifies the BRC-100 ECDSA signature on every L0 governance block!
 	if hasILangDecls {
 		ownerPub := ""
@@ -713,7 +713,7 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 			TruthNote:     receipt.TruthNote,
 		}, nil
 	}
-	// If local store does not hold this receipt (e.g. a Robot Judge verdict receipt), delegate to connected nektar Judge!
+	// If local store does not hold this receipt (e.g. an Immune System verdict receipt), delegate to connected nektar daemon!
 	if allowJudgeFallback && a.Judge != nil && a.Judge.Configured() {
 		if remote, rErr := a.Judge.VerifyRemote(ctx, tok); rErr == nil && remote != nil {
 			ok, _ := remote["ok"].(bool)
