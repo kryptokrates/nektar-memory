@@ -93,7 +93,14 @@ type recallArgs struct {
 func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
+		Title:       "Save Memory Note",
 		Description: "Save or update (`supersedes`) an encrypted Markdown note in a Space (default: `personal`, default zone: `working_memory`).",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: compactRememberToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
 		lvl, isPub, zErr := resolvePlainZoneToLevel(args.Zone, args.Public, args.Locked)
@@ -130,7 +137,14 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
+		Title:       "Search Memory Notes",
 		Description: "Search saved Markdown notes across Spaces with `<5 ms` ranking, automatic `<2 ms` live code-drift checks, and optional `[[wikilink]]` graph hops.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: compactRecallToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		sp := firstNonEmptyMCP(args.Space, args.Memory)
@@ -172,7 +186,14 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
+		Title:       "Verify Grounded Answer",
 		Description: "Verify claims against cited Memory Space notes (`space`/`seq`/`quote`) and issue a signed `nektarr1.*` receipt.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"claims"},
@@ -242,7 +263,14 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "verify",
+		Title:       "Verify Nektar Receipt",
 		Description: "Verify a `nektarr1.*` receipt token locally (or via a connected Nektar Immune System at :18420).",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"token"},
@@ -304,7 +332,14 @@ func (a brainActionArgs) effectiveSpace() string {
 func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spaces",
+		Title:       "Manage Memory Spaces",
 		Description: "Manage Git-versioned Memory Spaces & files. Actions: `list` (), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, from, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (folderPath, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: compactSpacesToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		out, err := execSpacesAction(ctx, app, clientID, args)
@@ -454,7 +489,14 @@ func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID st
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ilang",
+		Title:       "iLang Offline Tools",
 		Description: "Offline iLang v5.0 validator, lookup, and deterministic f_v5 evaluator.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: compactILangToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
 		act := strings.ToLower(strings.TrimSpace(args.Action))

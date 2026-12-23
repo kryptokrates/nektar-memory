@@ -282,6 +282,17 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		if names[want] == nil {
 			t.Fatalf("expected canonical tool %q in tools/list, got %+v", want, names)
 		}
+		if names[want].Title == "" || names[want].Annotations == nil {
+			t.Fatalf("expected MCP 2025-06-18 Title and Annotations on tool %q, got title=%q ann=%+v", want, names[want].Title, names[want].Annotations)
+		}
+	}
+	for _, ro := range []string{"recall", "groundedAnswer", "verify"} {
+		if !names[ro].Annotations.ReadOnlyHint {
+			t.Fatalf("expected ReadOnlyHint=true on %q", ro)
+		}
+	}
+	if names["hygiene"].Annotations.DestructiveHint == nil || !*names["hygiene"].Annotations.DestructiveHint {
+		t.Fatalf("expected honest DestructiveHint=true on hygiene (includes forget/undo)")
 	}
 	if len(listRes.Tools) != 7 || names["ilang"] != nil || names["memory"] != nil {
 		t.Fatalf("expected 7 canonical tools without ilang or legacy memory in tools/list, got %d: %+v", len(listRes.Tools), names)

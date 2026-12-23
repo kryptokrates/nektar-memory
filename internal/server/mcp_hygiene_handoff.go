@@ -22,7 +22,14 @@ import (
 func registerHygieneMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "hygiene",
+		Title:       "Memory Health & Hygiene",
 		Description: "Inspect memory health, drift, undo queue, secret-free audit logs, Secret Door (`bsecret://`) handles, connected clients, and paired multi-device sync. Actions: `summary` (), `verify_workspace` (cwd?, space?), `undo` (captureId?), `list_undo` (), `confirm` (space, seq), `refute` (space, seq, message), `forget` (space, seq), `consolidate` (space, branch?), `audit` (space?, limit?), `doors` (space?), `clients` (), `sync` (trigger?=false).",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(true),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(false),
+		},
 		InputSchema: compactHygieneToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		out, err := execHygieneAction(ctx, app, clientID, args)
@@ -94,7 +101,14 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
+		Title:       "PR Proofs & Session Handoff",
 		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Immune-System promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, ledger?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(true),
+		},
 		InputSchema: compactHandoffToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		out, err := execHandoffAction(ctx, app, clientID, args)
