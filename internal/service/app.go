@@ -47,6 +47,8 @@ type Config struct {
 	JudgeBearerToken string
 	RequireJudgeGate bool
 	JudgePolicyShard string
+	CustodyMode      string // embedded (default) | keyless-broker
+	SignerEndpoint   string // peer-authenticated IPC endpoint for nektar-signer (required in keyless-broker mode)
 	InMemory         bool
 }
 
@@ -102,12 +104,53 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 
+	custodyMode := strings.ToLower(strings.TrimSpace(cfg.CustodyMode))
+	if custodyMode == "" {
+		custodyMode = strings.ToLower(strings.TrimSpace(os.Getenv("NEKTAR_CUSTODY_MODE")))
+	}
+	signerEp := strings.TrimSpace(cfg.SignerEndpoint)
+	if signerEp == "" {
+		signerEp = strings.TrimSpace(os.Getenv("NEKTAR_SIGNER_ENDPOINT"))
+	}
+
+	var port *chain.Port
+	var eng *memengine.Service
+	if custodyMode == string(memengine.CustodyKeylessBroker) {
+		rs, rErr := dialRemoteSigner(ctx, signerEp)
+		if rErr != nil {
+			_ = db.Close()
+			return nil, rErr
+		}
+		kr, kErr := rs.MintWorkingMemoryKeyRing(ctx)
+		if kErr != nil {
+			_ = db.Close()
+			return nil, kErr
+		}
+		eng, err = memengine.NewKeyless(db, nil, kr, rs, memengine.Config{
+			VerifyBaseURL: strings.TrimSpace(cfg.VerifyBaseURL),
+			ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
+		})
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("service: open keyless memengine: %w", err)
+		}
+		return &App{
+			DataDir: dataDir,
+			Network: netName,
+			DB:      db,
+			Engine:  eng,
+			Index:   idx,
+			Grace:   extract.NewGraceQueue(extract.AutoCaptureUndoGraceWindow),
+			Bus:     eventbus.New(),
+		}, nil
+	}
+
 	chainCfg := chain.Config{
 		Network:    netName,
 		DataDir:    dataDir,
 		WalletMode: strings.TrimSpace(cfg.WalletMode),
 	}
-	port, err := chain.Open(ctx, chainCfg)
+	port, err = chain.Open(ctx, chainCfg)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("service: open chain port: %w", err)
@@ -145,7 +188,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		verifyBase = strings.TrimSpace(os.Getenv("NEKTAR_VERIFY_URL"))
 	}
 
-	eng, err := memengine.New(db, port, bstack.NewGroupRegistry(), objStore, memengine.Config{
+	eng, err = memengine.New(db, port, bstack.NewGroupRegistry(), objStore, memengine.Config{
 		VerifyBaseURL: verifyBase,
 		ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
 		EventBus:      bus,
