@@ -131,7 +131,7 @@ func TestSuperpowersSpine_WorktreeSharingTDDVerifyBeforeStopAndDeadEndAntiLoop(t
 	if code != 0 {
 		t.Fatalf("Worktree B UserPromptSubmit failed: %d", code)
 	}
-	if !strings.Contains(wtBPromptOut, "Known Dead-Ends in This Repo") || !strings.Contains(wtBPromptOut, "internal/oauth/refresh.go") {
+	if !strings.Contains(wtBPromptOut, "Known Dead-Ends") || !strings.Contains(wtBPromptOut, "internal/oauth/refresh.go") {
 		t.Fatalf("expected Worktree B to receive scoped dead-end anti-loop warning from Worktree A, got:\n%s", wtBPromptOut)
 	}
 

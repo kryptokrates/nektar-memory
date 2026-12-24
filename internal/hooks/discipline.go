@@ -523,10 +523,10 @@ func FormatInjectedContextWithDeadEnds(notes []PrefetchNote, deadEnds []string) 
 		sb.WriteString(base)
 		sb.WriteString("\n\n")
 	}
-	sb.WriteString("[Known Dead-Ends in This Repo — failed previously; do not repeat blindly]\n")
+	sb.WriteString("[Known Dead-Ends & Ruled Out — do not repeat blindly]\n")
 	for _, d := range deadEnds {
 		line := "- " + strings.Join(strings.Fields(strings.TrimSpace(d)), " ") + "\n"
-		if sb.Len()+len(line) > MaxInjectedContextBytes+512 {
+		if sb.Len()+len(line) > MaxInjectedContextBytes {
 			break
 		}
 		sb.WriteString(line)

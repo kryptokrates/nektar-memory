@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
-	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
@@ -194,6 +192,7 @@ func (s *Server) registerRoutes() {
 	s.registerSyncAndHygieneRoutes()
 	s.registerSpaceTreeRoutes()
 	s.registerTodoRoutes()
+	s.registerUXRoutes()
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -378,61 +377,7 @@ func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(md)
 }
 
-func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		memengine.RememberInput
-		Space    string `json:"space"`
-		ClientID string `json:"clientId"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	in := req.RememberInput
-	if strings.TrimSpace(in.Shard) == "" && strings.TrimSpace(req.Space) != "" {
-		in.Shard = strings.TrimSpace(req.Space)
-	}
-	in.Principal = nil
-	in.PreserveTree = false
-	in.TreeFileBytes = nil
-	if in.Text == "" && len(in.Blob) > 0 {
-		if !utf8.Valid(in.Blob) && in.Level < memengine.LockedNoteLevel {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("remember: binary blob payload requires Locked Vault level (%d)", memengine.LockedNoteLevel))
-			return
-		}
-		if utf8.Valid(in.Blob) {
-			in.Text = string(in.Blob)
-			in.Blob = nil
-		}
-	}
-	actor := strings.TrimSpace(req.ClientID)
-	if actor == "" {
-		actor = "http"
-	}
-	res, err := s.App.Remember(r.Context(), actor, in)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
-	var opts service.RecallOptions
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&opts); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if opts.ClientID == "" {
-		opts.ClientID = "http"
-	}
-	items, err := s.App.Recall(r.Context(), opts)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"count": len(items), "notes": items})
-}
+// handleRemember, handleRecall, and handleIngest are implemented in ux_http.go.
 
 func (s *Server) handleGround(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -475,19 +420,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
-func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
-	var req ingest.Request
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	res, err := s.App.Ingest(r.Context(), req)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
+// handleIngest is implemented in ux_http.go.
 
 func (s *Server) handleListTraces(w http.ResponseWriter, r *http.Request) {
 	space := strings.TrimSpace(r.URL.Query().Get("space"))

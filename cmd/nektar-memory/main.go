@@ -22,7 +22,6 @@ import (
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
-	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/server"
 	"github.com/kryptokrates/nektar-memory/internal/service"
@@ -362,18 +361,26 @@ func tryBridgeMCPToLiveDaemon(ctx context.Context, g globalFlags) (bool, error) 
 
 func cmdRemember(args []string) error {
 	var g globalFlags
-	var space, branch, relPath, msg, text string
-	var public, locked, anchor bool
+	var space, domain, branch, relPath, msg, text string
+	var public, locked, anchor, dryRun, exclude, allProjects, enforceGate bool
+	var why, useInstead string
 	fs := flag.NewFlagSet("remember", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", memengine.PersonalSpace, "Target Space")
+	fs.StringVar(&domain, "domain", "", "Optional fragment lattice domain")
 	fs.StringVar(&branch, "branch", "main", "Branch")
 	fs.StringVar(&relPath, "path", "", "Optional Markdown path inside Space")
 	fs.StringVar(&msg, "message", "", "Commit message")
-	fs.StringVar(&text, "text", "", "Note text")
-	fs.BoolVar(&public, "public", false, "Store unencrypted public note")
+	fs.StringVar(&text, "text", "", "Fragment text")
+	fs.BoolVar(&public, "public", false, "Store unencrypted public fragment")
 	fs.BoolVar(&locked, "locked", false, "Seal in Locked Vault")
 	fs.BoolVar(&anchor, "anchor", false, "Anchor immediately on BSV")
+	fs.BoolVar(&dryRun, "dry-run", false, "Preview [!LOCK] siphons, Secret Door swaps, and policy verdict without saving")
+	fs.BoolVar(&exclude, "exclude", false, "Save a durable Ruled Out (::EXCLUDE) card so future sessions stop repeating a bad idea")
+	fs.StringVar(&why, "why", "", "Reason this idea was ruled out (used with -exclude)")
+	fs.StringVar(&useInstead, "instead", "", "Optional preferred alternative (used with -exclude)")
+	fs.BoolVar(&allProjects, "all-projects", false, "Store Ruled Out card across all projects (personal Space)")
+	fs.BoolVar(&enforceGate, "enforce-gate", false, "Also enforce Ruled Out card in nektar gate (blocks tool calls)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -389,16 +396,24 @@ func cmdRemember(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	lvl := memengine.ResolveUserNoteLevel(0, public, "", locked)
-	res, err := app.Remember(ctx, "cli", memengine.RememberInput{
-		Shard:         space,
-		Branch:        branch,
-		Path:          relPath,
-		Text:          text,
-		CommitMessage: msg,
-		Public:        public,
-		Level:         lvl,
-		AutoAnchor:    anchor,
+	if exclude {
+		reason := strings.TrimSpace(why)
+		if reason == "" {
+			reason = strings.TrimSpace(msg)
+		}
+		res, eErr := app.SaveRuledOut(ctx, "cli", service.RuledOutInput{
+			Space: space, Domain: domain, AllProjects: allProjects,
+			Rejected: text, Reason: reason,
+			UseInstead: useInstead, EnforceGate: enforceGate, Public: public,
+		})
+		if eErr != nil {
+			return eErr
+		}
+		return printJSON(res)
+	}
+	res, err := app.RunRememberCLI(ctx, service.CLIRememberRequest{
+		Space: space, Domain: domain, Branch: branch, RelPath: relPath,
+		Msg: msg, Text: text, Public: public, Locked: locked, Anchor: anchor, DryRun: dryRun,
 	})
 	if err != nil {
 		return err
@@ -408,24 +423,27 @@ func cmdRemember(args []string) error {
 
 func cmdRecall(args []string) error {
 	var g globalFlags
-	var space, branch, atCommit, query string
-	var limit int
-	var includeLocked, includeGraph, includeSessions bool
+	var r service.CLIRecallRequest
 	fs := flag.NewFlagSet("recall", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	fs.StringVar(&space, "space", "", "Space name (omit to search all active Spaces)")
-	fs.StringVar(&branch, "branch", "", "Branch name")
-	fs.StringVar(&atCommit, "at", "", "Time-travel commit hash or tag")
-	fs.StringVar(&query, "query", "", "Search query")
-	fs.IntVar(&limit, "limit", 12, "Max results")
-	fs.BoolVar(&includeLocked, "locked", false, "Include Locked Vault notes (owner clearance)")
-	fs.BoolVar(&includeGraph, "graph", false, "Expand top matches by 1-hop [[wikilink]] and backlink neighbors")
-	fs.BoolVar(&includeSessions, "sessions", false, "Include matching auto-captured coding-session capsules")
+	fs.StringVar(&r.Space, "space", "", "Space name (omit to search all active Spaces)")
+	fs.StringVar(&r.Domain, "domain", "", "Optional fragment domain filter")
+	fs.StringVar(&r.Branch, "branch", "", "Branch name")
+	fs.StringVar(&r.AtCommit, "at", "", "Time-travel commit hash or tag")
+	fs.StringVar(&r.Query, "query", "", "Search query")
+	fs.StringVar(&r.Since, "since", "", "Lower time bound (7d, 24h, ISO date, or Unix sec)")
+	fs.StringVar(&r.Until, "until", "", "Upper time bound")
+	fs.StringVar(&r.ViewAs, "as", "", "Simulate viewer (owner|claude|cursor|hermes|untrusted|keyring:<root>)")
+	fs.IntVar(&r.Limit, "limit", 12, "Max results")
+	fs.BoolVar(&r.Explain, "explain", false, "Include per-arm RRF signal scores and secret-free suppression counts")
+	fs.BoolVar(&r.IncludeLocked, "locked", false, "Include Locked Vault fragments (owner clearance)")
+	fs.BoolVar(&r.IncludeGraph, "graph", false, "Expand top matches by 1-hop [[wikilink]] and backlink neighbors")
+	fs.BoolVar(&r.IncludeSessions, "sessions", false, "Include matching auto-captured coding-session capsules")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if query == "" && fs.NArg() > 0 {
-		query = strings.Join(fs.Args(), " ")
+	if r.Query == "" && fs.NArg() > 0 {
+		r.Query = strings.Join(fs.Args(), " ")
 	}
 	ctx := context.Background()
 	app, err := openApp(ctx, g)
@@ -433,23 +451,11 @@ func cmdRecall(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	items, err := app.Recall(ctx, service.RecallOptions{
-		ClientID:             "cli",
-		Space:                space,
-		Query:                query,
-		Branch:               branch,
-		AtCommit:             atCommit,
-		Limit:                limit,
-		AllowUnanchoredDraft: true,
-		IncludeLocked:        includeLocked,
-		IncludeGraph:         includeGraph,
-		IncludeSessions:      includeSessions,
-		OwnerView:            true,
-	})
+	out, err := app.RunAskOrRecallCLI(ctx, r)
 	if err != nil {
 		return err
 	}
-	return printJSON(items)
+	return printJSON(out)
 }
 
 func cmdGround(args []string) error {
@@ -584,13 +590,14 @@ func cmdRepo(args []string) error {
 func cmdIngest(args []string) error {
 	var g globalFlags
 	var space, branch string
-	var dryRun, public bool
+	var dryRun, public, authority bool
 	fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", "", "Target Space")
 	fs.StringVar(&branch, "branch", "main", "Branch")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview without writing")
 	fs.BoolVar(&public, "public", false, "Ingest as public (scrubbed)")
+	fs.BoolVar(&authority, "authority", false, "Pin ingested fragments as Owner Legislative Authority (§9)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -603,12 +610,8 @@ func cmdIngest(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	res, err := app.Ingest(ctx, ingest.Request{
-		Source: fs.Arg(0),
-		Repo:   space,
-		Branch: branch,
-		DryRun: dryRun,
-		Public: public,
+	res, err := app.RunIngestCLI(ctx, service.CLIIngestRequest{
+		Src: fs.Arg(0), Space: space, Branch: branch, DryRun: dryRun, Public: public, Authority: authority,
 	})
 	if err != nil {
 		return err

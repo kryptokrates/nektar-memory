@@ -470,10 +470,12 @@ func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, 
 	defer func() { _ = rows.Close() }()
 
 	type aggHit struct {
-		shard string
-		seq   int64
-		path  string
-		score float64
+		shard   string
+		seq     int64
+		path    string
+		score   float64
+		topKey  string
+		topKeyW float64
 	}
 	byDoc := make(map[string]*aggHit)
 	for rows.Next() {
@@ -489,7 +491,11 @@ func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, 
 			h = &aggHit{shard: sh, seq: seq, path: p}
 			byDoc[docID] = h
 		}
-		h.score += keyWeights[aKey] * docW
+		contrib := keyWeights[aKey] * docW
+		h.score += contrib
+		if contrib > h.topKeyW {
+			h.topKeyW, h.topKey = contrib, aKey
+		}
 	}
 	if err := rows.Err(); err != nil || len(byDoc) == 0 {
 		return nil, err
@@ -497,7 +503,7 @@ func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, 
 
 	hits := make([]SearchHit, 0, len(byDoc))
 	for _, h := range byDoc {
-		hits = append(hits, SearchHit{Shard: h.shard, Seq: h.seq, Path: h.path, Rank: -h.score})
+		hits = append(hits, SearchHit{Shard: h.shard, Seq: h.seq, Path: h.path, Rank: -h.score, Detail: h.topKey})
 	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Rank != hits[j].Rank {

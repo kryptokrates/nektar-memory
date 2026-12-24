@@ -10,6 +10,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 )
 
 // Space visibility states. Absent row means SpaceActive.
@@ -34,12 +35,14 @@ type AccessLogRecord struct {
 	Receipt  string `json:"receipt,omitempty"`
 }
 
-// SearchHit represents one FTS5 keyword match in a Space.
+// SearchHit represents one FTS5 or Hybrid RRF match in a Space.
 type SearchHit struct {
-	Shard string  `json:"shard"`
-	Seq   int64   `json:"seq"`
-	Path  string  `json:"path,omitempty"`
-	Rank  float64 `json:"rank"`
+	Shard   string         `json:"shard"`
+	Seq     int64          `json:"seq"`
+	Path    string         `json:"path,omitempty"`
+	Rank    float64        `json:"rank"`
+	Detail  string         `json:"detail,omitempty"`
+	Signals []HybridSignal `json:"signals,omitempty"`
 }
 
 // Migration creates the pure-Go SQLite FTS5 keyword index, Space state, paused_notes, and access_log tables
@@ -189,16 +192,20 @@ CREATE TABLE IF NOT EXISTS memindex_meta (
 );
 
 CREATE TABLE IF NOT EXISTS memory_epistemic_meta (
-	shard           TEXT NOT NULL,
-	seq             INTEGER NOT NULL,
-	basis           TEXT NOT NULL,
-	writer_client   TEXT NOT NULL DEFAULT '',
-	corroborated_at INTEGER NOT NULL DEFAULT 0,
+	shard                  TEXT NOT NULL,
+	seq                    INTEGER NOT NULL,
+	basis                  TEXT NOT NULL,
+	writer_client          TEXT NOT NULL DEFAULT '',
+	corroborated_at        INTEGER NOT NULL DEFAULT 0,
+	authority_conflict_seq INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (shard, seq)
 );
 `
 	if _, err := tx.ExecContext(context.Background(), ddl); err != nil {
 		return fmt.Errorf("memindex: migrate fts/access tables: %w", err)
+	}
+	if err := fragstore.Migration(tx); err != nil {
+		return err
 	}
 	for _, alter := range []string{
 		`ALTER TABLE session_capsules ADD COLUMN research_steps TEXT NOT NULL DEFAULT '[]'`,
@@ -218,6 +225,7 @@ CREATE TABLE IF NOT EXISTS memory_epistemic_meta (
 		`ALTER TABLE session_capsules ADD COLUMN trajectory_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE memory_code_anchors ADD COLUMN file_sha256 TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE memory_code_anchors ADD COLUMN recorded_unix INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE memory_epistemic_meta ADD COLUMN authority_conflict_seq INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := tx.ExecContext(context.Background(), alter); err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {

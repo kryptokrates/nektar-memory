@@ -86,40 +86,85 @@ func (s *Server) handleSpacePromotePublic(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		Paths      []string `json:"paths"`
+		Seqs       []int64  `json:"seqs,omitempty"`
+		Paths      []string `json:"paths,omitempty"`
 		SyncToRule bool     `json:"syncToRules"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if len(req.Paths) == 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("select at least one note/file to mark Public"))
+	if len(req.Seqs) == 0 && len(req.Paths) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("select at least one memory fragment (#seq) to mark Public"))
 		return
 	}
 
-	lockedByPath, seqByPath := s.collectSpacePathLockAndSeqMap(r, space)
-	clean := make([]publicPromotionCandidate, 0, len(req.Paths))
-	seen := make(map[string]bool, len(req.Paths))
-	for _, rawPath := range req.Paths {
-		p := strings.TrimSpace(rawPath)
-		if p == "" || seen[p] {
+	clean := make([]publicPromotionCandidate, 0, len(req.Seqs)+len(req.Paths))
+	seenSeq := make(map[int64]bool, len(req.Seqs))
+	for _, seq := range req.Seqs {
+		if seq <= 0 || seenSeq[seq] {
 			continue
 		}
-		seen[p] = true
-		cand, skip, code, err := s.validatePublicPromotionPath(r, space, p, lockedByPath[p], seqByPath[p])
-		if err != nil {
-			writeErr(w, code, err)
+		seenSeq[seq] = true
+		rec, err := s.App.DB.GetFragment(space, seq)
+		if err != nil || rec.Seq == 0 || rec.Forgotten {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("fragment %s#%d not found", space, seq))
 			return
 		}
-		if !skip {
-			clean = append(clean, cand)
+		if rec.Level >= memengine.LockedNoteLevel || (rec.Path != "" && doors.IsForbiddenSecretPath(rec.Path)) {
+			writeErr(w, http.StatusForbidden, fmt.Errorf("locked vault fragment %s#%d can never be promoted to Public", space, seq))
+			return
+		}
+		plain, ok := s.App.Engine.OpenFragmentPlaintext(r.Context(), rec, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
+		if !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("cannot open fragment %s#%d", space, seq))
+			return
+		}
+		txt := string(plain)
+		low := strings.ToLower(txt)
+		if strings.Contains(low, "[!lock]") || strings.Contains(low, "[!only-me]") ||
+			strings.Contains(low, "nektar:redacted") || strings.Contains(low, "nektar_lock") {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("fragment %s#%d contains a Locked Vault span and cannot be promoted to Public", space, seq))
+			return
+		}
+		label := rec.Path
+		if label == "" {
+			label = fmt.Sprintf("fragment-%d.md", seq)
+		}
+		if err := doors.CheckPushSecretSafety(label, plain); err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		if rec.Level == 0 && rec.Public {
+			continue
+		}
+		clean = append(clean, publicPromotionCandidate{path: rec.Path, text: txt, seq: rec.Seq})
+	}
+
+	if len(req.Paths) > 0 {
+		lockedByPath, seqByPath := s.collectSpacePathLockAndSeqMap(r, space)
+		seen := make(map[string]bool, len(req.Paths))
+		for _, rawPath := range req.Paths {
+			p := strings.TrimSpace(rawPath)
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			cand, skip, code, err := s.validatePublicPromotionPath(r, space, p, lockedByPath[p], seqByPath[p])
+			if err != nil {
+				writeErr(w, code, err)
+				return
+			}
+			if !skip {
+				clean = append(clean, cand)
+			}
 		}
 	}
 
 	promoted := make([]string, 0, len(clean))
+	promotedSeqs := make([]int64, 0, len(clean))
 	for _, c := range clean {
-		if _, err := s.App.Remember(r.Context(), "owner", memengine.RememberInput{
+		res, err := s.App.Remember(r.Context(), "owner", memengine.RememberInput{
 			Shard:                   space,
 			Path:                    c.path,
 			Text:                    c.text,
@@ -127,19 +172,26 @@ func (s *Server) handleSpacePromotePublic(w http.ResponseWriter, r *http.Request
 			Level:                   0,
 			Supersedes:              c.seq,
 			AllowOperatorReclassify: true,
-			CommitMessage:           "Promote " + c.path + " to Public",
-		}); err != nil {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("promote %q: %w", c.path, err))
+			CommitMessage:           fmt.Sprintf("Promote fragment #%d to Public", c.seq),
+		})
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("promote #%d: %w", c.seq, err))
 			return
 		}
-		promoted = append(promoted, c.path)
+		ref := c.path
+		if ref == "" {
+			ref = fmt.Sprintf("%s#%d", space, res.Seq)
+		}
+		promoted = append(promoted, ref)
+		promotedSeqs = append(promotedSeqs, res.Seq)
 	}
 
 	resp := map[string]any{
-		"ok":       true,
-		"space":    space,
-		"promoted": promoted,
-		"count":    len(promoted),
+		"ok":           true,
+		"space":        space,
+		"promoted":     promoted,
+		"promotedSeqs": promotedSeqs,
+		"count":        len(promoted),
 	}
 	if req.SyncToRule {
 		if syncRes, err := s.App.SyncPublicSpaceToJudge(r.Context(), space); err == nil && syncRes != nil {

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 )
 
 const shingleDim = 256
@@ -20,6 +22,7 @@ type HybridQuery struct {
 	ActiveFiles []string
 	CWD         string
 	Limit       int
+	Explain     bool
 }
 
 type conceptCluster struct {
@@ -625,16 +628,17 @@ func (idx *Index) searchShingleCosine(ctx context.Context, query, shard string, 
 }
 
 type hybridFusedDoc struct {
-	shard string
-	seq   int64
-	path  string
-	score float64
+	shard   string
+	seq     int64
+	path    string
+	score   float64
+	signals []HybridSignal
 }
 
 func (idx *Index) collectHybridFusedDocs(ctx context.Context, q HybridQuery, wsFiles []string, candLimit int) map[string]*hybridFusedDoc {
 	const rrfK = 60.0
 	docs := make(map[string]*hybridFusedDoc)
-	fuse := func(hits []SearchHit, weight float64) {
+	fuse := func(hits []SearchHit, weight float64, kind, fallbackDetail string) {
 		for rankIdx, h := range hits {
 			key := h.Shard + "\x00" + strconv.FormatInt(h.Seq, 10)
 			d, ok := docs[key]
@@ -644,20 +648,28 @@ func (idx *Index) collectHybridFusedDocs(ctx context.Context, q HybridQuery, wsF
 			} else if d.path == "" && h.Path != "" {
 				d.path = h.Path
 			}
-			d.score += weight / (rrfK + float64(rankIdx+1))
+			contrib := weight / (rrfK + float64(rankIdx+1))
+			d.score += contrib
+			det := h.Detail
+			if det == "" {
+				det = fallbackDetail
+			}
+			d.signals = append(d.signals, HybridSignal{Kind: kind, Detail: det, Score: contrib})
 		}
 	}
 
 	queryText := strings.TrimSpace(q.Query)
 	if queryText != "" {
 		if lexHits, err := idx.SearchFTSV2(ctx, queryText, q.Shard, candLimit); err == nil {
-			fuse(lexHits, 1.20)
+			fuse(lexHits, 1.20, "bm25", "")
 		}
+		cIDs, _ := ExpandEngineeringConcepts(queryText)
+		cLabel := strings.Join(cIDs, ",")
 		andHits, orHits := idx.searchConceptFTS(ctx, queryText, q.Shard, candLimit)
-		fuse(andHits, 1.45)
-		fuse(orHits, 0.85)
+		fuse(andHits, 1.45, "concept_and", cLabel)
+		fuse(orHits, 0.85, "concept_or", cLabel)
 		if shingleHits, err := idx.searchShingleCosine(ctx, queryText, q.Shard, candLimit); err == nil {
-			fuse(shingleHits, 0.95)
+			fuse(shingleHits, 0.95, "shingle_cosine", "")
 		}
 	}
 	if queryText != "" || len(wsFiles) > 0 {
@@ -666,18 +678,13 @@ func (idx *Index) collectHybridFusedDocs(ctx context.Context, q HybridQuery, wsF
 			if -codeHits[0].Rank >= 2.5 {
 				codeWeight = 1.65
 			}
-			fuse(codeHits, codeWeight)
+			fuse(codeHits, codeWeight, "code_anchor", "")
 		}
 	}
 	return docs
 }
 
-// SearchHybridRRF fuses:
-//  1. Signal 1: Porter-stemmed FTS5 BM25 lexical search (`memory_docs_fts_v2`)
-//  2. Signal 2: Code-symbol, file, module & active Git workspace co-change graph (`memory_code_anchors`)
-//  3. Signal 3: Engineering concept equivalence clusters + 256-dim shingle cosine (`memory_shingles`)
-//
-// via Reciprocal Rank Fusion (k = 60). Returned SearchHit.Rank is negated RRF score (lower = stronger match).
+// SearchHybridRRF fuses Porter FTS5 BM25, Code/Git anchors, and Concept/Shingle cosine via RRF (k=60).
 func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchHit, error) {
 	if idx == nil || idx.db == nil {
 		return nil, nil
@@ -687,12 +694,10 @@ func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchH
 		limit = 20
 	}
 	candLimit := min(max(limit*3, 24), 120)
-
 	wsFiles := q.ActiveFiles
 	if len(wsFiles) == 0 && strings.TrimSpace(q.CWD) != "" {
 		wsFiles = InspectGitWorkspaceAnchors(q.CWD)
 	}
-
 	docs := idx.collectHybridFusedDocs(ctx, q, wsFiles, candLimit)
 	if len(docs) == 0 {
 		return nil, nil
@@ -702,7 +707,7 @@ func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchH
 	}
 	out := make([]SearchHit, 0, len(docs))
 	for _, d := range docs {
-		out = append(out, SearchHit{Shard: d.shard, Seq: d.seq, Path: d.path, Rank: -d.score})
+		out = append(out, SearchHit{Shard: d.shard, Seq: d.seq, Path: d.path, Rank: -d.score, Signals: d.signals})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Rank != out[j].Rank {
@@ -710,13 +715,21 @@ func (idx *Index) SearchHybridRRF(ctx context.Context, q HybridQuery) ([]SearchH
 		}
 		return out[i].Seq > out[j].Seq
 	})
-	// Demote STALE notes (whose cited repo files were all deleted) across top candidates so active code wins.
 	checkN := min(len(out), max(limit*2, 16))
 	demoted := false
 	for i := range checkN {
 		fr := idx.EvaluateNoteFreshness(ctx, out[i].Shard, out[i].Seq, 0, q.CWD)
 		if fr.Status == FreshnessStale {
-			out[i].Rank *= 0.25 // Rank is negative; closer to 0 = lower score
+			out[i].Rank *= 0.25
+			out[i].Signals = append(out[i].Signals, HybridSignal{Kind: "freshness_demotion", Detail: "stale_missing_files", Score: -0.75})
+			demoted = true
+		}
+		if aSeq := fragstore.GetAuthorityConflictSeq(ctx, idx.db, out[i].Shard, out[i].Seq); aSeq > 0 {
+			out[i].Rank *= 0.30
+			out[i].Signals = append(out[i].Signals, HybridSignal{Kind: "authority_demotion", Detail: "conflicts_authority#" + strconv.FormatInt(aSeq, 10), Score: -0.70})
+			demoted = true
+		} else if fragstore.IsAuthorityFragment(ctx, idx.db, out[i].Shard, out[i].Seq) {
+			out[i].Rank *= 1.35 // Rank is negative; boost Authority Fragments above uncorroborated notes
 			demoted = true
 		}
 	}

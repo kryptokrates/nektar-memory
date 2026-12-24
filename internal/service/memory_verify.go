@@ -107,6 +107,15 @@ func (a *App) applyRecallFreshnessPolicy(
 	opts RecallOptions,
 	items []memengine.RecalledFragment,
 ) []memengine.RecalledFragment {
+	return a.applyRecallFreshnessPolicyTraced(ctx, opts, items, nil)
+}
+
+func (a *App) applyRecallFreshnessPolicyTraced(
+	ctx context.Context,
+	opts RecallOptions,
+	items []memengine.RecalledFragment,
+	sup *SuppressedRecallSummary,
+) []memengine.RecalledFragment {
 	if a == nil || a.Index == nil || len(items) == 0 {
 		return items
 	}
@@ -123,7 +132,7 @@ func (a *App) applyRecallFreshnessPolicy(
 	}
 	out := make([]memengine.RecalledFragment, 0, len(items))
 	for _, it := range items {
-		decorated, keep := a.decorateRecalledItemFreshness(ctx, opts, it)
+		decorated, keep := a.decorateRecalledItemFreshnessTraced(ctx, opts, it, sup)
 		if keep {
 			out = append(out, decorated)
 		}
@@ -131,20 +140,47 @@ func (a *App) applyRecallFreshnessPolicy(
 	return out
 }
 
-func (a *App) decorateRecalledItemFreshness(
+func (a *App) decorateRecalledItemFreshnessTraced(
 	ctx context.Context,
 	opts RecallOptions,
 	it memengine.RecalledFragment,
+	sup *SuppressedRecallSummary,
 ) (memengine.RecalledFragment, bool) {
 	if it.Seq <= 0 {
 		return it, true
 	}
 	fr := a.Index.EvaluateNoteFreshness(ctx, it.Shard, it.Seq, it.CreatedAt, opts.CWD)
-	if opts.ExcludeStale && (fr.Status == memindex.FreshnessStale || fr.Status == memindex.FreshnessUnverifiedAged) {
-		return it, false
+	authSeq := a.authorityConflictSeq(ctx, it.Shard, it.Seq)
+	if opts.ExcludeStale {
+		switch {
+		case fr.Status == memindex.FreshnessStale:
+			if sup != nil {
+				sup.Stale++
+			}
+			return it, false
+		case fr.Status == memindex.FreshnessUnverifiedAged:
+			if sup != nil {
+				sup.UnverifiedAged++
+			}
+			return it, false
+		case authSeq > 0:
+			if sup != nil {
+				sup.AuthorityDemoted++
+			}
+			return it, false
+		}
 	}
 	if opts.AnnotateDrift || !opts.SkipDriftCheck {
 		banner := memindex.FormatDriftWarningBanner(fr)
+		if authSeq > 0 {
+			if sup != nil {
+				sup.AuthorityDemoted++
+			}
+			authBanner := fmt.Sprintf("[⚠ CONFLICTS WITH AUTHORITY #%d] ", authSeq)
+			if !strings.Contains(it.Text, "CONFLICTS WITH AUTHORITY") {
+				banner = authBanner + banner
+			}
+		}
 		if banner != "" && !strings.HasPrefix(strings.TrimSpace(it.Text), "[⚠") {
 			it.Text = banner + it.Text
 		}

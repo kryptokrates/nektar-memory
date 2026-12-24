@@ -65,98 +65,51 @@ var (
 	}
 )
 
-func isSecretAssignmentKey(key string) (bool, string) {
-	u := strings.ToUpper(strings.TrimSpace(key))
-	switch {
-	case strings.Contains(u, "STRIPE") || strings.Contains(u, "PAYMENT"):
-		if strings.HasSuffix(u, "_KEY") || strings.HasSuffix(u, "_SECRET") || strings.HasSuffix(u, "_TOKEN") {
-			return true, "payment"
-		}
-	case strings.Contains(u, "SUDO") || strings.Contains(u, "ROOT_PASS"):
-		return true, "root"
-	case strings.Contains(u, "DNS_") && (strings.HasSuffix(u, "_TOKEN") || strings.HasSuffix(u, "_KEY") || strings.HasSuffix(u, "_SECRET")):
-		return true, "dns"
-	case strings.Contains(u, "RECOVERY") && strings.HasSuffix(u, "_CODE"):
-		return true, "recovery_code"
-	}
-	for _, suf := range []string{
-		"API_KEY", "APIKEY", "SECRET", "SECRET_KEY", "ACCESS_TOKEN", "AUTH_TOKEN",
-		"BEARER_TOKEN", "WEBHOOK_SECRET", "PRIVATE_KEY", "PASSWORD", "PASSWD", "CLIENT_SECRET",
-	} {
-		if u == suf || strings.HasSuffix(u, "_"+suf) {
-			if strings.Contains(u, "PASS") {
-				return true, "password"
-			}
-			return true, "token"
-		}
-	}
-	if strings.HasSuffix(u, "_TOKEN") && !strings.HasSuffix(u, "_TOKENS") && !strings.Contains(u, "MAX_TOKEN") {
-		return true, "token"
-	}
-	return false, ""
-}
-
-func looksLikePlaceholderValue(val string) bool {
-	v := strings.TrimSpace(val)
-	if len(v) < 12 {
-		return true
-	}
-	if strings.Contains(v, "{{") || strings.Contains(v, "}}") || (strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">")) {
-		return true
-	}
-	low := strings.ToLower(v)
-	for _, skip := range []string{"your_", "your-", "example", "changeme", "placeholder", "xxxx", "redacted", "bsecret://", "http://", "https://"} {
-		if strings.HasPrefix(low, skip) || low == skip {
-			return true
-		}
-	}
-	return false
-}
-
-func fileStemScope(relPath string) []string {
-	clean := filepath.ToSlash(strings.TrimSpace(relPath))
-	base := strings.TrimSuffix(filepath.Base(clean), filepath.Ext(clean))
-	tag := strings.ToLower(strings.TrimSpace(base))
-	if tag == "" || tag == "current" || tag == "memory" || tag == "soul" {
-		dir := strings.ToLower(filepath.Base(filepath.Dir(clean)))
-		if dir != "" && dir != "." {
-			return []string{dir}
-		}
-		return nil
-	}
-	return []string{tag}
-}
-
 type harvestState struct {
 	ctx        context.Context
 	mgr        *Manager
 	vault      string
+	domain     string
 	dryRun     bool
+	skipRules  []SkipRule
 	valHashMap map[string]string // sha256(secret) -> doorName (dedup identical secrets)
 	usedNames  map[string]string // doorName -> sha256(secret)
 	findings   []HarvestFinding
 }
 
 func newHarvestState(ctx context.Context, mgr *Manager, vault string, dryRun bool) *harvestState {
+	return newHarvestStateForDomain(ctx, mgr, vault, "", dryRun)
+}
+
+func newHarvestStateForDomain(ctx context.Context, mgr *Manager, vault, domain string, dryRun bool) *harvestState {
 	v := normVaultName(vault)
 	used := make(map[string]string)
+	var skips []SkipRule
 	if mgr != nil {
 		st := mgr.Status(v)
 		for k, de := range st.Doors {
 			used[k] = "existing:" + de.ContentID
 		}
+		skips = mgr.ListSkipRules(ctx, vault)
 	}
 	return &harvestState{
 		ctx:        ctx,
 		mgr:        mgr,
 		vault:      v,
+		domain:     domain,
 		dryRun:     dryRun,
+		skipRules:  skips,
 		valHashMap: make(map[string]string),
 		usedNames:  used,
 	}
 }
 
+var errSecretSkippedByOwnerRule = errors.New("doors: skipped by owner skip rule")
+
 func (hs *harvestState) registerSecret(relPath, preferredBase, kind string, rawSecret []byte) (string, error) {
+	if !IsForbiddenSecretPath(relPath) && matchesSkipRules(hs.skipRules, hs.domain, rawSecret) {
+		return "", errSecretSkippedByOwnerRule
+	}
 	sum := sha256.Sum256(rawSecret)
 	valHash := hex.EncodeToString(sum[:])
 	if existingDoor, ok := hs.valHashMap[valHash]; ok {
@@ -224,7 +177,18 @@ func HarvestMarkdownMap(
 	files map[string]string,
 	dryRun bool,
 ) (map[string]string, *HarvestReport, error) {
-	hs := newHarvestState(ctx, mgr, vault, dryRun)
+	return HarvestMarkdownMapForDomain(ctx, mgr, vault, "", files, dryRun)
+}
+
+// HarvestMarkdownMapForDomain scans content under fragment/domain scope honoring owner-only SkipRules.
+func HarvestMarkdownMapForDomain(
+	ctx context.Context,
+	mgr *Manager,
+	vault, domain string,
+	files map[string]string,
+	dryRun bool,
+) (map[string]string, *HarvestReport, error) {
+	hs := newHarvestStateForDomain(ctx, mgr, vault, domain, dryRun)
 	rewritten := make(map[string]string)
 
 	paths := make([]string, 0, len(files))
@@ -329,6 +293,9 @@ func (hs *harvestState) harvestSingleText(relPath, content string) (string, bool
 			raw := []byte(m)
 			name, err := hs.registerSecret(relPath, stemPrefix+"_PRIVATE_KEY", "ssh_key", raw)
 			core.ZeroBytes(raw)
+			if errors.Is(err, errSecretSkippedByOwnerRule) {
+				return m
+			}
 			if err != nil {
 				lastErr = err
 				return m
@@ -345,6 +312,9 @@ func (hs *harvestState) harvestSingleText(relPath, content string) (string, bool
 			raw := []byte(m)
 			name, err := hs.registerSecret(relPath, "AGE_SECRET_KEY", "age_identity", raw)
 			core.ZeroBytes(raw)
+			if errors.Is(err, errSecretSkippedByOwnerRule) {
+				return m
+			}
 			if err != nil {
 				lastErr = err
 				return m
@@ -391,6 +361,9 @@ func (hs *harvestState) harvestSingleText(relPath, content string) (string, bool
 			}
 			name, err := hs.registerSecret(relPath, base, "password", raw)
 			core.ZeroBytes(raw)
+			if errors.Is(err, errSecretSkippedByOwnerRule) {
+				return m
+			}
 			if err != nil {
 				lastErr = err
 				return m
@@ -415,6 +388,9 @@ func (hs *harvestState) harvestSingleText(relPath, content string) (string, bool
 			}
 			name, err := hs.registerSecret(relPath, base, "token", raw)
 			core.ZeroBytes(raw)
+			if errors.Is(err, errSecretSkippedByOwnerRule) {
+				return m
+			}
 			if err != nil {
 				lastErr = err
 				return m
@@ -441,6 +417,9 @@ func (hs *harvestState) harvestSingleText(relPath, content string) (string, bool
 			raw := []byte(valStr)
 			name, err := hs.registerSecret(relPath, keyName, kind, raw)
 			core.ZeroBytes(raw)
+			if errors.Is(err, errSecretSkippedByOwnerRule) {
+				return m
+			}
 			if err != nil {
 				lastErr = err
 				return m

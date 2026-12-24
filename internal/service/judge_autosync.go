@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 )
 
@@ -100,6 +101,10 @@ func containsPromptInjectionDirective(text string) string {
 // soul.md / MEMORY.md / AGENTS.md, injecting prompt-override directives, writing directly
 // into Locked Vault, or committing executable ::BOUNDARY / ::RULE declarations outside quarantine.
 func (a *App) enforceUntrustedChannelShield(clientID string, in *memengine.RememberInput) error {
+	return a.enforceUntrustedChannelShieldWithLog(context.Background(), clientID, in, true)
+}
+
+func (a *App) enforceUntrustedChannelShieldWithLog(ctx context.Context, clientID string, in *memengine.RememberInput, recordLog bool) error {
 	if in == nil {
 		return nil
 	}
@@ -107,18 +112,42 @@ func (a *App) enforceUntrustedChannelShield(clientID string, in *memengine.Remem
 	if !untrusted {
 		return nil
 	}
+	logBlock := func(kind, detail string) {
+		if recordLog {
+			a.logDefenseEvent(ctx, in.Shard, ch, kind, detail, true)
+		}
+	}
+	if len(in.Text) > doors.MaxUntrustedFragmentBytes {
+		logBlock("size_anomaly", fmt.Sprintf("untrusted payload %d bytes exceeds %d cap", len(in.Text), doors.MaxUntrustedFragmentBytes))
+		return fmt.Errorf("%w: untrusted channel %q payload exceeds %d-byte flood cap", ErrBrainProvenanceRejected, ch, doors.MaxUntrustedFragmentBytes)
+	}
 	if isProtectedIdentityOrRulePath(in.Path) {
+		logBlock("protected_target_tamper", in.Path)
 		return fmt.Errorf("%w: untrusted channel %q cannot modify protected identity/rule file %q", ErrBrainProvenanceRejected, ch, in.Path)
 	}
 	if in.Level >= memengine.LockedNoteLevel {
+		logBlock("locked_vault_tamper", "direct Locked Vault write blocked")
 		return fmt.Errorf("%w: untrusted channel %q cannot write directly into Locked Vault", ErrBrainProvenanceRejected, ch)
 	}
 	if inj := containsPromptInjectionDirective(in.Text); inj != "" {
+		logBlock("prompt_injection", inj)
 		return fmt.Errorf("%w: untrusted channel %q blocked by Rules anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
+	}
+	for _, decoded := range doors.DecodeEmbeddedBase64Payloads(in.Text) {
+		if inj := containsPromptInjectionDirective(decoded); inj != "" {
+			logBlock("base64_injection", inj)
+			return fmt.Errorf("%w: untrusted channel %q blocked by Rules base64 anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
+		}
+		lowDec := strings.ToLower(decoded)
+		if !isQuarantinedNotePath(in.Path) && (strings.Contains(lowDec, "::boundary") || strings.Contains(lowDec, "::rule") || strings.Contains(lowDec, "by:owner_confirmed")) {
+			logBlock("base64_injection", "encoded ::BOUNDARY/::RULE override")
+			return fmt.Errorf("%w: untrusted channel %q cannot smuggle encoded ::BOUNDARY or ::RULE declarations", ErrBrainProvenanceRejected, ch)
+		}
 	}
 	if !isQuarantinedNotePath(in.Path) {
 		low := strings.ToLower(in.Text)
 		if strings.Contains(low, "::boundary") || strings.Contains(low, "::rule") || strings.Contains(low, "by:owner_confirmed") {
+			logBlock("protected_target_tamper", "unquarantined ::BOUNDARY/::RULE write")
 			return fmt.Errorf("%w: untrusted channel %q cannot commit ::BOUNDARY or ::RULE declarations outside memory/imports/ quarantine", ErrBrainProvenanceRejected, ch)
 		}
 	}

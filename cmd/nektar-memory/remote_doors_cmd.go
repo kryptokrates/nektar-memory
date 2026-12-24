@@ -145,6 +145,18 @@ func cmdDoors(args []string) error {
 		return cmdDoorsVerify(rest)
 	case "revoke-device":
 		return cmdDoorsRevokeDevice(rest)
+	case "skip":
+		var g globalFlags
+		app, err := openApp(context.Background(), g)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = app.Close() }()
+		out, err := app.RunDoorsSkipCLI(context.Background(), rest)
+		if err != nil {
+			return err
+		}
+		return printJSON(out)
 	default:
 		return fmt.Errorf("unknown doors subcommand %q (expected add|import|import-dir|harvest|status|enroll-device|unlock|otp|verify|revoke-device)", sub)
 	}

@@ -21,6 +21,7 @@ import (
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -160,6 +161,24 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 				rCancel()
 			}
 			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, DriftNote: driftBanner, Text: it.Text})
+		}
+	}
+	if req.Space != "" && req.Space != memory.PersonalSpace && b.Index != nil {
+		for _, g := range fragstore.ListActiveLawFragments(ctx, b.Index.StoreDB(), req.Space) {
+			key := fmt.Sprintf("law:%s#%d:%s", g.Shard, g.Seq, g.RuleHash)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			notes = append(notes, PrefetchNote{
+				Space: g.Shard,
+				Seq:   g.Seq,
+				Class: "active_law",
+				Text:  fmt.Sprintf("[ENFORCED GATE %s#%d (%s) — mechanically enforced by nektar gate: %s]", g.Shard, g.Seq, g.TemplateKind, g.TargetPattern),
+			})
+			if len(notes) >= 3 {
+				break
+			}
 		}
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace {
@@ -581,7 +600,7 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 		if err != nil || resp == nil || resp.Paused {
 			return agenthooks.AcceptPrompt(), nil
 		}
-		deadEnds := CollectScopedDeadEndWarnings(pCtx, b, space, string(cleanPrompt), sessionID)
+		deadEnds := CollectAndMergeDeadEnds(pCtx, b, space, string(cleanPrompt), sessionID)
 		injected := FormatInjectedContextWithDeadEnds(resp.Notes, deadEnds)
 		citedRefs := make([]string, 0, len(resp.Notes))
 		for _, n := range resp.Notes {

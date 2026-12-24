@@ -120,6 +120,7 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 	if err != nil {
 		return err
 	}
+	a.logDefenseEvent(ctx, in.Shard, in.Source, "locked_siphon", fmt.Sprintf("sealed %d [!LOCK] block(s) into Locked Vault", len(refs)), false)
 
 	isMD := materialize.IsMarkdownFile(virtPath, mt)
 	var boundBuf, redactedBuf bytes.Buffer
@@ -180,13 +181,14 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 		scanKey = "memory/" + strings.TrimLeft(normPath, "/") + ".md"
 	}
 	dm := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
-	rewritten, rep, err := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: in.Text}, false)
+	rewritten, rep, err := doors.HarvestMarkdownMapForDomain(ctx, dm, in.Shard, in.Domain, map[string]string{scanKey: in.Text}, false)
 	if err != nil {
 		return err
 	}
 	if rep == nil || len(rep.Findings) == 0 {
 		return nil
 	}
+	a.logDefenseEvent(ctx, in.Shard, in.Source, "secret_door_harvest", fmt.Sprintf("swapped %d inline key(s) into Secret Doors", len(rep.Findings)), false)
 	updated, ok := rewritten[scanKey]
 	if !ok || updated == "" || updated == in.Text {
 		return nil

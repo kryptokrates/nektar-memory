@@ -16,15 +16,17 @@ const moduleInternalPrefix = "github.com/kryptokrates/nektar-memory/internal/"
 
 var packageLayer = map[string]int{
 	// Layer 0: leaf helpers, offline MIT iLang canon/validator, search index, extraction, importers, judge HTTP bridge.
+	"fragstore":   0,
 	"ilang":       0,
 	"memindex":    0,
 	"extract":     0,
 	"importer":    0,
 	"judgebridge": 0,
 
-	// Layer 1: Markdown AST sync, universal slot shatter/materialize compiler, folder ingest, multi-client dock, hooks, cryptographic doors.
+	// Layer 1: Markdown AST sync, universal slot shatter/materialize compiler, folder ingest, multi-client dock, hooks, cryptographic doors, fragment governance.
 	"dock":        1,
 	"doors":       1,
+	"fraglaw":     1,
 	"mdsync":      1,
 	"materialize": 1,
 	"ingest":      1,
@@ -258,23 +260,25 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 // across internal/* packages so horizontal same-layer tangles cannot silently form.
 func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
+		"fragstore":   {},
 		"ilang":       {},
-		"memindex":    {},
+		"memindex":    {"fragstore": true},
 		"extract":     {},
 		"importer":    {"extract": true},
 		"judgebridge": {"ilang": true},
 		"dock":        {},
 		"materialize": {},
 		"doors":       {"memindex": true},
+		"fraglaw":     {"doors": true, "fragstore": true, "ilang": true, "judgebridge": true, "materialize": true, "memindex": true},
 		"mdsync":      {"ilang": true},
 		"ingest":      {"materialize": true},
-		"hooks":       {"dock": true, "extract": true, "memindex": true},
+		"hooks":       {"dock": true, "extract": true, "fragstore": true, "memindex": true},
 		"spacesync":   {"materialize": true, "memindex": true},
 		"todos":       {"ilang": true},
-		"service":     {"doors": true, "extract": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true, "todos": true},
+		"service":     {"doors": true, "extract": true, "fraglaw": true, "fragstore": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true, "todos": true},
 		"gitremote":   {"doors": true, "judgebridge": true, "materialize": true, "mdsync": true, "service": true},
-		"server":      {"dock": true, "doors": true, "extract": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true},
-		"e2e":         {"dock": true, "doors": true, "extract": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true},
+		"server":      {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true},
+		"e2e":         {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true},
 	}
 
 	walkProdGoFiles(t, []string{"internal"}, func(relPath string, f *ast.File) {

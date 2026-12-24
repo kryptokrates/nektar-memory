@@ -179,19 +179,23 @@ func cmdSessions(args []string) error {
 // and auto-captured coding-session capsules in a single developer-friendly command.
 func cmdAsk(args []string) error {
 	var g globalFlags
-	var space string
-	var limit int
-	var includeDiscarded bool
+	var r service.CLIRecallRequest
+	r.IncludeGraph, r.IncludeSessions = true, true
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	fs.StringVar(&space, "space", "", "Optional Space filter")
-	fs.IntVar(&limit, "limit", 10, "Max results")
-	fs.BoolVar(&includeDiscarded, "include-discarded", false, "Also inspect Flight-Recorder discarded dead-ends (excluded from Library answers by default)")
+	fs.StringVar(&r.Space, "space", "", "Optional Space filter")
+	fs.StringVar(&r.Domain, "domain", "", "Optional fragment domain filter")
+	fs.StringVar(&r.Since, "since", "", "Lower time bound (7d, 24h, ISO date, or Unix sec)")
+	fs.StringVar(&r.Until, "until", "", "Upper time bound")
+	fs.StringVar(&r.ViewAs, "as", "", "Simulate viewer (owner|claude|cursor|hermes|untrusted|keyring:<root>)")
+	fs.IntVar(&r.Limit, "limit", 10, "Max results")
+	fs.BoolVar(&r.Explain, "explain", false, "Include per-arm RRF signal scores and secret-free suppression counts")
+	fs.BoolVar(&r.IncludeDiscarded, "include-discarded", false, "Also inspect Flight-Recorder discarded dead-ends")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if query == "" {
+	r.Query = strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if r.Query == "" && r.ViewAs == "" {
 		return errors.New("usage: nektar-memory ask [flags] <question or keywords>")
 	}
 	ctx := context.Background()
@@ -200,20 +204,9 @@ func cmdAsk(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-
-	items, err := app.Recall(ctx, service.RecallOptions{
-		ClientID:             "cli",
-		Space:                space,
-		Query:                query,
-		Limit:                limit,
-		AllowUnanchoredDraft: true,
-		IncludeGraph:         true,
-		IncludeSessions:      true,
-		IncludeDiscarded:     includeDiscarded,
-		OwnerView:            true,
-	})
+	out, err := app.RunAskOrRecallCLI(ctx, r)
 	if err != nil {
 		return err
 	}
-	return printJSON(items)
+	return printJSON(out)
 }

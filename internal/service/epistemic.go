@@ -27,6 +27,12 @@ func (a *App) Supersede(ctx context.Context, clientID, space string, oldSeq int6
 		return nil, errors.New("service: valid space and seq > 0 required")
 	}
 	sp := firstNonEmptyStr(space, memengine.PersonalSpace)
+	if a.isAuthorityFragment(ctx, sp, oldSeq) {
+		if _, untrusted := classifyUntrustedChannel(clientID, clientID); untrusted || !isTrustedHumanOrSystemWriter(clientID) {
+			a.logDefenseEvent(ctx, sp, clientID, "authority_supersede_blocked", fmt.Sprintf("blocked non-owner supersede of %s#%d", sp, oldSeq), true)
+			return nil, fmt.Errorf("%w: non-owner %q cannot supersede Legislative Authority fragment %s#%d", ErrBrainProvenanceRejected, clientID, sp, oldSeq)
+		}
+	}
 	oldRec, err := a.DB.GetFragment(sp, oldSeq)
 	if err != nil || oldRec.Seq == 0 {
 		return nil, fmt.Errorf("service: target note %s#%d not found", sp, oldSeq)

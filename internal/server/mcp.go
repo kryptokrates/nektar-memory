@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/service"
@@ -52,6 +54,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	registerSpacesMCPTool(srv, app, clientID)
 	registerHygieneMCPTool(srv, app, clientID)
 	registerHandoffMCPTool(srv, app, clientID)
+	registerActiveLawMCPResource(srv, app)
 
 	if strings.TrimSpace(os.Getenv("NEKTAR_MCP_ENABLE_ILANG")) == "1" {
 		registerOptionalILangMCPTool(srv, app, clientID)
@@ -63,6 +66,7 @@ type rememberArgs struct {
 	Space         string `json:"space,omitempty"`
 	Memory        string `json:"memory,omitempty"`
 	Zone          string `json:"zone,omitempty"`
+	Domain        string `json:"domain,omitempty"`
 	Text          string `json:"text"`
 	Path          string `json:"path,omitempty"`
 	Branch        string `json:"branch,omitempty"`
@@ -73,12 +77,20 @@ type rememberArgs struct {
 	Locked        bool   `json:"locked,omitempty"`
 	Supersedes    int64  `json:"supersedes,omitempty"`
 	AutoAnchor    bool   `json:"autoAnchor,omitempty"`
+	DryRun        bool   `json:"dryRun,omitempty"`
+	Exclude       bool   `json:"exclude,omitempty"`
+	ExcludeReason string `json:"excludeReason,omitempty"`
+	UseInstead    string `json:"useInstead,omitempty"`
+	AllProjects   bool   `json:"allProjects,omitempty"`
 }
 
 type recallArgs struct {
 	Query           string `json:"query,omitempty"`
 	Space           string `json:"space,omitempty"`
 	Memory          string `json:"memory,omitempty"`
+	Domain          string `json:"domain,omitempty"`
+	Since           string `json:"since,omitempty"`
+	Until           string `json:"until,omitempty"`
 	Branch          string `json:"branch,omitempty"`
 	AtCommit        string `json:"atCommit,omitempty"`
 	Limit           int    `json:"limit,omitempty"`
@@ -86,6 +98,8 @@ type recallArgs struct {
 	IncludeSessions bool   `json:"includeSessions,omitempty"`
 	ExcludeStale    bool   `json:"excludeStale,omitempty"`
 	SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty"`
+	Explain         bool   `json:"explain,omitempty"`
+	RuledOutOnly    bool   `json:"ruledOutOnly,omitempty"`
 	CWD             string `json:"cwd,omitempty"`
 }
 
@@ -116,8 +130,9 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			src = orig
 			effClient = orig + ":" + clientID
 		}
-		res, err := app.Remember(ctx, effClient, memengine.RememberInput{
+		in := memengine.RememberInput{
 			Shard:         sp,
+			Domain:        strings.TrimSpace(args.Domain),
 			Branch:        args.Branch,
 			Path:          args.Path,
 			Text:          args.Text,
@@ -127,7 +142,26 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			Level:         lvl,
 			Supersedes:    args.Supersedes,
 			AutoAnchor:    args.AutoAnchor,
-		})
+		}
+		if args.Exclude {
+			why := firstNonEmptyMCP(args.ExcludeReason, args.CommitMessage)
+			out, rErr := app.SaveRuledOut(ctx, effClient, service.RuledOutInput{
+				Space: sp, AllProjects: args.AllProjects, Rejected: args.Text,
+				Reason: why, UseInstead: args.UseInstead, Domain: strings.TrimSpace(args.Domain), Public: isPub,
+			})
+			if rErr != nil {
+				return nil, nil, wrapMCPErrorHint("remember", "exclude", rErr)
+			}
+			return jsonToolResult(out)
+		}
+		if args.DryRun {
+			prev, pErr := app.PreviewRemember(ctx, effClient, in)
+			if pErr != nil {
+				return nil, nil, wrapMCPErrorHint("remember", "dryRun", pErr)
+			}
+			return jsonToolResult(prev)
+		}
+		res, err := app.Remember(ctx, effClient, in)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("remember", "", err)
 		}
@@ -147,20 +181,48 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 		InputSchema: compactRecallToolSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		sp := firstNonEmptyMCP(args.Space, args.Memory)
-		items, err := app.Recall(ctx, service.RecallOptions{
+		now := time.Now()
+		sinceTS, okS := fragstore.ParseFlexibleTimeBound(args.Since, now)
+		if !okS {
+			return nil, nil, fmt.Errorf("recall: invalid since bound %q", args.Since)
+		}
+		untilTS, okU := fragstore.ParseFlexibleTimeBound(args.Until, now)
+		if !okU {
+			return nil, nil, fmt.Errorf("recall: invalid until bound %q", args.Until)
+		}
+		rOpts := service.RecallOptions{
 			ClientID:             clientID,
 			Space:                sp,
+			Domain:               strings.TrimSpace(args.Domain),
 			Query:                args.Query,
 			CWD:                  args.CWD,
 			Branch:               args.Branch,
 			AtCommit:             args.AtCommit,
 			Limit:                args.Limit,
+			SinceUnix:            sinceTS,
+			UntilUnix:            untilTS,
+			Explain:              args.Explain,
 			AllowUnanchoredDraft: true,
 			IncludeGraph:         args.IncludeGraph,
 			IncludeSessions:      args.IncludeSessions,
 			ExcludeStale:         args.ExcludeStale,
 			SkipDriftCheck:       args.SkipDriftCheck,
-		})
+		}
+		if args.RuledOutOnly {
+			cards, rErr := app.ListRuledOut(ctx, sp, args.Query, args.CWD, args.Limit)
+			if rErr != nil {
+				return nil, nil, wrapMCPErrorHint("recall", "ruledOutOnly", rErr)
+			}
+			return jsonToolResult(map[string]any{"count": len(cards), "ruledOut": cards})
+		}
+		if args.Explain {
+			det, dErr := app.RecallDetailed(ctx, rOpts)
+			if dErr != nil {
+				return nil, nil, wrapMCPErrorHint("recall", "explain", dErr)
+			}
+			return jsonToolResult(map[string]any{"count": len(det.Notes), "notes": det.Notes, "explanations": det.Explanations, "suppressed": det.Suppressed})
+		}
+		items, err := app.Recall(ctx, rOpts)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("recall", "", err)
 		}
@@ -316,6 +378,15 @@ type brainActionArgs struct {
 	MaxEpoch             uint64            `json:"maxEpoch,omitempty"`
 	PublicOnly           bool              `json:"publicOnly,omitempty"`
 	ZipBase64            string            `json:"zipBase64,omitempty"`
+	Domain               string            `json:"domain,omitempty"`
+	TemplateKind         string            `json:"templateKind,omitempty"`
+	TargetPattern        string            `json:"targetPattern,omitempty"`
+	ClearanceRoot        string            `json:"clearanceRoot,omitempty"`
+	ViewerKind           string            `json:"viewerKind,omitempty"`
+	ViewerClientID       string            `json:"clientId,omitempty"`
+	Authority            bool              `json:"authority,omitempty"`
+	Pinned               *bool             `json:"pinned,omitempty"`
+	RotateEpoch          *bool             `json:"rotateEpoch,omitempty"`
 	Seq                  int64             `json:"seq,omitempty"`
 	Limit                int               `json:"limit,omitempty"`
 	DryRun               bool              `json:"dryRun,omitempty"`
@@ -398,7 +469,7 @@ func execSpacesAction(ctx context.Context, app *service.App, clientID string, ar
 			return nil, err
 		}
 		return map[string]any{"space": sp, "count": len(tags), "tags": tags}, nil
-	case "ingest", "materialize", "graph", "backlinks", "sessions", "promote_session":
+	case "ingest", "materialize", "graph", "backlinks", "sessions", "promote_session", "fragments", "lineage", "pin_authority":
 		return execSpacesTransferOrSessionAction(ctx, app, clientID, act, sp, args)
 	default:
 		return nil, fmt.Errorf("unsupported spaces action %q", args.Action)
@@ -409,7 +480,36 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 	switch act {
 	case "ingest":
 		src := firstNonEmptyMCP(args.FolderPath, args.Path)
-		return app.Ingest(ctx, ingest.Request{Source: src, Repo: sp, Branch: args.Branch})
+		res, err := app.Ingest(ctx, ingest.Request{Source: src, Repo: sp, Branch: args.Branch, DryRun: args.DryRun})
+		if err != nil {
+			return nil, err
+		}
+		if args.Authority && !args.DryRun {
+			if clientID != "owner" && clientID != "cli" {
+				return nil, fmt.Errorf("only the human owner can pin ingested fragments as Legislative Authority")
+			}
+			if recs, lErr := app.DB.ListFragments(firstNonEmptyMCP(res.Repo, sp, memengine.PersonalSpace)); lErr == nil {
+				for _, r := range recs {
+					if !r.Forgotten && r.Level < memengine.LockedNoteLevel && (res.HeadCommit == "" || r.CommitHash == res.HeadCommit) {
+						_, _ = app.SetFragmentAuthority(ctx, "owner", r.Shard, r.Seq, true)
+					}
+				}
+			}
+		}
+		return res, nil
+	case "fragments":
+		return app.SimulateView(ctx, service.ViewAsRequest{
+			Space: firstNonEmptyMCP(sp, memengine.PersonalSpace), ViewerKind: "agent", ClientID: clientID,
+			Query: args.Query, Domain: args.Domain, Zone: args.Zone, Limit: args.Limit,
+		})
+	case "lineage":
+		return app.InspectFragmentLineage(ctx, sp, args.Seq)
+	case "pin_authority":
+		pin := true
+		if args.Pinned != nil {
+			pin = *args.Pinned
+		}
+		return app.SetFragmentAuthority(ctx, clientID, sp, args.Seq, pin)
 	case "materialize":
 		return app.MaterializeSafe(ctx, service.MaterializeInput{
 			Space:      sp,
@@ -552,6 +652,36 @@ func firstNonEmptyMCP(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func registerActiveLawMCPResource(srv *mcp.Server, app *service.App) {
+	srv.AddResourceTemplate(&mcp.ResourceTemplate{
+		URITemplate: "nektar://spaces/{space}/active-law",
+		Name:        "Space Active Law Gates",
+		Description: "Fragment-backed PreToolUse & LawBook rules mechanically enforced by nektar gate for a Space.",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		sp := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(req.Params.URI, "nektar://spaces/"), "/active-law"))
+		if sp == "" {
+			sp = memengine.PersonalSpace
+		}
+		var laws []fragstore.ActiveLawRow
+		var auth []fragstore.AuthorityFragmentRow
+		if app != nil && app.DB != nil {
+			laws = fragstore.ListActiveLawFragments(ctx, app.DB, sp)
+			auth = fragstore.ListAuthorityFragments(ctx, app.DB, sp)
+		}
+		if laws == nil {
+			laws = []fragstore.ActiveLawRow{}
+		}
+		if auth == nil {
+			auth = []fragstore.AuthorityFragmentRow{}
+		}
+		b, _ := json.Marshal(map[string]any{"ok": true, "space": sp, "count": len(laws), "activeLaw": laws, "authority": auth})
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(b)}},
+		}, nil
+	})
 }
 
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {

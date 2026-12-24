@@ -278,11 +278,24 @@ type RecallOptions struct {
 	AnnotateDrift        bool     `json:"annotateDrift,omitempty"`
 	SkipDriftCheck       bool     `json:"skipDriftCheck,omitempty"`
 	OwnerView            bool     `json:"ownerView,omitempty"`
+	Domain               string   `json:"domain,omitempty"`
+	SinceUnix            int64    `json:"sinceUnix,omitempty"`
+	UntilUnix            int64    `json:"untilUnix,omitempty"`
+	Explain              bool     `json:"explain,omitempty"`
 }
 
 // Recall performs fast FTS5-assisted keyword recall combined with verifiable memengine decryption
 // and enforces Space pause/archive and Locked (Level >= 80) boundaries for non-owner clients.
 func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.RecalledFragment, error) {
+	return a.recallWithTrace(ctx, opts, nil, nil)
+}
+
+func (a *App) recallWithTrace(
+	ctx context.Context,
+	opts RecallOptions,
+	sup *SuppressedRecallSummary,
+	sigMap map[string][]memindex.HybridSignal,
+) ([]memengine.RecalledFragment, error) {
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = 12
@@ -291,12 +304,38 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 	if opts.OwnerView || opts.IncludeLocked {
 		principal = memengine.OwnerPrincipal()
 	}
+	spaces, err := a.resolveCandidateRecallSpaces(ctx, opts, sup)
+	if err != nil || len(spaces) == 0 {
+		return nil, err
+	}
+	allowedSpaces := make(map[string]bool, len(spaces))
+	for _, sh := range spaces {
+		allowedSpaces[sh] = true
+	}
+	ftsRank := make(map[string]float64)
+	hasHybridSignal := strings.TrimSpace(opts.Query) != "" || len(opts.ActiveFiles) > 0 || strings.TrimSpace(opts.CWD) != ""
+	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" {
+		if fast, ok := a.recallHybridFastPath(ctx, opts, principal, allowedSpaces, ftsRank, limit, sup, sigMap); ok {
+			return fast, nil
+		}
+	}
+	results := a.recallSlowPathSpaces(ctx, spaces, opts, principal, limit, sup)
+	sortRecalledByBM25ThenRecency(results, ftsRank)
+	if len(results) > limit {
+		results = results[:limit]
+	}
+	if client := strings.TrimSpace(opts.ClientID); client != "" {
+		for _, r := range results {
+			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: r.Shard, Seq: r.Seq, Tool: "recall"})
+		}
+	}
+	return a.applyRecallFreshnessPolicyTraced(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results), sup), nil
+}
 
-	// Determine candidate Spaces.
+func (a *App) resolveCandidateRecallSpaces(ctx context.Context, opts RecallOptions, sup *SuppressedRecallSummary) ([]string, error) {
 	var spaces []string
 	if sp := strings.TrimSpace(opts.Space); sp != "" {
-		st := a.Index.GetSpaceState(ctx, sp)
-		if !opts.OwnerView && st != memindex.SpaceActive {
+		if !opts.OwnerView && a.Index.GetSpaceState(ctx, sp) != memindex.SpaceActive {
 			return nil, nil
 		}
 		spaces = []string{sp}
@@ -308,56 +347,67 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 		states, _ := a.Index.ListSpaceStates(ctx)
 		for _, sh := range all {
 			st := states[sh]
-			if !opts.OwnerView && (st == memindex.SpacePaused || st == memindex.SpaceArchived) {
-				continue
-			}
-			if opts.OwnerView && st == memindex.SpaceArchived {
+			if (!opts.OwnerView && (st == memindex.SpacePaused || st == memindex.SpaceArchived)) || (opts.OwnerView && st == memindex.SpaceArchived) {
 				continue
 			}
 			spaces = append(spaces, sh)
 		}
 	}
+	preCount := len(spaces)
 	spaces = a.filterClientSpaces(opts.ClientID, opts.OwnerView, spaces)
-	// Fast path: SQLite FTS5 + 3-signal RRF locates candidate (shard, seq) hits in <1ms (excluding Locked L80).
-	allowedSpaces := make(map[string]bool, len(spaces))
-	for _, sh := range spaces {
-		allowedSpaces[sh] = true
+	if sup != nil && preCount > len(spaces) {
+		sup.SpaceFiltered += preCount - len(spaces)
 	}
-	ftsRank := make(map[string]float64)
-	hasHybridSignal := strings.TrimSpace(opts.Query) != "" || len(opts.ActiveFiles) > 0 || strings.TrimSpace(opts.CWD) != ""
+	return spaces, nil
+}
 
-	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" {
-		if fast, ok := a.recallHybridFastPath(ctx, opts, principal, allowedSpaces, ftsRank, limit); ok {
-			return fast, nil
-		}
-	}
-
+func (a *App) recallSlowPathSpaces(
+	ctx context.Context, spaces []string, opts RecallOptions,
+	principal guard.Principal, limit int, sup *SuppressedRecallSummary,
+) []memengine.RecalledFragment {
 	var results []memengine.RecalledFragment
+	needsFragMeta := a.DB != nil && (opts.SinceUnix > 0 || opts.UntilUnix > 0 || strings.TrimSpace(opts.Domain) != "")
 	for _, sh := range spaces {
 		recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
-			Shard:                sh,
-			Branch:               opts.Branch,
-			AtCommit:             opts.AtCommit,
-			Query:                opts.Query,
-			Limit:                limit * 2,
-			AllowUnanchoredDraft: opts.AllowUnanchoredDraft || true,
-			Principal:            principal,
+			Shard: sh, Branch: opts.Branch, AtCommit: opts.AtCommit, Query: opts.Query,
+			Limit: limit * 2, AllowUnanchoredDraft: true, Principal: principal,
 		})
 		if err != nil {
 			continue
 		}
 		for _, item := range recalled {
-			if !opts.OwnerView && a.Index.IsNotePaused(ctx, item.Shard, item.Seq) {
-				continue
+			if a.acceptSlowPathItem(ctx, item, opts, needsFragMeta, sup) {
+				results = append(results, item)
 			}
-			if !opts.IncludeLocked && !opts.OwnerView && item.Level >= memengine.LockedNoteLevel {
-				continue
-			}
-			results = append(results, item)
 		}
 	}
+	return results
+}
 
-	// Boost FTS5 BM25 hits to the top while preserving recency tie-breaking.
+func (a *App) acceptSlowPathItem(ctx context.Context, item memengine.RecalledFragment, opts RecallOptions, needsFragMeta bool, sup *SuppressedRecallSummary) bool {
+	if !opts.OwnerView && a.Index.IsNotePaused(ctx, item.Shard, item.Seq) {
+		if sup != nil {
+			sup.Paused++
+		}
+		return false
+	}
+	if !opts.IncludeLocked && !opts.OwnerView && item.Level >= memengine.LockedNoteLevel {
+		if sup != nil {
+			sup.LockedWithheld++
+		}
+		return false
+	}
+	if needsFragMeta {
+		if rec, rErr := a.DB.GetFragment(item.Shard, item.Seq); rErr == nil && rec.Seq > 0 {
+			if !checkFragmentDomainAndTime(rec, opts, sup) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func sortRecalledByBM25ThenRecency(results []memengine.RecalledFragment, ftsRank map[string]float64) {
 	sort.SliceStable(results, func(i, j int) bool {
 		ki := fmt.Sprintf("%s#%d", results[i].Shard, results[i].Seq)
 		kj := fmt.Sprintf("%s#%d", results[j].Shard, results[j].Seq)
@@ -367,20 +417,10 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 			return oki
 		}
 		if oki && okj && ri != rj {
-			return ri < rj // SQLite bm25() is more negative for stronger matches
+			return ri < rj
 		}
 		return results[i].CreatedAt > results[j].CreatedAt
 	})
-	if len(results) > limit {
-		results = results[:limit]
-	}
-
-	if client := strings.TrimSpace(opts.ClientID); client != "" {
-		for _, r := range results {
-			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: r.Shard, Seq: r.Seq, Tool: "recall"})
-		}
-	}
-	return a.applyRecallFreshnessPolicy(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results)), nil
 }
 
 // Remember commits a note into a Git-versioned Space, indexes it in FTS5 (unless Locked), and logs access.
@@ -405,6 +445,10 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		return nil, err
 	}
 	if err := a.checkAndNormalizeBrainWrite(ctx, &in); err != nil {
+		return nil, err
+	}
+	authConflictSeq, err := a.enforceAuthorityConflictsOnRemember(ctx, clientID, &in, false)
+	if err != nil {
 		return nil, err
 	}
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
@@ -432,6 +476,10 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	a.pruneSupersededFromIndex(ctx, res.Shard, autoSup)
 	a.autoSyncRememberedNoteToJudge(ctx, in, res)
 	a.recordRememberedEpistemicBasis(ctx, clientID, in, res)
+	if authConflictSeq > 0 {
+		a.recordAuthorityConflict(ctx, res.Shard, res.Seq, authConflictSeq)
+		a.logDefenseEvent(ctx, res.Shard, clientID, "authority_prose_conflict", fmt.Sprintf("fragment %s#%d flagged against Authority #%d", res.Shard, res.Seq, authConflictSeq), false)
+	}
 	if client := strings.TrimSpace(clientID); client != "" {
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
 			Client: client,

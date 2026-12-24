@@ -15,6 +15,7 @@ import (
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
@@ -70,6 +71,9 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 		reason := firstNonEmptyMCP(args.Message, args.Text)
 		return app.Supersede(ctx, clientID, sp, args.Seq, "", reason)
 	case "forget":
+		if fragstore.IsAuthorityFragment(ctx, app.DB, sp, args.Seq) && clientID != "owner" && clientID != "cli" {
+			return nil, fmt.Errorf("DENIED: non-owner %q cannot delete Legislative Authority fragment %s#%d", clientID, sp, args.Seq)
+		}
 		if app.Judge != nil && app.Judge.PolicyGateEnabled() {
 			if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, sp, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
 				return nil, gErr
@@ -80,6 +84,14 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 		}
 		_ = app.Index.DeleteFragment(ctx, sp, args.Seq)
 		return map[string]any{"ok": true, "space": sp, "seq": args.Seq}, nil
+	case "defense_digest":
+		return app.BuildDefenseDigest(ctx, sp, args.Limit)
+	case "ruled_out_candidates":
+		items, cErr := app.ListRuledOutCandidates(ctx, sp, args.Limit)
+		if cErr != nil {
+			return nil, cErr
+		}
+		return map[string]any{"ok": true, "space": sp, "count": len(items), "candidates": items}, nil
 	case "consolidate":
 		return app.ConsolidateSpace(ctx, sp, args.Branch, 0)
 	case "audit":
@@ -155,11 +167,35 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 		return app.ReviewAndCommitHandoff(ctx, clientID, sp, args.Branch, firstNonEmptyMCP(args.Text, args.Message), false, args.AutoAnchor)
 	case "promote_to_judge":
 		targetSp := firstNonEmptyMCP(args.TargetSpace, args.Ledger, sp)
+		if args.Seq > 0 {
+			return app.PromoteFragmentToActiveLaw(ctx, clientID, service.PromoteActiveLawInput{
+				Space: sp, Seq: args.Seq, TargetSpace: targetSp,
+				TemplateKind: args.TemplateKind, TargetPattern: args.TargetPattern,
+			})
+		}
 		res, extracted, err := app.SyncMarkdownFactsToJudgeExt(ctx, sp, args.Path, targetSp, false)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true, "space": sp, "targetSpace": targetSp, "extracted": extracted, "result": res}, nil
+	case "list_keyrings":
+		items := fragstore.ListIssuedKeyRings(ctx, app.DB, sp)
+		if items == nil {
+			items = []fragstore.IssuedKeyRingMeta{}
+		}
+		return map[string]any{"ok": true, "space": sp, "count": len(items), "keyrings": items}, nil
+	case "revoke_keyring":
+		rot := true
+		if args.RotateEpoch != nil {
+			rot = *args.RotateEpoch
+		}
+		return app.RevokeScopedBrainKeyRing(ctx, clientID, sp, args.ClearanceRoot, rot)
+	case "simulate_view":
+		return app.SimulateView(ctx, service.ViewAsRequest{
+			Space: sp, ViewerKind: firstNonEmptyMCP(args.ViewerKind, "agent"),
+			ClientID: firstNonEmptyMCP(args.ViewerClientID, clientID), ClearanceRoot: args.ClearanceRoot,
+			Query: args.Query, Domain: args.Domain, Zone: args.Zone, Limit: args.Limit,
+		})
 	case "issue_keyring":
 		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
 		if err != nil {
@@ -357,14 +393,20 @@ func compactRememberToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"text"},
 		"properties": map[string]any{
-			"text":          map[string]any{"type": "string", "description": "Markdown note text to save"},
+			"text":          map[string]any{"type": "string", "description": "Markdown fragment text to save"},
 			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
 			"zone":          map[string]any{"type": "string", "enum": []string{"public", "working_memory", "locked_vault"}, "description": "Access Zone (default: working_memory)"},
+			"domain":        map[string]any{"type": "string", "description": "Optional lattice domain tag (e.g. auth, billing, infra)"},
 			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
 			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
-			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier note to supersede append-only"},
+			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier fragment to supersede append-only"},
 			"cwd":           map[string]any{"type": "string", "description": "Optional workspace path to bind <2ms live code-drift checks"},
 			"origin":        map[string]any{"type": "string", "description": "Optional write channel (local|web|telegram|discord|cron|import)"},
+			"dryRun":        map[string]any{"type": "boolean", "description": "Preview [!LOCK] siphons, Secret Door swaps, and PolicyDAG verdict with 0 mutations"},
+			"exclude":       map[string]any{"type": "boolean", "description": "Save a durable Ruled Out (::EXCLUDE) card so future sessions do not repeat a rejected idea"},
+			"excludeReason": map[string]any{"type": "string", "description": "Why this idea was ruled out (required when exclude=true)"},
+			"useInstead":    map[string]any{"type": "string", "description": "Optional preferred alternative when exclude=true"},
+			"allProjects":   map[string]any{"type": "boolean", "description": "Save Ruled Out card across all projects (personal Space)"},
 			"commitMessage": map[string]any{"type": "string"},
 		},
 	}
@@ -376,6 +418,11 @@ func compactRecallToolSchema() map[string]any {
 		"properties": map[string]any{
 			"query":           map[string]any{"type": "string", "description": "Search query"},
 			"space":           map[string]any{"type": "string", "description": "Space name (omit to search across all Spaces)"},
+			"domain":          map[string]any{"type": "string", "description": "Optional lattice domain filter"},
+			"since":           map[string]any{"type": "string", "description": "Optional lower time bound (7d, 24h, ISO date, or Unix sec)"},
+			"until":           map[string]any{"type": "string", "description": "Optional upper time bound"},
+			"explain":         map[string]any{"type": "boolean", "description": "Include per-arm RRF signal scores and secret-free suppression counts"},
+			"ruledOutOnly":    map[string]any{"type": "boolean", "description": "Return only active durable Ruled Out (::EXCLUDE) cards"},
 			"branch":          map[string]any{"type": "string", "description": "Git branch (default: main)"},
 			"atCommit":        map[string]any{"type": "string", "description": "Optional commit hash or tag for time-travel recall"},
 			"cwd":             map[string]any{"type": "string", "description": "Optional workspace path for <2ms live code-drift checks"},
@@ -392,7 +439,7 @@ func compactSpacesToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"list", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
+			"action":      map[string]any{"type": "string", "enum": []string{"list", "fragments", "lineage", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
 			"space":       map[string]any{"type": "string", "description": "Space name"},
 			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
 			"path":        map[string]any{"type": "string", "description": "File path in Space (for read/backlinks/promote_session)"},
@@ -419,7 +466,7 @@ func compactHygieneToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":    map[string]any{"type": "string", "enum": []string{"summary", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
+			"action":    map[string]any{"type": "string", "enum": []string{"summary", "defense_digest", "ruled_out_candidates", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
 			"space":     map[string]any{"type": "string", "description": "Optional Space name (also selects the matching Secret Door namespace for action=doors)"},
 			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
 			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},
@@ -437,11 +484,15 @@ func compactHandoffToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "rotate_epoch", "export_zip", "import_zip"}},
+			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch", "export_zip", "import_zip"}},
 			"space":                map[string]any{"type": "string", "description": "Space name"},
 			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key / .zip export"},
 			"branch":               map[string]any{"type": "string"},
-			"seq":                  map[string]any{"type": "integer", "description": "Note seq (for pr_proof/share)"},
+			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
+			"templateKind":         map[string]any{"type": "string", "description": "Active Law template: auto|forbid_cmd|forbid_write|mangle"},
+			"targetPattern":        map[string]any{"type": "string", "description": "Command/target substring or Mangle clause for promote_to_judge"},
+			"clearanceRoot":        map[string]any{"type": "string", "description": "Handoff Key clearanceRoot (for revoke_keyring/simulate_view)"},
+			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
 			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
 			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},
 			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},

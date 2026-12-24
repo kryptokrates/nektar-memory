@@ -24,8 +24,12 @@ func (a *App) tryOpenFastPathHit(
 	opts RecallOptions,
 	principal guard.Principal,
 	bf branchMainFilter,
+	sup *SuppressedRecallSummary,
 ) (memengine.RecalledFragment, bool) {
 	if !opts.OwnerView && a.Index.IsNotePaused(ctx, h.Shard, h.Seq) {
+		if sup != nil {
+			sup.Paused++
+		}
 		return memengine.RecalledFragment{}, false
 	}
 	rec, err := a.DB.GetFragment(h.Shard, h.Seq)
@@ -41,6 +45,9 @@ func (a *App) tryOpenFastPathHit(
 		}
 	}
 	if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
+		if sup != nil {
+			sup.LockedWithheld++
+		}
 		return memengine.RecalledFragment{}, false
 	}
 	supSeq := bf.superseded[rec.Seq]
@@ -49,8 +56,14 @@ func (a *App) tryOpenFastPathHit(
 	}
 	if supSeq > 0 {
 		if !bf.hasTree || len(bf.ancestrySeqs) == 0 || bf.ancestrySeqs[supSeq] {
+			if sup != nil {
+				sup.Superseded++
+			}
 			return memengine.RecalledFragment{}, false
 		}
+	}
+	if !checkFragmentDomainAndTime(rec, opts, sup) {
+		return memengine.RecalledFragment{}, false
 	}
 	plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: principal})
 	if !opened {
@@ -81,6 +94,8 @@ func (a *App) recallHybridFastPath(
 	allowedSpaces map[string]bool,
 	ftsRank map[string]float64,
 	limit int,
+	sup *SuppressedRecallSummary,
+	sigMap map[string][]memindex.HybridSignal,
 ) ([]memengine.RecalledFragment, bool) {
 	hits, err := a.Index.SearchHybridRRF(ctx, memindex.HybridQuery{
 		Query:       opts.Query,
@@ -88,12 +103,17 @@ func (a *App) recallHybridFastPath(
 		ActiveFiles: opts.ActiveFiles,
 		CWD:         opts.CWD,
 		Limit:       limit * 4,
+		Explain:     opts.Explain,
 	})
 	if err != nil || len(hits) == 0 {
 		return nil, false
 	}
 	for _, h := range hits {
-		ftsRank[fmt.Sprintf("%s#%d", h.Shard, h.Seq)] = h.Rank
+		key := fmt.Sprintf("%s#%d", h.Shard, h.Seq)
+		ftsRank[key] = h.Rank
+		if sigMap != nil && len(h.Signals) > 0 {
+			sigMap[key] = h.Signals
+		}
 	}
 	branchNorm := strings.TrimSpace(opts.Branch)
 	if branchNorm == "" {
@@ -122,6 +142,9 @@ func (a *App) recallHybridFastPath(
 			break
 		}
 		if !allowedSpaces[h.Shard] {
+			if sup != nil {
+				sup.SpaceFiltered++
+			}
 			continue
 		}
 		key := fmt.Sprintf("%s#%d", h.Shard, h.Seq)
@@ -129,7 +152,7 @@ func (a *App) recallHybridFastPath(
 			continue
 		}
 		seen[key] = true
-		if frag, ok := a.tryOpenFastPathHit(ctx, h, opts, principal, getBranchFilter(h.Shard)); ok {
+		if frag, ok := a.tryOpenFastPathHit(ctx, h, opts, principal, getBranchFilter(h.Shard), sup); ok {
 			fastResults = append(fastResults, frag)
 		}
 	}
@@ -143,5 +166,5 @@ func (a *App) recallHybridFastPath(
 		}
 		_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: sh, Tool: "recall"})
 	}
-	return a.applyRecallFreshnessPolicy(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults)), true
+	return a.applyRecallFreshnessPolicyTraced(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, fastResults), sup), true
 }
