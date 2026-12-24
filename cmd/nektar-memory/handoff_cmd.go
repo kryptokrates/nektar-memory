@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -91,17 +92,23 @@ func appendHandoffDispatchFrag(ctx context.Context, app *service.App, rec handof
 		return err
 	}
 	now, pub := time.Now().Unix(), ""
+	prov := core.Provenance{Source: "cli:handoff", Time: now}
 	if app.Port != nil {
 		pub, _ = app.Port.SigningPubKeyHex(ctx)
+		prov.SignerPub = strings.ToLower(strings.TrimSpace(pub))
+		sig, sErr := app.Port.SignDigest(ctx, core.ProvenanceDigest(raw, prov))
+		if sErr != nil {
+			return fmt.Errorf("sign handoff dispatch: %w", sErr)
+		}
+		prov.Signature = sig
 	}
-	prov := core.Provenance{Source: "cli:handoff", Time: now, SignerPub: pub}
+	provBytes, pErr := core.SerializeProvenanceChecked(prov)
+	if pErr != nil {
+		return pErr
+	}
 	hdp := core.ComputeHDPV2(raw, prov)
 	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp})
-	_, _, err = app.DB.AppendFragment(store.FragmentRecord{
-		Shard: handoffDispatchShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
-		Data: raw, Provenance: core.SerializeProvenance(prov), Level: memengine.DefaultPrivateNoteLevel,
-		Class: handoffDispatchClass, RecordClass: core.RecordClassFragment, CreatedAt: now, BatchN: -1, LeafIndex: -1,
-	})
+	_, _, err = app.DB.AppendFragment(store.FragmentRecord{Shard: handoffDispatchShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf), Data: raw, Provenance: provBytes, Level: memengine.DefaultPrivateNoteLevel, Class: handoffDispatchClass, RecordClass: core.RecordClassFragment, CreatedAt: now, BatchN: -1, LeafIndex: -1})
 	return err
 }
 
@@ -134,7 +141,11 @@ func recordHandoffDispatch(ctx context.Context, app *service.App, pkt *handoffPa
 	}
 }
 
+var handoffDispatchMu sync.Mutex
+
 func acceptHandoffDispatch(ctx context.Context, app *service.App, handoffID, asAgent, cwd string, allowMovedHead bool) (*handoffDispatchRecord, error) {
+	handoffDispatchMu.Lock()
+	defer handoffDispatchMu.Unlock()
 	id := strings.ToLower(strings.TrimSpace(handoffID))
 	agent := normalizeAgentSlug(asAgent)
 	if id == "" {

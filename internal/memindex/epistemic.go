@@ -73,7 +73,8 @@ func (idx *Index) ClassifyAndRecordNoteBasis(ctx context.Context, in EpistemicCl
 	}
 	_ = idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO memory_epistemic_meta(shard, seq, basis, writer_client, corroborated_at) VALUES (?, ?, ?, ?, 0)`,
+			`INSERT INTO memory_epistemic_meta(shard, seq, basis, writer_client, corroborated_at) VALUES (?, ?, ?, ?, 0)
+			 ON CONFLICT(shard, seq) DO UPDATE SET basis = excluded.basis, writer_client = excluded.writer_client, corroborated_at = excluded.corroborated_at`,
 			in.Shard, in.Seq, basis, strings.TrimSpace(in.ClientID),
 		)
 		return err
@@ -140,7 +141,8 @@ func (idx *Index) ConfirmNote(ctx context.Context, shard string, seq int64, acto
 	ts := idx.now().Unix()
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO memory_epistemic_meta(shard, seq, basis, writer_client, corroborated_at) VALUES (?, ?, ?, ?, ?)`,
+			`INSERT INTO memory_epistemic_meta(shard, seq, basis, writer_client, corroborated_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(shard, seq) DO UPDATE SET basis = excluded.basis, writer_client = excluded.writer_client, corroborated_at = excluded.corroborated_at`,
 			shard, seq, EpistemicOwnerAsserted, strings.TrimSpace(actor), ts,
 		)
 		return err

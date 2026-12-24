@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -177,18 +179,30 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	reqGate := cfg.RequireJudgeGate
 	polShard := strings.TrimSpace(cfg.JudgePolicyShard)
 	if db != nil {
-		if frags, fErr := db.ListFragments(memengine.PoliciesShard); fErr == nil {
-			for i := len(frags) - 1; i >= 0; i-- {
-				var env struct {
-					Kind        string `json:"kind"`
-					Enabled     bool   `json:"enabled"`
-					PolicyShard string `json:"policyShard,omitempty"`
+		frags, fErr := db.ListFragments(memengine.PoliciesShard)
+		if fErr != nil {
+			log.Printf("nektar-memory: failed to replay judge-policy-gate from __policies__: %v", fErr)
+			return nil, fmt.Errorf("replay judge-policy-gate: %w", fErr)
+		}
+		for i := len(frags) - 1; i >= 0; i-- {
+			f := frags[i]
+			if f.Forgotten || len(f.Data) == 0 {
+				continue
+			}
+			if len(f.Provenance) > 0 {
+				if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+					continue
 				}
-				if json.Unmarshal(frags[i].Data, &env) == nil && env.Kind == "judge-policy-gate" {
-					reqGate = reqGate || env.Enabled
-					polShard = firstNonEmptyStr(polShard, env.PolicyShard)
-					break
-				}
+			}
+			var env struct {
+				Kind        string `json:"kind"`
+				Enabled     bool   `json:"enabled"`
+				PolicyShard string `json:"policyShard,omitempty"`
+			}
+			if json.Unmarshal(f.Data, &env) == nil && env.Kind == "judge-policy-gate" {
+				reqGate = reqGate || env.Enabled
+				polShard = firstNonEmptyStr(polShard, env.PolicyShard)
+				break
 			}
 		}
 	}

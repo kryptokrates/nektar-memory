@@ -84,8 +84,6 @@ var (
 	reFragRef      = regexp.MustCompile(`\b([a-zA-Z0-9][a-zA-Z0-9_/-]{0,63})#(\d+)\b`)
 	reEdgeTokens   = regexp.MustCompile(`[\s,;]+`)
 	reSlugNonAln   = regexp.MustCompile(`[^a-z0-9/]+`)
-	reHTMLLockSpan = regexp.MustCompile(`(?is)<!--\s*nektar:lock\b[^>]*-->.*?<!--\s*/nektar:lock\s*-->`)
-	reTagLockSpan  = regexp.MustCompile(`(?is)\[\s*(?:LOCK|ONLY-ME)\s*\].*?\[\s*/(?:LOCK|ONLY-ME)\s*\]`)
 )
 
 var binaryAssetExts = map[string]bool{
@@ -202,8 +200,7 @@ func stripFrontmatterAndCollectMeta(raw string) (body string, tags []string, ali
 // inline `[LOCK]...[/LOCK]` spans, and `> [!LOCK]` / `> [!LOCKED]` / `> [!ONLY-ME]` callout blocks
 // so code literals and encrypted private blocks never leak into graph edges, tags, or session summaries.
 func stripFencesAndLockedCallouts(body string) []string {
-	cleaned := reHTMLLockSpan.ReplaceAllString(body, "")
-	cleaned = reTagLockSpan.ReplaceAllString(cleaned, "")
+	cleaned := StripInlineLockedCallouts(body)
 	lines := strings.Split(cleaned, "\n")
 	out := make([]string, 0, len(lines))
 	inFence := false

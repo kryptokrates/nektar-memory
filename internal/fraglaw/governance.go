@@ -81,27 +81,19 @@ func SetFragmentAuthority(ctx context.Context, env Env, callerClientID, space st
 	if rec.Level >= memengine.LockedNoteLevel {
 		return nil, errors.New("service: Locked Vault fragments cannot be pinned as shared Pinned Rules")
 	}
-	row := fragstore.AuthorityFragmentRow{
-		Shard:      sp,
-		Seq:        rec.Seq,
-		HDP:        rec.HDP,
-		SignerPub:  env.OwnerPubHex(ctx),
-		PinnedUnix: time.Now().Unix(),
-	}
+	row := fragstore.AuthorityFragmentRow{Shard: sp, Seq: rec.Seq, HDP: rec.HDP, SignerPub: env.OwnerPubHex(ctx), PinnedUnix: time.Now().Unix()}
 	if err := fragstore.SetAuthorityFragment(ctx, env.DB, row, pinned); err != nil {
 		return nil, err
 	}
 	if env.Engine != nil {
-		_, _, _ = env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "authority-pin", map[string]any{
-			"kind": "authority-pin", "pinned": pinned, "row": row,
-		}, false)
+		if _, _, aErr := env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "authority-pin", map[string]any{"kind": "authority-pin", "pinned": pinned, "row": row}, false); aErr != nil {
+			return nil, fmt.Errorf("service: commit authority-pin audit fragment: %w", aErr)
+		}
 	}
 	if pinned && env.Judge != nil && env.Judge.Configured() {
-		_, _ = env.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{
-			Shard: SanitizeJudgeShard(sp),
-			Tier:  0,
-			Atoms: []string{fmt.Sprintf("authority_fragment(%q, %d, %q)", sp, rec.Seq, rec.HDP)},
-		})
+		if _, sErr := env.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{Shard: SanitizeJudgeShard(sp), Tier: 0, Atoms: []string{fmt.Sprintf("authority_fragment(%q, %d, %q)", sp, rec.Seq, rec.HDP)}}); sErr != nil {
+			return nil, fmt.Errorf("service: sync authority fragment to Rules: %w", sErr)
+		}
 	}
 	return &row, nil
 }
@@ -536,22 +528,18 @@ func PromoteFragmentToActiveLaw(ctx context.Context, env Env, callerClientID str
 	now := time.Now().Unix()
 	var saved []fragstore.ActiveLawRow
 	for i, rText := range plan.Rules {
-		row := fragstore.ActiveLawRow{
-			Shard: sp, Seq: rec.Seq, HDP: rec.HDP, RuleHash: plan.RuleHashes[i],
-			RuleText: rText, TemplateKind: plan.TemplateKind, TargetPattern: plan.TargetPattern, ArmedUnix: now,
+		row := fragstore.ActiveLawRow{Shard: sp, Seq: rec.Seq, HDP: rec.HDP, RuleHash: plan.RuleHashes[i], RuleText: rText, TemplateKind: plan.TemplateKind, TargetPattern: plan.TargetPattern, ArmedUnix: now}
+		if err := fragstore.SaveActiveLawFragment(ctx, env.DB, row); err != nil {
+			return nil, fmt.Errorf("service: save active law fragment: %w", err)
 		}
-		_ = fragstore.SaveActiveLawFragment(ctx, env.DB, row)
 		if env.Engine != nil {
-			_, _, _ = env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "active-law-bind", map[string]any{
-				"kind": "active-law-bind", "row": row,
-			}, false)
+			if _, _, aErr := env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "active-law-bind", map[string]any{"kind": "active-law-bind", "row": row}, false); aErr != nil {
+				return nil, fmt.Errorf("service: commit active-law-bind audit fragment: %w", aErr)
+			}
 		}
 		saved = append(saved, row)
 	}
-	return &PromoteActiveLawResult{
-		OK: true, Space: sp, Seq: rec.Seq, HDP: rec.HDP, ArmedShards: shards,
-		TemplateKind: plan.TemplateKind, TargetPattern: plan.TargetPattern, Rules: plan.Rules, ActiveGates: saved,
-	}, nil
+	return &PromoteActiveLawResult{OK: true, Space: sp, Seq: rec.Seq, HDP: rec.HDP, ArmedShards: shards, TemplateKind: plan.TemplateKind, TargetPattern: plan.TargetPattern, Rules: plan.Rules, ActiveGates: saved}, nil
 }
 
 type FragmentLineageVertex struct {
@@ -735,6 +723,16 @@ func RevokeScopedBrainKeyRing(ctx context.Context, env Env, callerClientID, spac
 	if rotateEpoch && env.Engine != nil && env.Engine.Lattice() != nil {
 		if ep, rErr := env.Engine.Lattice().RotateEpoch(sp); rErr == nil {
 			out.NewBrainEpoch = ep
+		}
+	}
+	if env.Engine != nil {
+		if _, _, rErr := env.Engine.CommitSystemAuditRecord(ctx, memengine.RevocationsShard, "keyring-revoked", map[string]any{"kind": "keyring-revoked", "space": sp, "clearanceRoot": cr, "revokedUnix": time.Now().Unix()}, false); rErr != nil {
+			return nil, fmt.Errorf("service: commit keyring revocation fragment: %w", rErr)
+		}
+	}
+	if env.Engine != nil {
+		if _, _, rErr := env.Engine.CommitSystemAuditRecord(ctx, memengine.RevocationsShard, "keyring-revoked", map[string]any{"kind": "keyring-revoked", "space": sp, "clearanceRoot": cr, "revokedUnix": time.Now().Unix()}, false); rErr != nil {
+			return nil, fmt.Errorf("service: commit keyring revocation fragment: %w", rErr)
 		}
 	}
 	if env.Judge != nil && env.Judge.Configured() {

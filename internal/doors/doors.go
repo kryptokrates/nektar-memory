@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -166,27 +165,8 @@ func CheckPushSecretSafety(relPath string, content []byte) error {
 	return nil
 }
 
-var reBracketLockStrip = regexp.MustCompile(`(?is)\[!?LOCK\].*?\[/!?LOCK\]`)
-
 func stripLockCalloutsForScan(text string) string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	out := make([]string, 0, len(lines))
-	inLock := false
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "> [!LOCK]") || strings.HasPrefix(t, "> [!ONLY-ME]") {
-			inLock = true
-			continue
-		}
-		if inLock {
-			if strings.HasPrefix(t, ">") {
-				continue
-			}
-			inLock = false
-		}
-		out = append(out, line)
-	}
-	return reBracketLockStrip.ReplaceAllString(strings.Join(out, "\n"), "")
+	return memindex.StripInlineLockedCallouts(text)
 }
 
 // ParseLedgerEnv parses Mem-Forever `env/ledger.env` (KEY=VALUE lines; decodes optional base64: values).
@@ -312,14 +292,29 @@ func (m *Manager) loadHall(vault string) *HallState {
 }
 
 func (m *Manager) saveHall(st *HallState) error {
+	if m == nil || m.db == nil || m.port == nil {
+		return errors.New("doors: manager db and wallet port required to sign hall state")
+	}
 	st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
 	nowUnix := time.Now().Unix()
-	prov := core.Provenance{Source: "doors:hall", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex()))}
-	provBytes := core.SerializeProvenance(prov)
+	signPubHex, pkErr := m.port.SigningPubKeyHex(context.Background())
+	if pkErr != nil {
+		return fmt.Errorf("doors: resolve signing pubkey for hall state: %w", pkErr)
+	}
+	prov := core.Provenance{Source: "doors:hall", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(signPubHex))}
+	sig, sErr := m.port.SignDigest(context.Background(), core.ProvenanceDigest(b, prov))
+	if sErr != nil {
+		return fmt.Errorf("doors: sign hall state: %w", sErr)
+	}
+	prov.Signature = sig
+	provBytes, pErr := core.SerializeProvenanceChecked(prov)
+	if pErr != nil {
+		return pErr
+	}
 	hdp := core.ComputeHDPV2(b, prov)
 	leaf := core.ComputeLeaf(core.Fragment{Data: b, Provenance: prov, HDP: hdp})
 	_, _, err = m.db.AppendFragment(store.FragmentRecord{
@@ -331,21 +326,19 @@ func (m *Manager) saveHall(st *HallState) error {
 }
 
 func computeDeviceRevocationRoot(st *HallState) string {
-	var revoked []string
-	for pub, rec := range st.Devices {
-		if !rec.Active {
-			revoked = append(revoked, strings.ToLower(pub))
+	smt := core.NewSparseMerkleTree()
+	if st != nil {
+		for pub, rec := range st.Devices {
+			if rec.Active {
+				continue
+			}
+			key := sha256.Sum256([]byte("nektar:doors:device:v1|" + strings.ToLower(strings.TrimSpace(st.Hall)) + "|" + strings.ToLower(strings.TrimSpace(pub))))
+			val := sha256.Sum256(fmt.Appendf(nil, "revoked:%d", rec.Epoch))
+			smt.Update(key, val)
 		}
 	}
-	sort.Strings(revoked)
-	h := sha256.New()
-	h.Write([]byte("nektar:doors:revocation-smt:v1|"))
-	h.Write([]byte(st.Hall))
-	for _, pub := range revoked {
-		h.Write([]byte("|"))
-		h.Write([]byte(pub))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	root := smt.Root()
+	return hex.EncodeToString(root[:])
 }
 
 // ImportLedgerEnv upgrades a Mem-Forever env/ledger.env file into ciphertext-only bsecret:// records.

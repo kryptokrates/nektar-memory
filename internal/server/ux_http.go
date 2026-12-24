@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -352,8 +354,29 @@ func (s *Server) handleSetDefenseWebhook(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusServiceUnavailable, errors.New("engine unavailable"))
 		return
 	}
-	if _, _, err := s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "defense-webhook-config", map[string]any{
-		"kind": "defense-webhook-config", "config": cfg,
+	if strings.TrimSpace(cfg.HMACSecret) != "" {
+		if s.App.Port == nil {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("wallet port unavailable to seal webhook secret"))
+			return
+		}
+		ct, encErr := s.App.Port.EncryptAtRest(r.Context(), "defense-webhook", []byte(cfg.HMACSecret))
+		if encErr != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Errorf("seal webhook secret: %w", encErr))
+			return
+		}
+		safeCfg := map[string]any{
+			"enabled":       cfg.Enabled,
+			"url":           cfg.URL,
+			"sealedHmacB64": base64.StdEncoding.EncodeToString(ct),
+		}
+		if _, _, err := s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "defense-webhook-config", map[string]any{
+			"kind": "defense-webhook-config", "config": safeCfg,
+		}, false); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else if _, _, err := s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "defense-webhook-config", map[string]any{
+		"kind": "defense-webhook-config", "config": map[string]any{"enabled": cfg.Enabled, "url": cfg.URL},
 	}, false); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

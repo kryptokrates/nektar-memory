@@ -64,6 +64,9 @@ func (a *App) ConfirmNote(ctx context.Context, clientID, space string, seq int64
 		return errors.New("service: valid space and seq > 0 required")
 	}
 	sp, actor := firstNonEmptyStr(space, memengine.PersonalSpace), firstNonEmptyStr(clientID, "owner")
+	if !isTrustedHumanOrSystemWriter(actor) {
+		return fmt.Errorf("%w: only owner/human callers may confirm notes as owner_asserted (got %q)", ErrBrainProvenanceRejected, actor)
+	}
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 		if _, err := a.Judge.CheckPolicyGate(ctx, "write", actor, sp, fmt.Sprintf("confirm:%d", seq)); err != nil {
 			return err

@@ -42,8 +42,13 @@ func replayStreamCommitments(db *store.DB, streamName string) (lastSeq uint64, l
 		return 0, "", nil
 	}
 	for _, f := range frags {
-		if f.Forgotten || len(f.Data) == 0 {
+		if f.Forgotten || f.Class != "blogs-batch" || len(f.Data) == 0 {
 			continue
+		}
+		if len(f.Provenance) > 0 {
+			if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+				continue
+			}
 		}
 		var rec BlogsStreamRecord
 		if json.Unmarshal(f.Data, &rec) != nil || rec.Stream != streamName {
@@ -70,7 +75,7 @@ func computeBlogsIntervalRoot(commitments []string) ([][32]byte, [32]byte, strin
 }
 
 // AppendOwnerLogStream appends a verbatim `log/**` payload onto a canonical LightBSV `blogs` stream
-// (`blb\x01` + RFC 6962 `BlogsIntervalRoot` `bla\x01`) committed as an immutable Level-80 fragment in __logs__.
+// (`blb\x01` + RFC 6962 `BlogsIntervalRoot` `bla\x01`) committed as an immutable Level-80 fragment in __access__.
 func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string, content []byte) (*BlogsStreamRecord, error) {
 	if db == nil || port == nil {
 		return nil, errors.New("doors: db and chain port required for blogs stream")
@@ -143,8 +148,20 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 		BatchCBORB64: base64.StdEncoding.EncodeToString(cborBytes),
 	}
 	nowUnix := time.Now().Unix()
-	prov := core.Provenance{Source: "doors:blogs", Time: nowUnix, SignerPub: pubHex}
-	provBytes := core.SerializeProvenance(prov)
+	signPubHex, pkErr := port.SigningPubKeyHex(context.Background())
+	if pkErr != nil {
+		return nil, fmt.Errorf("doors: resolve signing pubkey for blogs fragment: %w", pkErr)
+	}
+	prov := core.Provenance{Source: "doors:blogs", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(signPubHex))}
+	sig, sErr := port.SignDigest(context.Background(), core.ProvenanceDigest(metaRaw, prov))
+	if sErr != nil {
+		return nil, fmt.Errorf("doors: sign blogs fragment: %w", sErr)
+	}
+	prov.Signature = sig
+	provBytes, pErr := core.SerializeProvenanceChecked(prov)
+	if pErr != nil {
+		return nil, fmt.Errorf("doors: serialize blogs provenance: %w", pErr)
+	}
 	hdp := core.ComputeHDPV2(metaRaw, prov)
 	leaf := core.ComputeLeaf(core.Fragment{Data: metaRaw, Ciphertext: ciphertext, Provenance: prov, HDP: hdp})
 	if _, _, err := db.AppendFragment(store.FragmentRecord{

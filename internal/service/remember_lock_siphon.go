@@ -19,6 +19,8 @@ func mayContainInlineLockMarkup(s string) bool {
 	low := strings.ToLower(s)
 	return strings.Contains(low, "[!lock") ||
 		strings.Contains(low, "[!only") ||
+		strings.Contains(low, "[only-me]") ||
+		strings.Contains(low, "[only_me]") ||
 		strings.Contains(low, "nektar:lock") ||
 		strings.Contains(low, "nektar:only") ||
 		strings.Contains(low, "[lock]")

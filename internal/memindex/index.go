@@ -392,6 +392,18 @@ func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) e
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_shingles WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
+		for _, spec := range []struct{ tbl, delSQL string }{
+			{"memory_epistemic_meta", `DELETE FROM memory_epistemic_meta WHERE shard = ? AND seq = ?`},
+			{"paused_notes", `DELETE FROM paused_notes WHERE shard = ? AND seq = ?`},
+			{"authority_fragments", `DELETE FROM authority_fragments WHERE shard = ? AND seq = ?`},
+			{"active_law_fragments", `DELETE FROM active_law_fragments WHERE shard = ? AND seq = ?`},
+		} {
+			if sqliteTableExistsTx(ctx, tx, spec.tbl) {
+				if _, err := tx.ExecContext(ctx, spec.delSQL, shard, seq); err != nil {
+					return err
+				}
+			}
+		}
 		return deleteFragmentGraphTx(ctx, tx, shard, seq)
 	})
 }

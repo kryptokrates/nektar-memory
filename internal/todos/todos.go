@@ -115,7 +115,7 @@ func SpaceItems(ctx context.Context, st Store, space string, includeDone bool) [
 	var own []Item
 	var latestHandoff string
 	for _, f := range frags {
-		if strings.EqualFold(f.Class, "handoff") || strings.Contains(f.Text, "::PROGRESS{") {
+		if strings.EqualFold(f.Class, "handoff") {
 			latestHandoff = f.Text
 		}
 		if !strings.EqualFold(f.Class, FragmentClass) {

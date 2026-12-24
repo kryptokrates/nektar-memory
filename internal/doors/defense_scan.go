@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kryptokrates/nektar-core/core"
 )
 
 // MaxUntrustedFragmentBytes caps single untrusted external channel writes against bank-flooding attacks.
@@ -101,15 +103,51 @@ func (m *Manager) GetDefenseWebhookConfig() DefenseWebhookConfig {
 		return cfg
 	}
 	for i := len(frags) - 1; i >= 0; i-- {
+		f := frags[i]
+		if f.Forgotten || len(f.Data) == 0 {
+			continue
+		}
+		if len(f.Provenance) > 0 {
+			if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+				continue
+			}
+		}
 		var env struct {
-			Kind   string               `json:"kind"`
-			Config DefenseWebhookConfig `json:"config"`
+			Kind   string `json:"kind"`
+			Config struct {
+				Enabled       bool   `json:"enabled"`
+				URL           string `json:"url"`
+				HMACSecret    string `json:"hmacSecret,omitempty"`
+				SealedHmacB64 string `json:"sealedHmacB64,omitempty"`
+			} `json:"config"`
 		}
-		if json.Unmarshal(frags[i].Data, &env) == nil && env.Kind == defenseWebhookKind {
-			return env.Config
+		if json.Unmarshal(f.Data, &env) != nil || env.Kind != defenseWebhookKind {
+			continue
 		}
+		cfg = DefenseWebhookConfig{Enabled: env.Config.Enabled, URL: env.Config.URL, HMACSecret: env.Config.HMACSecret}
+		if env.Config.SealedHmacB64 != "" {
+			cfg.HMACSecret = m.unsealDefenseWebhookHMAC(env.Config.SealedHmacB64)
+		}
+		return cfg
 	}
 	return cfg
+}
+
+func (m *Manager) unsealDefenseWebhookHMAC(sealedB64 string) string {
+	if m == nil || m.port == nil {
+		return ""
+	}
+	ct, bErr := base64.StdEncoding.DecodeString(sealedB64)
+	if bErr != nil {
+		return ""
+	}
+	pt, decErr := m.port.DecryptAtRest(context.Background(), "defense-webhook", ct)
+	if decErr != nil {
+		return ""
+	}
+	out := strings.TrimSpace(string(pt))
+	core.ZeroBytes(pt)
+	return out
 }
 
 func (m *Manager) ValidateDefenseWebhookConfig(cfg DefenseWebhookConfig) (DefenseWebhookConfig, error) {

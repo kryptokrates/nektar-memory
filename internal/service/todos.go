@@ -20,11 +20,15 @@ func (s todoStore) ListFragments(ctx context.Context, space string) ([]todos.Fra
 		if r.Forgotten || r.Level >= memengine.LockedNoteLevel {
 			continue
 		}
-		text := string(r.Data)
+		text := ""
 		if r.Level > 0 || len(r.Ciphertext) > 0 {
-			if plain, ok := s.a.Engine.OpenFragmentPlaintext(ctx, r, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()}); ok {
-				text = string(plain)
+			plain, ok := s.a.Engine.OpenFragmentPlaintext(ctx, r, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
+			if !ok {
+				continue
 			}
+			text = string(plain)
+		} else {
+			text = string(r.Data)
 		}
 		out = append(out, todos.FragmentRecord{Space: r.Shard, Seq: r.Seq, Class: r.Class, Text: text, Supersedes: r.Supersedes})
 	}

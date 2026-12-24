@@ -327,10 +327,12 @@ func MarkKeyRingRevoked(ctx context.Context, db *store.DB, clearanceRoot string,
 	if revokedUnix <= 0 {
 		revokedUnix = time.Now().Unix()
 	}
-	_ = db.WriteTx(ctx, func(tx *sql.Tx) error {
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE issued_keyrings SET revoked_unix = ? WHERE clearance_root = ? AND revoked_unix = 0`, revokedUnix, cr)
 		return err
-	})
+	}); err != nil {
+		return IssuedKeyRingMeta{}, false
+	}
 	for _, m := range ListIssuedKeyRings(ctx, db, "") {
 		if strings.EqualFold(m.ClearanceRoot, cr) {
 			return m, true

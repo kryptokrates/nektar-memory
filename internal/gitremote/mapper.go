@@ -3,6 +3,7 @@ package gitremote
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -220,18 +221,25 @@ func IngestPushedTree(
 
 	// Track deleted paths cleanly via append-only retraction fragments in __access__ (for git clone projection).
 	if len(deleted) > 0 || len(paths) > 0 {
-		curDel := loadGitRemoteDeletedPaths(app.DB, target.Space, branch)
+		curDel, dErr := loadGitRemoteDeletedPaths(app.DB, target.Space, branch)
+		if dErr != nil {
+			return nil, fmt.Errorf("gitremote: load deleted paths: %w", dErr)
+		}
 		for _, dp := range deleted {
 			clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(dp)), "./")
 			if clean != "" && !curDel[clean] {
-				_ = appendGitRemoteTombstone(ctx, app, target.Space, branch, clean, true)
+				if err := appendGitRemoteTombstone(ctx, app, target.Space, branch, clean, true); err != nil {
+					return nil, fmt.Errorf("gitremote: record deletion tombstone %s: %w", clean, err)
+				}
 				curDel[clean] = true
 			}
 		}
 		for _, rawPath := range paths {
 			clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rawPath)), "./")
 			if clean != "" && curDel[clean] {
-				_ = appendGitRemoteTombstone(ctx, app, target.Space, branch, clean, false)
+				if err := appendGitRemoteTombstone(ctx, app, target.Space, branch, clean, false); err != nil {
+					return nil, fmt.Errorf("gitremote: clear deletion tombstone %s: %w", clean, err)
+				}
 				delete(curDel, clean)
 			}
 		}
@@ -276,7 +284,18 @@ func appendGitRemoteTombstone(ctx context.Context, app *service.App, space, bran
 	if app.Port != nil {
 		pubHex, _ = app.Port.SigningPubKeyHex(ctx)
 	}
-	prov := core.Provenance{Source: "git-remote-nektar", Time: nowUnix, SignerPub: pubHex}
+	prov := core.Provenance{Source: "git-remote-nektar", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(pubHex))}
+	if app.Port != nil {
+		sig, sErr := app.Port.SignDigest(ctx, core.ProvenanceDigest(raw, prov))
+		if sErr != nil {
+			return fmt.Errorf("gitremote: sign tombstone: %w", sErr)
+		}
+		prov.Signature = sig
+	}
+	provBytes, pErr := core.SerializeProvenanceChecked(prov)
+	if pErr != nil {
+		return pErr
+	}
 	hdp := core.ComputeHDPV2(raw, prov)
 	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp})
 	_, _, err = app.DB.AppendFragment(store.FragmentRecord{
@@ -284,7 +303,7 @@ func appendGitRemoteTombstone(ctx context.Context, app *service.App, space, bran
 		HDP:         core.ToHex(hdp),
 		Leaf:        core.ToHex(leaf),
 		Data:        raw,
-		Provenance:  core.SerializeProvenance(prov),
+		Provenance:  provBytes,
 		Level:       memengine.DefaultPrivateNoteLevel,
 		Class:       gitRemoteTombstoneClass,
 		RecordClass: core.RecordClassFragment,
@@ -295,18 +314,23 @@ func appendGitRemoteTombstone(ctx context.Context, app *service.App, space, bran
 	return err
 }
 
-func loadGitRemoteDeletedPaths(db *store.DB, space, branch string) map[string]bool {
+func loadGitRemoteDeletedPaths(db *store.DB, space, branch string) (map[string]bool, error) {
 	out := make(map[string]bool)
 	if db == nil {
-		return out
+		return out, nil
 	}
 	frags, err := db.ListFragments(gitRemoteTombstoneShard)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	for _, f := range frags {
 		if f.Forgotten || f.Class != gitRemoteTombstoneClass || len(f.Data) == 0 {
 			continue
+		}
+		if len(f.Provenance) > 0 {
+			if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+				continue
+			}
 		}
 		var t gitRemoteTombstone
 		if json.Unmarshal(f.Data, &t) == nil && t.Space == space && t.Branch == branch && t.Path != "" {
@@ -317,7 +341,7 @@ func loadGitRemoteDeletedPaths(db *store.DB, space, branch string) map[string]bo
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func isMarkdownPath(lower string) bool {
