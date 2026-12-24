@@ -249,11 +249,11 @@ func TestHygieneAndSpaceCountsExcludeToolTraces(t *testing.T) {
 		t.Fatalf("unexpected SpaceNotesStats: %+v", stats)
 	}
 
-	// Simulate an active note sealed under a different wallet/signer key (e.g. Metanet Desktop vs embedded):
+	// Simulate an active note sealed under a different wallet/signer key:
 	// SpaceNotesStats must count it under OtherWalletNotes with its short signer prefix.
 	otherPub := "03cb60410881000000000000000000000000000000000000000000000000000001"
 	otherProv := core.SerializeProvenance(core.Provenance{
-		Source:    "client-wallet",
+		Source:    "prior-wallet",
 		Time:      1797349641,
 		SignerPub: otherPub,
 	})

@@ -56,9 +56,6 @@ func spawnMemoryDaemonBackground(g globalFlags) (int, error) {
 	if g.offline {
 		args = append(args, "-offline")
 	}
-	if strings.TrimSpace(g.walletMode) != "" {
-		args = append(args, "-wallet", g.walletMode)
-	}
 	if strings.TrimSpace(g.judgeURL) != "" {
 		args = append(args, "-judge-url", g.judgeURL)
 	}

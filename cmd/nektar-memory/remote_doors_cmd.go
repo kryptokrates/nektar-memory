@@ -43,7 +43,6 @@ func cmdRemoteHelper(args []string) error {
 	cfg := service.Config{
 		DataDir:          strings.TrimSpace(os.Getenv("NEKTAR_MEMORY_DATA_DIR")),
 		Network:          netName,
-		WalletMode:       strings.TrimSpace(os.Getenv("NEKTAR_WALLET")),
 		JudgeURL:         strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL")),
 		JudgeBearerToken: strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_TOKEN")),
 		RequireJudgeGate: os.Getenv("NEKTAR_REQUIRE_JUDGE_GATE") == "1",

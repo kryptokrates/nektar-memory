@@ -159,10 +159,6 @@ func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch,
 		return "", fmt.Errorf("stage chirp closure: %w", err)
 	}
 	reqTimeout := 25 * time.Second
-	if app != nil && app.Port != nil && app.Port.WalletMode() == "client" {
-		// BSV Desktop interactive protocol/spending prompts may wait up to 180s for user approval.
-		reqTimeout = 180 * time.Second
-	}
 	reqCtx, cancel := context.WithTimeout(ctx, reqTimeout)
 	defer cancel()
 	hc := hubHTTPClient(app)
@@ -182,9 +178,6 @@ func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch,
 	}
 
 	// Signed KindLawBookRelease head announcement onto `tm_nektar_<net>_<lane>` for cross-hub GASP discovery.
-	if app != nil && app.Port != nil && app.Port.WalletMode() == "client" {
-		_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: announcing head via BSV Desktop (check BSV Desktop if an approval prompt appears)...\n")
-	}
 	zipSum := sha256.Sum256(zipBytes)
 	if aErr := announceRemoteSpaceHeadBestEffort(reqCtx, app, hc, hubURL, space, branch, rootHex, hex.EncodeToString(zipSum[:])); aErr != nil {
 		if errors.Is(aErr, errLiveCarrierUnfunded) {
@@ -273,17 +266,15 @@ func mintGitRemoteCarrierBEEF(ctx context.Context, app *service.App, payloadByte
 			// surface a clean unfunded sentinel so the caller prints the direct @<chirpRoot> clone command.
 			return nil, fmt.Errorf("%w: %w", errLiveCarrierUnfunded, bErr)
 		}
-		if app.Port.WalletMode() != "client" {
-			// Persist write-ahead pending carrier txid before broadcasting so crash recovery can track spend.
-			if app.DB != nil {
-				_ = app.DB.SetKV("gitremote_pending_carrier:"+ftx.TxID().String(), strconv.FormatInt(time.Now().Unix(), 10))
-			}
-			if _, brErr := app.Port.Broadcast(ctx, ftx, fee, spend); brErr != nil {
-				return nil, fmt.Errorf("gitremote: broadcast nk\\x02 funding tx: %w", brErr)
-			}
-			if app.DB != nil {
-				_ = app.DB.DeleteKV("gitremote_pending_carrier:" + ftx.TxID().String())
-			}
+		// Persist write-ahead pending carrier txid before broadcasting so crash recovery can track spend.
+		if app.DB != nil {
+			_ = app.DB.SetKV("gitremote_pending_carrier:"+ftx.TxID().String(), strconv.FormatInt(time.Now().Unix(), 10))
+		}
+		if _, brErr := app.Port.Broadcast(ctx, ftx, fee, spend); brErr != nil {
+			return nil, fmt.Errorf("gitremote: broadcast nk\\x02 funding tx: %w", brErr)
+		}
+		if app.DB != nil {
+			_ = app.DB.DeleteKV("gitremote_pending_carrier:" + ftx.TxID().String())
 		}
 		fundTx = ftx
 	}

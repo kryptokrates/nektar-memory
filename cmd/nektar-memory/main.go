@@ -34,7 +34,6 @@ type globalFlags struct {
 	testnet          bool
 	memoryNet        bool
 	offline          bool
-	walletMode       string
 	addr             string
 	judgeURL         string
 	judgeBearerToken string
@@ -74,7 +73,6 @@ func (g globalFlags) appConfig() service.Config {
 	return service.Config{
 		DataDir:          g.dataDir,
 		Network:          g.network(),
-		WalletMode:       g.walletMode,
 		JudgeURL:         judgeURL,
 		JudgeBearerToken: bearer,
 		RequireJudgeGate: g.requireJudgeGate || os.Getenv("NEKTAR_REQUIRE_JUDGE_GATE") == "1",
@@ -106,7 +104,6 @@ func bindGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.BoolVar(&g.testnet, "testnet", false, "Use BSV Testnet (:18432, ~/.nektar-memory/test)")
 	fs.BoolVar(&g.memoryNet, "memory-net", false, "Use ephemeral in-memory chain for offline/local testing")
 	fs.BoolVar(&g.offline, "offline", false, "Run strictly offline (no Hub discovery, background anchoring, or external network I/O)")
-	fs.StringVar(&g.walletMode, "wallet", os.Getenv("NEKTAR_WALLET"), "Wallet custody mode: embedded (default) | client (BSV Desktop)")
 	fs.StringVar(&g.addr, "addr", "", "HTTP listen address (default 127.0.0.1:18422 main / :18432 testnet)")
 	fs.StringVar(&g.addr, "listen", "", "Alias for -addr")
 	fs.StringVar(&g.judgeURL, "judge-url", "", "Optional co-located/remote Nektar Rules URL (e.g. http://127.0.0.1:18420)")

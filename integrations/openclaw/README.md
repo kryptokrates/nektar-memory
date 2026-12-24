@@ -5,7 +5,7 @@ Connect OpenClaw to Nektar for pre-turn Space recall (`before_prompt_build`), ha
 ## Zero-Config Setup
 
 ```bash
-# 1. Start local nektar (follows BSV Desktop wallet or defaults to Mainnet :18420; pass --testnet for :18430)
+# 1. Start local nektar (defaults to Mainnet :18420; pass --testnet for :18430)
 nektar serve
 
 # 2. Conflict-free auto-dock (wires mcp.servers.nektar + SKILL.md without clobbering existing memory slot plugins)

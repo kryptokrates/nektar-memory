@@ -40,7 +40,6 @@ import (
 type Config struct {
 	DataDir          string
 	Network          string // main | testnet | memory
-	WalletMode       string // embedded | client
 	VerifyBaseURL    string
 	HubURLs          []string
 	JudgeURL         string
@@ -112,9 +111,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 
 	chainCfg := chain.Config{
-		Network:    netName,
-		DataDir:    dataDir,
-		WalletMode: strings.TrimSpace(cfg.WalletMode),
+		Network: netName,
+		DataDir: dataDir,
 	}
 	port, err := chain.Open(ctx, chainCfg)
 	if err != nil {

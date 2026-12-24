@@ -139,7 +139,7 @@ func TestMintGitRemoteCarrierBEEF_LiveUnfundedNeverEmitsSynthetic(t *testing.T) 
 
 	// Simulate an unfunded live network by setting Network="main" with an empty/failing funding balance.
 	// Note: app.Port is in memory mode with coins; verify our sentinel error behavior when Network=="main"
-	// by opening an isolated zero-balance testnet app with no BSV Desktop.
+	// by opening an isolated zero-balance testnet app.
 	liveApp, err := service.Open(ctx, service.Config{DataDir: t.TempDir(), Network: "testnet"})
 	if err != nil {
 		t.Fatalf("service.Open(testnet): %v", err)
