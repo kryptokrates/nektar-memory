@@ -307,22 +307,18 @@ func TestSuperpowersSpine_WorktreeSharingTDDVerifyBeforeStopAndDeadEndAntiLoop(t
 		t.Fatalf("expected graphify-style [VERIFIED] epistemic badge when Worktree A recalls Worktree B's fix, got:\n%s", recallOut)
 	}
 
-	obsOutDir := filepath.Join(t.TempDir(), "obsidian-canvas-check")
+	mdOutDir := filepath.Join(t.TempDir(), "md-export-check")
 	matRes, err := app.MaterializeSafe(ctx, service.MaterializeInput{
 		Space:   "project/mercury-payments",
-		OutPath: obsOutDir,
-		Format:  "obsidian",
+		OutPath: mdOutDir,
+		Format:  "md",
 	})
 	if err != nil || !matRes.OK {
-		t.Fatalf("MaterializeSafe(obsidian) failed: res=%+v err=%v", matRes, err)
+		t.Fatalf("MaterializeSafe(md) failed: res=%+v err=%v", matRes, err)
 	}
-	baseBytes, err := os.ReadFile(filepath.Join(obsOutDir, "_nektar", "MEMORIES.base"))
-	if err != nil || !strings.Contains(string(baseBytes), `nektar_space == "project/mercury-payments"`) {
-		t.Fatalf("expected _nektar/MEMORIES.base Obsidian Base file, got err=%v body=%q", err, string(baseBytes))
-	}
-	canvasBytes, err := os.ReadFile(filepath.Join(obsOutDir, "_nektar", "MEMORY_MAP.canvas"))
-	if err != nil || !strings.Contains(string(canvasBytes), `"MEMORY.md"`) || !strings.Contains(string(canvasBytes), `"edges"`) {
-		t.Fatalf("expected _nektar/MEMORY_MAP.canvas JSON Canvas 1.0 visual map, got err=%v body=%q", err, string(canvasBytes))
+	mocBytes, err := os.ReadFile(filepath.Join(mdOutDir, "MEMORY.md"))
+	if err != nil || !strings.Contains(string(mocBytes), `nektar_space: "project/mercury-payments"`) {
+		t.Fatalf("expected MEMORY.md index file, got err=%v body=%q", err, string(mocBytes))
 	}
 
 	// =========================================================================

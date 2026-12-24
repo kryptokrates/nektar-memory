@@ -2,7 +2,7 @@ package ilang
 
 import "strings"
 
-// CheckFragmentAuthorityConflict compares a candidate fragment against an Owner-signed Legislative Authority
+// CheckFragmentAuthorityConflict compares a candidate fragment against an Owner-signed Pinned Rule
 // fragment (§9 Memory as Law). Structured ::FACT/::DECIDE/::STATE/::BOUNDARY contradictions return a non-empty
 // hardRejectReason (fail-closed); unstructured prose contradictions return softConflict = true for demotion.
 func CheckFragmentAuthorityConflict(authorityText, candidateText string) (hardRejectReason string, softConflict bool) {

@@ -21,7 +21,7 @@ nektar_facts:
 ---
 
 # Overview
-This prose stays strictly inside nektar-memory and is never sent to nektar Law Book.
+This prose stays strictly inside nektar-memory and is never sent to nektar Rules.
 
 ` + "```nektar-facts\n# comment ignored\napproved_vendor(\"acme\")\ntx_limit(\"eur\", 5000)\n```" + `
 

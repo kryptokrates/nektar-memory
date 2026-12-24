@@ -160,7 +160,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
     parameters: {
       type: 'object',
       properties: {
-        space: { type: 'string', description: 'Law Book Space name.' },
+        space: { type: 'string', description: 'Rules Space name.' },
         queryAtom: { type: 'string', description: 'Mangle query atom.' },
         prohibitionQueryAtom: { type: 'string', description: 'Optional base Public prohibition atom.' },
         queryFacts: { type: 'array', items: { type: 'string' } }

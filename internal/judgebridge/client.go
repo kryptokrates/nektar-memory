@@ -52,7 +52,7 @@ type HealthStatus struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// SyncFactsRequest submits typed Mangle ground atoms extracted from a Markdown document into a nektar Law Book.
+// SyncFactsRequest submits typed Mangle ground atoms extracted from a Markdown document into nektar Rules.
 type SyncFactsRequest struct {
 	Shard      string                    `json:"shard"`
 	Domain     string                    `json:"domain,omitempty"`
@@ -78,7 +78,7 @@ type SyncVerifiedILangRequest struct {
 	Anchor      bool   `json:"anchor,omitempty"`
 }
 
-// SyncFactsResult reports the nektar Law Book commit summary.
+// SyncFactsResult reports the nektar Rules commit summary.
 type SyncFactsResult struct {
 	Shard                string   `json:"shard"`
 	Seq                  int64    `json:"seq"`
@@ -403,11 +403,11 @@ func (c *Client) doJSONWithHeaders(ctx context.Context, method, path string, bod
 	return nil
 }
 
-// SyncFacts commits typed ground atoms and/or CanonicalAssertions extracted from a Markdown file into nektar's Law Book.
+// SyncFacts commits typed ground atoms and/or CanonicalAssertions extracted from a Markdown file into nektar Rules.
 func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFactsResult, error) {
 	sh := strings.TrimSpace(req.Shard)
 	if sh == "" {
-		return nil, errors.New("judgebridge: target Law Book shard is required")
+		return nil, errors.New("judgebridge: target Rules shard is required")
 	}
 	if len(req.Atoms) == 0 && len(req.Assertions) == 0 {
 		return nil, errors.New("judgebridge: at least one ground atom or assertion is required")
@@ -425,7 +425,7 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 func (c *Client) SyncVerifiedILang(ctx context.Context, req SyncVerifiedILangRequest) (*SyncFactsResult, error) {
 	sh := strings.TrimSpace(req.Shard)
 	if sh == "" {
-		return nil, errors.New("judgebridge: target Law Book shard is required")
+		return nil, errors.New("judgebridge: target Rules shard is required")
 	}
 	if strings.TrimSpace(req.RawMarkdown) == "" {
 		return nil, errors.New("judgebridge: rawMarkdown is required")

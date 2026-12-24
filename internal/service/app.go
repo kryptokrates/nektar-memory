@@ -495,7 +495,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 
 // SyncMarkdownFactsToJudge extracts structured YAML frontmatter, ```nektar-facts blocks, AND canonical
 // iLang v5.0 blocks (::FACT, ::STATE, ::DECIDE, ::BOUNDARY, ::EXCLUDE, ::RULE, [VERB:...]) from a disk or
-// Space Markdown file and pushes both typed facts/assertions and Public-zone boundaries/rules to the Law Book.
+// Space Markdown file and pushes both typed facts/assertions and Public-zone boundaries/rules to Rules.
 func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
 }

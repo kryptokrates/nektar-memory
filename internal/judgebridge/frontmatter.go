@@ -11,7 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 )
 
-// ExtractedMarkdownFacts holds structured Law Book facts AND compiled iLang v5.0 assertions/boundaries/rules
+// ExtractedMarkdownFacts holds structured Rules facts AND compiled iLang v5.0 assertions/boundaries/rules
 // declared inside a Markdown document via YAML frontmatter (`nektar_shard`, `nektar_facts`), fenced
 // ```nektar-facts blocks, and canonical iLang declarations (`::FACT`, `::STATE`, `::DECIDE`, `::BOUNDARY`,
 // `::EXCLUDE`, `::RULE`, `[VERB:...] => [...]`).

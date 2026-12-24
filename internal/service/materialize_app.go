@@ -75,11 +75,6 @@ func (a *App) runMaterialize(ctx context.Context, in MaterializeInput, allowUnse
 		}
 	}
 
-	var rulesMD []byte
-	if strings.EqualFold(strings.TrimSpace(in.Format), "obsidian") || strings.EqualFold(strings.TrimSpace(in.Format), "vault") {
-		rulesMD = a.buildActiveRulesMarkdown(ctx)
-	}
-
 	var freshnessFn func(ctx context.Context, sp string, seq int64) (string, string)
 	if a.Index != nil {
 		freshnessFn = func(fctx context.Context, sp string, seq int64) (string, string) {
@@ -105,7 +100,6 @@ func (a *App) runMaterialize(ctx context.Context, in MaterializeInput, allowUnse
 		Force:           in.Force,
 		ReadOnlyChmod:   in.ReadOnlyChmod,
 		Principal:       principal,
-		ActiveRulesMD:   rulesMD,
 		FreshnessLookup: freshnessFn,
 	})
 	if err != nil {

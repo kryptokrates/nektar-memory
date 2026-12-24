@@ -27,7 +27,7 @@ func TestUniversalDockNonClobberingWithNektarJudge(t *testing.T) {
 	dir := t.TempDir()
 	mcpPath := filepath.Join(dir, ".mcp.json")
 
-	// Pre-existing `nektar` (Robot Judge) MCP entry MUST be preserved intact.
+	// Pre-existing `nektar` (Rules) MCP entry MUST be preserved intact.
 	initial := `{"mcpServers":{"nektar":{"command":"nektar","args":["mcp"]}}}`
 	if err := os.WriteFile(mcpPath, []byte(initial), 0o600); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestUniversalDockNonClobberingWithNektarJudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, hasJudge := parsed.MCPServers["nektar"]; !hasJudge {
-		t.Fatalf("existing nektar Robot Judge MCP entry was clobbered:\n%s", string(raw))
+		t.Fatalf("existing nektar Rules MCP entry was clobbered:\n%s", string(raw))
 	}
 	memEntry, hasMem := parsed.MCPServers["nektar-memory"]
 	if !hasMem || memEntry["command"] != "nektar-memory" {
@@ -190,7 +190,7 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatalf("offline archive.VerifySpaceArchive failed: rep=%+v err=%v", arcVer, err)
 	}
 
-	// 6. Sync structured YAML frontmatter facts to nektar Robot Judge Law Book!
+	// 6. Sync structured YAML frontmatter facts to nektar Rules!
 	syncRes, ex, err := app.SyncMarkdownFactsToJudge(ctx, mdPath, "", false)
 	if err != nil || syncRes.Seq != 1 || len(ex.Atoms) != 2 || len(syncedFacts.Atoms) != 2 {
 		t.Fatalf("SyncMarkdownFactsToJudge failed: res=%+v ex=%+v body=%+v err=%v", syncRes, ex, syncedFacts, err)

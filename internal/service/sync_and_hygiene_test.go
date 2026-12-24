@@ -170,7 +170,7 @@ func TestBranchAwareHybridFastPathAutoSupersessionAndRepeatUnlockAudit(t *testin
 		t.Fatalf("Remember locked: %v", err)
 	}
 	matDir := filepath.Join(t.TempDir(), "mat")
-	if _, err := app.MaterializeSafe(ctx, MaterializeInput{Space: space, OutPath: matDir, Format: "obsidian"}); err != nil {
+	if _, err := app.MaterializeSafe(ctx, MaterializeInput{Space: space, OutPath: matDir, Format: "md"}); err != nil {
 		t.Fatalf("MaterializeSafe: %v", err)
 	}
 	u1, err := app.UnlockItemToDisk(ctx, space, lockedRes.Seq)
@@ -179,7 +179,7 @@ func TestBranchAwareHybridFastPathAutoSupersessionAndRepeatUnlockAudit(t *testin
 	}
 	// Remove plain file and re-materialize stub to simulate a second disk unseal.
 	_ = os.Remove(u1.DiskPath)
-	_, _ = app.MaterializeSafe(ctx, MaterializeInput{Space: space, OutPath: matDir, Format: "obsidian"})
+	_, _ = app.MaterializeSafe(ctx, MaterializeInput{Space: space, OutPath: matDir, Format: "md"})
 	u2, err := app.UnlockItemToDisk(ctx, space, lockedRes.Seq)
 	if err != nil || u2.DiskUnlockCount != 2 || !strings.Contains(u2.RepeatUnlockWarning, "2 times") {
 		t.Fatalf("expected repeat disk unlock warning on 2nd unseal, got %+v err=%v", u2, err)

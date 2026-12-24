@@ -30,7 +30,7 @@ func (a *App) Supersede(ctx context.Context, clientID, space string, oldSeq int6
 	if a.isAuthorityFragment(ctx, sp, oldSeq) {
 		if _, untrusted := classifyUntrustedChannel(clientID, clientID); untrusted || !isTrustedHumanOrSystemWriter(clientID) {
 			a.logDefenseEvent(ctx, sp, clientID, "authority_supersede_blocked", fmt.Sprintf("blocked non-owner supersede of %s#%d", sp, oldSeq), true)
-			return nil, fmt.Errorf("%w: non-owner %q cannot supersede Legislative Authority fragment %s#%d", ErrBrainProvenanceRejected, clientID, sp, oldSeq)
+			return nil, fmt.Errorf("%w: non-owner %q cannot supersede Pinned Rule fragment %s#%d", ErrBrainProvenanceRejected, clientID, sp, oldSeq)
 		}
 	}
 	oldRec, err := a.DB.GetFragment(sp, oldSeq)

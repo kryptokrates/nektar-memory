@@ -71,7 +71,7 @@ func SetFragmentAuthority(ctx context.Context, env Env, callerClientID, space st
 		return nil, errors.New("service: store unavailable")
 	}
 	if _, untrusted := env.ClassifyUntrusted(callerClientID, callerClientID); untrusted || !env.IsOwnerWriter(callerClientID) {
-		return nil, fmt.Errorf("%w: only the human owner can pin or unpin Legislative Authority fragments", env.ErrProvenanceRejected)
+		return nil, fmt.Errorf("%w: only the human owner can pin or unpin Pinned Rule fragments", env.ErrProvenanceRejected)
 	}
 	sp := firstNonEmpty(space, memengine.PersonalSpace)
 	rec, err := env.DB.GetFragment(sp, seq)
@@ -79,7 +79,7 @@ func SetFragmentAuthority(ctx context.Context, env Env, callerClientID, space st
 		return nil, fmt.Errorf("service: fragment %s#%d not found", sp, seq)
 	}
 	if rec.Level >= memengine.LockedNoteLevel {
-		return nil, errors.New("service: Locked Vault fragments cannot be pinned as shared Legislative Authority")
+		return nil, errors.New("service: Locked Vault fragments cannot be pinned as shared Pinned Rules")
 	}
 	row := fragstore.AuthorityFragmentRow{
 		Shard:      sp,
@@ -156,7 +156,7 @@ func checkSingleAuthorityFragment(
 				Detail: fmt.Sprintf("blocked non-owner supersede of %s#%d", sp, ar.Seq), Blocked: true,
 			})
 		}
-		return false, fmt.Errorf("%w: non-owner %q cannot supersede Legislative Authority fragment %s#%d", env.ErrProvenanceRejected, clientID, sp, ar.Seq)
+		return false, fmt.Errorf("%w: non-owner %q cannot supersede Pinned Rule fragment %s#%d", env.ErrProvenanceRejected, clientID, sp, ar.Seq)
 	}
 	rec, ok := loadActiveFragmentOptional(env.DB, sp, ar.Seq)
 	if !ok {
@@ -169,7 +169,7 @@ func checkSingleAuthorityFragment(
 				Detail: fmt.Sprintf("blocked non-owner overwrite of Authority path %s (%s#%d)", inNormPath, sp, ar.Seq), Blocked: true,
 			})
 		}
-		return false, fmt.Errorf("%w: non-owner %q cannot overwrite Legislative Authority fragment %s#%d", env.ErrProvenanceRejected, clientID, sp, ar.Seq)
+		return false, fmt.Errorf("%w: non-owner %q cannot overwrite Pinned Rule fragment %s#%d", env.ErrProvenanceRejected, clientID, sp, ar.Seq)
 	}
 	plain, ok := env.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
 	if !ok || len(plain) == 0 {
@@ -183,7 +183,7 @@ func checkSingleAuthorityFragment(
 				Detail: fmt.Sprintf("%s#%d: %s", sp, ar.Seq, hardReason), Blocked: true,
 			})
 		}
-		return false, fmt.Errorf("%w: contradicts Legislative Authority fragment %s#%d (%s)", env.ErrProvenanceRejected, sp, ar.Seq, hardReason)
+		return false, fmt.Errorf("%w: contradicts Pinned Rule fragment %s#%d (%s)", env.ErrProvenanceRejected, sp, ar.Seq, hardReason)
 	}
 	return soft, nil
 }
@@ -505,7 +505,7 @@ func PromoteFragmentToActiveLaw(ctx context.Context, env Env, callerClientID str
 		return nil, errors.New("service: engine unavailable")
 	}
 	if _, untrusted := env.ClassifyUntrusted(callerClientID, callerClientID); untrusted || !env.IsOwnerWriter(callerClientID) {
-		return nil, fmt.Errorf("%w: only the human owner can promote fragments to Active Law gates", env.ErrProvenanceRejected)
+		return nil, fmt.Errorf("%w: only the human owner can promote fragments to Rules", env.ErrProvenanceRejected)
 	}
 	sp := firstNonEmpty(in.Space, memengine.PersonalSpace)
 	rec, err := env.DB.GetFragment(sp, in.Seq)
@@ -513,7 +513,7 @@ func PromoteFragmentToActiveLaw(ctx context.Context, env Env, callerClientID str
 		return nil, fmt.Errorf("service: fragment %s#%d not found", sp, in.Seq)
 	}
 	if rec.Level >= memengine.LockedNoteLevel {
-		return nil, errors.New("service: Locked Vault fragments cannot be promoted to Public Active Law gates")
+		return nil, errors.New("service: Locked Vault fragments cannot be promoted to Public Rules")
 	}
 	plain, ok := env.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
 	if !ok {

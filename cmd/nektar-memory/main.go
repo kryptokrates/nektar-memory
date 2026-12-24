@@ -597,7 +597,7 @@ func cmdIngest(args []string) error {
 	fs.StringVar(&branch, "branch", "main", "Branch")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview without writing")
 	fs.BoolVar(&public, "public", false, "Ingest as public (scrubbed)")
-	fs.BoolVar(&authority, "authority", false, "Pin ingested fragments as Owner Legislative Authority (§9)")
+	fs.BoolVar(&authority, "authority", false, "Pin ingested fragments as owner Pinned Rules (§9)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -694,9 +694,9 @@ func cmdJudge(args []string) error {
 	var anchor bool
 	fs := flag.NewFlagSet("judge "+sub, flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	fs.StringVar(&shard, "shard", "", "Target Law Book shard")
+	fs.StringVar(&shard, "shard", "", "Target Rules shard")
 	fs.StringVar(&queryAtom, "query", "", "Query atom for adjudication")
-	fs.BoolVar(&anchor, "anchor", false, "Anchor Law Book after syncing facts")
+	fs.BoolVar(&anchor, "anchor", false, "Anchor Rules after syncing facts")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}

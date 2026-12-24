@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// RulebookSchemaSummary holds the public/standard (Tier <= 25) schema of a Nektar Law Book
+// RulebookSchemaSummary holds the public/standard (Tier <= 25) schema of Nektar Rules
 // for rendering read-only views (such as `<vault>/_nektar/ACTIVE_RULES.md`) without exposing Tier-80 secrets.
 type RulebookSchemaSummary struct {
 	Shard          string           `json:"shard"`
@@ -27,7 +27,7 @@ type RulebookSchemaSummary struct {
 	SampleFacts    []string         `json:"sampleFacts,omitempty"`
 }
 
-// ListRulebookSchemas fetches all non-system Law Book schemas from the connected Rules,
+// ListRulebookSchemas fetches all non-system Rules schemas from the connected Rules engine,
 // strictly capped at maxTier (clamped to <= 25 so private Tier-80 facts/rules never touch disk).
 func (c *Client) ListRulebookSchemas(ctx context.Context, maxTier int) ([]RulebookSchemaSummary, error) {
 	if c == nil || !c.Configured() {

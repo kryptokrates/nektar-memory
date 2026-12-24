@@ -69,7 +69,7 @@ type RuledOutCandidate struct {
 	Scope     string `json:"scope,omitempty"`
 }
 
-// RuledOutSaveResult returns the committed fragment and optional compiled Active Law gate.
+// RuledOutSaveResult returns the committed fragment and optional compiled Rule gate.
 type RuledOutSaveResult struct {
 	OK           bool                    `json:"ok"`
 	Card         RuledOutCard            `json:"card"`
@@ -196,7 +196,7 @@ type RuledOutListOptions struct {
 }
 
 // ListRuledOutCards returns active durable `::EXCLUDE{...}` cards across space (and optionally
-// cross-project "personal"), enriched with CodePins drift (`ReCheck`) and Active Law gate flags.
+// cross-project "personal"), enriched with CodePins drift (`ReCheck`) and Rule gate flags.
 func ListRuledOutCards(ctx context.Context, env Env, opts RuledOutListOptions) ([]RuledOutCard, error) {
 	if env.DB == nil || env.Engine == nil {
 		return nil, nil

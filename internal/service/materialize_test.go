@@ -222,15 +222,15 @@ func TestMaterialize_SlotEvolution_HistoricalTimeTravel_Formats_AndAntiClobber(t
 		t.Fatalf("Remember free-standing fix: %v", err)
 	}
 
-	// 2. Materialize HEAD in Obsidian format -> gets updated slot ("30s"), free-standing fix with YAML frontmatter, and MEMORY.md MOC!
+	// 2. Materialize HEAD in Markdown format -> gets updated slot ("30s"), free-standing fix with YAML frontmatter, and MEMORY.md MOC!
 	obsDir := t.TempDir()
 	obsOut, err := app.MaterializeSafe(ctx, MaterializeInput{
 		Space:   "evo-space",
 		OutPath: obsDir,
-		Format:  "obsidian",
+		Format:  "md",
 	})
 	if err != nil {
-		t.Fatalf("Materialize(obsidian): %v", err)
+		t.Fatalf("Materialize(md): %v", err)
 	}
 	headSpec, err := os.ReadFile(filepath.Join(obsDir, "SPEC.md"))
 	if err != nil {
@@ -243,22 +243,22 @@ func TestMaterialize_SlotEvolution_HistoricalTimeTravel_Formats_AndAntiClobber(t
 	if err != nil {
 		t.Fatalf("expected generated MEMORY.md MOC: %v", err)
 	}
-	if !strings.Contains(string(mocBytes), "[[SPEC]]") || !strings.Contains(string(mocBytes), "[[memory/work/2026-12-21-retry-fix]]") {
-		t.Fatalf("expected [[wikilinks]] in MEMORY.md MOC, got:\n%s", string(mocBytes))
+	if !strings.Contains(string(mocBytes), "[SPEC.md](SPEC.md)") || !strings.Contains(string(mocBytes), "[memory/work/2026-12-21-retry-fix.md](memory/work/2026-12-21-retry-fix.md)") {
+		t.Fatalf("expected standard Markdown links in MEMORY.md MOC, got:\n%s", string(mocBytes))
 	}
 	if len(obsOut.MaterializedFiles) < 3 {
 		t.Fatalf("expected >=3 materialized files, got %+v", obsOut.MaterializedFiles)
 	}
 
-	// 3. Anti-Clobber Drift Guard: simulate accidental manual edit in Obsidian -> materialize MUST NOT overwrite!
-	manualEdit := string(headSpec) + "\nManual note typed in Obsidian!\n"
+	// 3. Anti-Clobber Drift Guard: simulate accidental manual edit on disk -> materialize MUST NOT overwrite!
+	manualEdit := string(headSpec) + "\nManual note typed on disk!\n"
 	if err := os.WriteFile(filepath.Join(obsDir, "SPEC.md"), []byte(manualEdit), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	driftOut, err := app.MaterializeSafe(ctx, MaterializeInput{
 		Space:   "evo-space",
 		OutPath: obsDir,
-		Format:  "obsidian",
+		Format:  "md",
 	})
 	if err != nil {
 		t.Fatalf("Materialize after manual edit: %v", err)
@@ -503,7 +503,7 @@ func TestMaterialize_AutoDetectsSpaceFromManifest(t *testing.T) {
 	if _, err := app.MaterializeOperatorCLI(ctx, MaterializeInput{
 		Space:   "my-obsidian-vault",
 		OutPath: vaultDir,
-		Format:  "obsidian",
+		Format:  "md",
 		Force:   true,
 	}); err != nil {
 		t.Fatalf("initial materialize: %v", err)
@@ -511,7 +511,7 @@ func TestMaterialize_AutoDetectsSpaceFromManifest(t *testing.T) {
 	// Subsequent materialize with Space="" MUST resolve "my-obsidian-vault" from the manifest, not CWD.
 	res, err := app.MaterializeOperatorCLI(ctx, MaterializeInput{
 		OutPath: vaultDir,
-		Format:  "obsidian",
+		Format:  "md",
 	})
 	if err != nil {
 		t.Fatalf("auto-space materialize: %v", err)

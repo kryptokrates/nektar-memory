@@ -136,7 +136,7 @@ func TestArchLayerBoundaries(t *testing.T) {
 }
 
 func TestArchDRYAndPurityBoundaries(t *testing.T) {
-	// nektar-memory must never pull in mangle-go or import the nektar Robot Judge Go module directly,
+	// nektar-memory must never pull in mangle-go or import the nektar Rules Go module directly,
 	// nor duplicate nektar-core's private-key custody boundary.
 	forbiddenImports := []string{
 		"codeberg.org/TauCeti/mangle-go",

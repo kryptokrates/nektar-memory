@@ -165,7 +165,7 @@ func sanitizeJudgeShardName(space string) string {
 }
 
 // autoSyncRememberedNoteToJudge bridges Working Memory (25) and Public (0) notes across the HTTP
-// Glass Wall into nektar's Law Book shard so Spaces saved via nektar-memory are immediately visible
+// Glass Wall into nektar's Rules shard so Spaces saved via nektar-memory are immediately visible
 // to nektar's KeyRing handoffs and Live Pay-Per-Answer BRC-105 Oracles (zero .zip selling/piracy).
 // Locked Vault (wire >= 80) notes are NEVER transmitted across the bridge.
 func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, in memengine.RememberInput, res *memengine.RememberResult) {

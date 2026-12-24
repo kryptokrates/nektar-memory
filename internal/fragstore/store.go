@@ -11,7 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-// Migration creates SQLite tables for Legislative Authority pins, Fragment-to-Gate Active Law bindings,
+// Migration creates SQLite tables for Pinned Rule pins, Fragment-to-Gate Rule bindings,
 // secret-free Handoff Key metadata, Memory Defense event ring buffer, and domain-scoped Door skip hashes.
 func Migration(tx *sql.Tx) error {
 	const ddl = `
@@ -111,7 +111,7 @@ func ParseFlexibleTimeBound(raw string, now time.Time) (int64, bool) {
 	return 0, false
 }
 
-// AuthorityFragmentRow pins one Owner-signed Memory Fragment as Legislative Authority (§9).
+// AuthorityFragmentRow pins one Owner-signed Memory Fragment as a Pinned Rule (§9).
 type AuthorityFragmentRow struct {
 	Shard      string `json:"space"`
 	Seq        int64  `json:"seq"`

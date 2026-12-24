@@ -72,7 +72,7 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 		return app.Supersede(ctx, clientID, sp, args.Seq, "", reason)
 	case "forget":
 		if fragstore.IsAuthorityFragment(ctx, app.DB, sp, args.Seq) && clientID != "owner" && clientID != "cli" {
-			return nil, fmt.Errorf("DENIED: non-owner %q cannot delete Legislative Authority fragment %s#%d", clientID, sp, args.Seq)
+			return nil, fmt.Errorf("DENIED: non-owner %q cannot delete Pinned Rule fragment %s#%d", clientID, sp, args.Seq)
 		}
 		if app.Judge != nil && app.Judge.PolicyGateEnabled() {
 			if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, sp, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
@@ -447,7 +447,7 @@ func compactSpacesToolSchema() map[string]any {
 			"to":          map[string]any{"type": "string", "description": "Target Git branch/commit (for diff)"},
 			"folderPath":  map[string]any{"type": "string", "description": "Local folder path to import (for ingest)"},
 			"outPath":     map[string]any{"type": "string", "description": "Destination folder path (for materialize)"},
-			"format":      map[string]any{"type": "string", "enum": []string{"auto", "md", "obsidian", "txt", "llms-txt"}, "description": "Output format (for materialize)"},
+			"format":      map[string]any{"type": "string", "enum": []string{"auto", "md", "txt", "llms-txt"}, "description": "Output format (for materialize)"},
 			"atCommit":    map[string]any{"type": "string", "description": "Commit hash or tag (for read/tag/materialize)"},
 			"strategy":    map[string]any{"type": "string", "description": "Conflict resolution: ours|theirs (for merge)"},
 			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
@@ -489,7 +489,7 @@ func compactHandoffToolSchema() map[string]any {
 			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key / .zip export"},
 			"branch":               map[string]any{"type": "string"},
 			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
-			"templateKind":         map[string]any{"type": "string", "description": "Active Law template: auto|forbid_cmd|forbid_write|mangle"},
+			"templateKind":         map[string]any{"type": "string", "description": "Rule template: auto|forbid_cmd|forbid_write|mangle"},
 			"targetPattern":        map[string]any{"type": "string", "description": "Command/target substring or Mangle clause for promote_to_judge"},
 			"clearanceRoot":        map[string]any{"type": "string", "description": "Handoff Key clearanceRoot (for revoke_keyring/simulate_view)"},
 			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
@@ -498,7 +498,7 @@ func compactHandoffToolSchema() map[string]any {
 			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},
 			"expectedIssuerPubHex": map[string]any{"type": "string", "description": "Optional pinned issuer pubkey hex (for import_zip)"},
 			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
-			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Law Book (defaults to space, for promote_to_judge)"},
+			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Rules (defaults to space, for promote_to_judge)"},
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
 			"minEpoch":             map[string]any{"type": "integer"},
 			"maxEpoch":             map[string]any{"type": "integer"},

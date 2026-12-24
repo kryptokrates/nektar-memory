@@ -253,6 +253,8 @@ func normVaultName(vault string) string {
 	return v
 }
 
+const doorsHallShard = "__revocations__"
+
 func (m *Manager) loadHall(vault string) *HallState {
 	v := normVaultName(vault)
 	st := &HallState{
@@ -262,14 +264,24 @@ func (m *Manager) loadHall(vault string) *HallState {
 		Devices: make(map[string]DeviceRecord),
 		Doors:   make(map[string]DoorEntry),
 	}
-	if raw, ok, err := m.db.GetKV("doors_hall:" + v); err == nil && ok && raw != "" {
-		_ = json.Unmarshal([]byte(raw), st)
-		if st.Devices == nil {
-			st.Devices = make(map[string]DeviceRecord)
+	if frags, err := m.db.ListFragments(doorsHallShard); err == nil {
+		for i := len(frags) - 1; i >= 0; i-- {
+			f := frags[i]
+			if f.Forgotten || f.Class != "doors-hall" || len(f.Data) == 0 {
+				continue
+			}
+			var cand HallState
+			if json.Unmarshal(f.Data, &cand) == nil && normVaultName(cand.Vault) == v {
+				st = &cand
+				break
+			}
 		}
-		if st.Doors == nil {
-			st.Doors = make(map[string]DoorEntry)
-		}
+	}
+	if st.Devices == nil {
+		st.Devices = make(map[string]DeviceRecord)
+	}
+	if st.Doors == nil {
+		st.Doors = make(map[string]DoorEntry)
 	}
 	if ownerPub := strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex())); ownerPub != "" {
 		if _, exists := st.Devices[ownerPub]; !exists {
@@ -282,7 +294,7 @@ func (m *Manager) loadHall(vault string) *HallState {
 			}
 		}
 	}
-		st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
+	st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
 	now := time.Now().Unix()
 	for k, de := range st.Doors {
 		if core.IsTopDoorKind(de.Kind) {
@@ -305,7 +317,17 @@ func (m *Manager) saveHall(st *HallState) error {
 	if err != nil {
 		return err
 	}
-	return m.db.SetKV("doors_hall:"+st.Vault, string(b))
+	nowUnix := time.Now().Unix()
+	prov := core.Provenance{Source: "doors:hall", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex()))}
+	provBytes := core.SerializeProvenance(prov)
+	hdp := core.ComputeHDPV2(b, prov)
+	leaf := core.ComputeLeaf(core.Fragment{Data: b, Provenance: prov, HDP: hdp})
+	_, _, err = m.db.AppendFragment(store.FragmentRecord{
+		Shard: doorsHallShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
+		Data: b, Provenance: provBytes, Level: 0, Class: "doors-hall",
+		RecordClass: core.RecordClassFragment, CreatedAt: nowUnix, BatchN: -1, LeafIndex: -1,
+	})
+	return err
 }
 
 func computeDeviceRevocationRoot(st *HallState) string {

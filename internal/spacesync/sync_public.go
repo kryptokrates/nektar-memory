@@ -16,7 +16,7 @@ import (
 
 var reShardClean = regexp.MustCompile(`[^a-z0-9_-]+`)
 
-// SyncPublicResult reports how many Public-zone notes were synced into the Space's Law Book shard.
+// SyncPublicResult reports how many Public-zone notes were synced into the Space's Rules shard.
 type SyncPublicResult struct {
 	Space       string `json:"space"`
 	Shard       string `json:"shard"`
@@ -24,13 +24,13 @@ type SyncPublicResult struct {
 	Synced      int    `json:"synced"`
 }
 
-// PublicSyncHooks bridges file reading and Law Book uploads without adding layer dependencies.
+// PublicSyncHooks bridges file reading and Rules uploads without adding layer dependencies.
 type PublicSyncHooks struct {
 	ReadPublicFile func(ctx context.Context, space, relPath string) (level int, text string, err error)
 	PushPublicNote func(ctx context.Context, shard, space, relPath, text string, atoms []string) error
 }
 
-// SanitizeLawBookShard maps a Memory Space name into a valid Law Book shard slug.
+// SanitizeLawBookShard maps a Memory Space name into a valid Rules shard slug.
 func SanitizeLawBookShard(space string) string {
 	low := strings.ToLower(strings.TrimSpace(space))
 	low = strings.Trim(reShardClean.ReplaceAllString(low, "-"), "-_")
@@ -43,7 +43,7 @@ func SanitizeLawBookShard(space string) string {
 	return low
 }
 
-// SyncPublicNotes syncs ONLY committed Public-zone (level 0) fragments of space into its Law Book shard,
+// SyncPublicNotes syncs ONLY committed Public-zone (level 0) fragments of space into its Rules shard,
 // emitting real (space, seq, hdp) provenance atoms rather than virtual file paths or hardcoded seq=0.
 // Working Memory and Locked Vault fragments are strictly excluded and never read or transmitted.
 func SyncPublicNotes(

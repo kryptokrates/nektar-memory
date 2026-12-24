@@ -62,7 +62,7 @@ func TestProofOverlayAndObsidianHeadlessAPI(t *testing.T) {
 	if _, err := app.MaterializeSafe(ctx, service.MaterializeInput{
 		Space:   "alpen-ov",
 		OutPath: vaultDir,
-		Format:  "obsidian",
+		Format:  "md",
 	}); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}

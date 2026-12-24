@@ -92,7 +92,7 @@ func CompileActiveLawClauses(space string, seq int64, hdp, templateKind, targetP
 			)
 		}
 	default:
-		return nil, fmt.Errorf("judgebridge: unsupported Active Law templateKind %q", templateKind)
+		return nil, fmt.Errorf("judgebridge: unsupported Rule templateKind %q", templateKind)
 	}
 
 	hashes := make([]string, len(rules))
@@ -114,7 +114,7 @@ func compileCustomMangleLawClause(target, rawText, srcFact string) (string, erro
 		clause = strings.TrimSpace(rawText)
 	}
 	if !strings.HasSuffix(clause, ".") || !strings.Contains(clause, ":-") {
-		return "", errors.New("judgebridge: custom Mangle Active Law rule must contain ':-' and end with '.'")
+		return "", errors.New("judgebridge: custom Mangle rule must contain ':-' and end with '.'")
 	}
 	if !strings.Contains(clause, "law_source_fragment(") {
 		clause = strings.TrimSuffix(clause, ".") + ", " + srcFact + "."
@@ -150,10 +150,10 @@ func extractAutoLawTargets(target, rawText string) ([]string, error) {
 // CommitActiveLawRules commits fragment-compiled base Public-zone facts and forbid rules to target shards on `:18420`.
 func (c *Client) CommitActiveLawRules(ctx context.Context, shards []string, plan *ActiveLawPlan) error {
 	if c == nil || !c.Configured() {
-		return errors.New("judgebridge: nektar Rules (:18420) is not reachable to arm Active Law gate")
+		return errors.New("judgebridge: nektar Rules (:18420) is not reachable to arm Rule")
 	}
 	if plan == nil || len(plan.Rules) == 0 {
-		return errors.New("judgebridge: empty Active Law plan")
+		return errors.New("judgebridge: empty Rule plan")
 	}
 	seen := make(map[string]bool)
 	for _, rawSh := range shards {

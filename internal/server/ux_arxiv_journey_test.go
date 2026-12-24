@@ -100,7 +100,7 @@ func TestFragmentFirstListingExplainSignalsAndTemporalBounds(t *testing.T) {
 		Shard:  sp,
 		Domain: "billing",
 		Path:   "notes/pricing.md",
-		Text:   "Local Brain and Active Law usage is always free ($0 / 0 sats)",
+		Text:   "Local Memory and Rules usage is always free ($0 / 0 sats)",
 		Public: true,
 		Level:  0,
 	})
@@ -277,7 +277,7 @@ func TestUntrustedShieldDryRunAndDomainSkipHashes(t *testing.T) {
 	}
 }
 
-// AC3 & AC4: Per-fragment Keyless "View as" (Domain + Epoch + Locked Vault) & Legislative Authority (§9).
+// AC3 & AC4: Per-fragment Keyless "View as" (Domain + Epoch + Locked Vault) & Pinned Rules (§9).
 func TestSimulateViewKeylessLatticeAndAuthorityFragments(t *testing.T) {
 	ctx := context.Background()
 	app, ts, cli := openTestUXServer(t)
@@ -307,16 +307,16 @@ func TestSimulateViewKeylessLatticeAndAuthorityFragments(t *testing.T) {
 		Name:      "spaces",
 		Arguments: map[string]any{"action": "pin_authority", "space": sp, "seq": fAuth.Seq, "pinned": false},
 	}); pErr == nil && !res.IsError {
-		t.Fatal("SECURITY REGRESSION: MCP agent unpinned Owner Legislative Authority!")
+		t.Fatal("SECURITY REGRESSION: MCP agent unpinned Owner Pinned Rule!")
 	}
 	if _, sErr := app.Supersede(ctx, "claude", sp, fAuth.Seq, "override authority", "agent try"); sErr == nil {
-		t.Fatal("SECURITY REGRESSION: non-owner superseded Legislative Authority fragment!")
+		t.Fatal("SECURITY REGRESSION: non-owner superseded Pinned Rule fragment!")
 	}
 	if res, fErr := cli.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "hygiene",
 		Arguments: map[string]any{"action": "forget", "space": sp, "seq": fAuth.Seq},
 	}); fErr == nil && !res.IsError {
-		t.Fatal("SECURITY REGRESSION: MCP agent deleted Legislative Authority fragment!")
+		t.Fatal("SECURITY REGRESSION: MCP agent deleted Pinned Rule fragment!")
 	}
 
 	// Pathless structured ::DECIDE contradiction from agent MUST abort fail-closed.

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,7 +24,7 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 	var ruleLimit atomic.Int64
 	ruleLimit.Store(500)
 
-	// Mock Robot Judge serving Tier <= 25 schema (and proving maxTier=25 is enforced!).
+	// Mock Rules engine serving Tier <= 25 schema (and proving maxTier=25 is enforced!).
 	mockJudge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -44,7 +45,7 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 				"requiredInputs": []string{"input_amount(Eur)"},
 				"rulesByTier": map[string]any{
 					"0":  []string{`forbid_spend(C) :- banned(C).`},
-					"25": []string{`can_spend(Amt) :- max_budget(Max), :le(Amt, Max), !forbid_spend("casino"). % limit=` + jsonNumber(ruleLimit.Load())},
+					"25": []string{`can_spend(Amt) :- max_budget(Max), :le(Amt, Max), !forbid_spend("casino"). % limit=` + strconv.FormatInt(ruleLimit.Load(), 10)},
 				},
 			}
 			_ = json.NewEncoder(w).Encode(sc)
@@ -111,18 +112,18 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 	badCode, _ := doPost("/v1/materialize", map[string]any{
 		"space":   "meingehirn",
 		"outPath": vaultDir,
-		"format":  "obsidian",
+		"format":  "md",
 		"unseal":  true,
 	})
 	if badCode == http.StatusOK {
 		t.Fatalf("expected HTTP /v1/materialize to reject unseal=true, got 200")
 	}
 
-	// 3. Safe materialize reconstructs alpha.md with YAML frontmatter + [!LOCKED] stub + MEMORY.md + _nektar/ACTIVE_RULES.md.
+	// 3. Safe materialize reconstructs alpha.md with YAML frontmatter + [!LOCKED] stub + MEMORY.md (no Obsidian mirror).
 	code, matOut := doPost("/v1/materialize", map[string]any{
 		"space":   "meingehirn",
 		"outPath": vaultDir,
-		"format":  "obsidian",
+		"format":  "md",
 	})
 	if code != http.StatusOK || matOut["ok"] != true {
 		t.Fatalf("POST /v1/materialize = %d: %+v", code, matOut)
@@ -142,19 +143,18 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 	}
 
 	mirrorPath := filepath.Join(vaultDir, "_nektar", "ACTIVE_RULES.md")
-	mirrorBytes, err := os.ReadFile(mirrorPath)
-	if err != nil {
-		t.Fatalf("expected _nektar/ACTIVE_RULES.md written: %v", err)
+	if _, err := os.Stat(mirrorPath); !os.IsNotExist(err) {
+		t.Fatalf("expected Obsidian _nektar/ACTIVE_RULES.md mirror removed, got err=%v", err)
 	}
-	mirrorText := string(mirrorBytes)
-	if !strings.Contains(mirrorText, "Read-Only Mirror from Nektar") ||
-		!strings.Contains(mirrorText, "## `finanzen`") ||
-		!strings.Contains(mirrorText, "limit=500") {
-		t.Fatalf("unexpected ACTIVE_RULES.md content:\n%s", mirrorText)
+	if _, err := os.Stat(filepath.Join(vaultDir, "MEMORY.md")); err != nil {
+		t.Fatalf("expected MEMORY.md index written: %v", err)
 	}
 
-	// 4. Verify _nektar/ACTIVE_RULES.md & .nektar-materialize.json are NEVER ingested back into memory!
-	if err := os.WriteFile(mirrorPath, append(mirrorBytes, []byte("\nFAKE_USER_EDIT_IN_MIRROR_999\n")...), 0o600); err != nil {
+	// 4. Verify _nektar/* & .nektar-materialize.json are NEVER ingested back into memory!
+	if err := os.MkdirAll(filepath.Dir(mirrorPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mirrorPath, []byte("FAKE_USER_EDIT_IN_MIRROR_999\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.Ingest(ctx, ingest.Request{Source: vaultDir, Repo: "meingehirn"}); err != nil {
@@ -194,7 +194,7 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 	code2, _ := doPost("/v1/materialize", map[string]any{
 		"space":   "meingehirn",
 		"outPath": vaultDir,
-		"format":  "obsidian",
+		"format":  "md",
 		"force":   true,
 	})
 	if code2 != http.StatusOK {
@@ -212,13 +212,5 @@ func TestMaterializeObsidianReadOnlyRulesMirrorAndUnsealFence(t *testing.T) {
 	if strings.Contains(string(lockedBytes), "STRENG_GEHEIM_NIE_AUF_PLATTE") || !strings.Contains(string(lockedBytes), "[!LOCKED]") {
 		t.Fatalf("CRITICAL: L80 secret leaked or missing [!LOCKED] stub:\n%s", string(lockedBytes))
 	}
-	refreshedMirror, _ := os.ReadFile(mirrorPath)
-	if !strings.Contains(string(refreshedMirror), "limit=750") {
-		t.Fatalf("expected refreshed ACTIVE_RULES.md with limit=750, got:\n%s", string(refreshedMirror))
-	}
-}
-
-func jsonNumber(v int64) string {
-	b, _ := json.Marshal(v)
-	return string(b)
+	_ = ruleLimit.Load()
 }

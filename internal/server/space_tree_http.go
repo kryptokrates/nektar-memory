@@ -23,7 +23,7 @@ func (s *Server) registerSpaceTreeRoutes() {
 	s.mux.HandleFunc("POST /v1/spaces/{space}/notes/{seq}/pause", s.handlePauseSpaceNote)
 }
 
-// handleSpaceSyncPublic pushes ONLY Public-zone (level 0) files of a Space to its Rules Law Book shard.
+// handleSpaceSyncPublic pushes ONLY Public-zone (level 0) files of a Space to its Rules shard.
 func (s *Server) handleSpaceSyncPublic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	space := strings.TrimSpace(r.PathValue("space"))

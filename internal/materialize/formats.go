@@ -43,8 +43,8 @@ func compileArtifacts(
 	format string,
 	res *Result,
 ) ([]renderedArtifact, error) {
-	if format != "auto" && format != "md" && format != "obsidian" && format != "txt" && format != "llms-txt" {
-		return nil, fmt.Errorf("materialize: unsupported format %q (expected auto|md|obsidian|txt|llms-txt)", format)
+	if format != "auto" && format != "md" && format != "txt" && format != "llms-txt" {
+		return nil, fmt.Errorf("materialize: unsupported format %q (expected auto|md|txt|llms-txt)", format)
 	}
 
 	filterClean := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(req.FilterPath), "\\", "/"), "/")
@@ -68,10 +68,8 @@ func compileArtifacts(
 		return renderLLMsTxtBundle(req.Space, spineDocs, freeNotes), nil
 	case "txt":
 		return renderPlainTextArtifacts(req.Space, filterClean, spineDocs, freeNotes), nil
-	case "obsidian":
-		out = renderObsidianArtifacts(req.Space, filterClean, spineDocs, freeNotes, req.ActiveRulesMD)
 	case "md":
-		out = renderMarkdownArtifacts(req.Space, filterClean, spineDocs, freeNotes, false)
+		out = renderMarkdownArtifacts(req.Space, filterClean, spineDocs, freeNotes)
 	default: // "auto"
 		out = append([]renderedArtifact(nil), spineDocs...)
 		for _, fn := range freeNotes {
@@ -278,29 +276,14 @@ func shortCiphertextEH(ct []byte) string {
 	return full
 }
 
-func renderMarkdownArtifacts(space, filterClean string, spineDocs []renderedArtifact, notes []freeNote, obsidianSyntax bool) []renderedArtifact {
+func renderMarkdownArtifacts(space, filterClean string, spineDocs []renderedArtifact, notes []freeNote) []renderedArtifact {
 	out := append([]renderedArtifact(nil), spineDocs...)
 	for _, fn := range notes {
 		rel := defaultNoteMDPath(fn)
-		out = append(out, renderedArtifact{relPath: rel, content: []byte(formatNoteMarkdownWithFrontmatter(space, fn, obsidianSyntax))})
+		out = append(out, renderedArtifact{relPath: rel, content: []byte(formatNoteMarkdownWithFrontmatter(space, fn))})
 	}
 	if filterClean == "" && (len(out) > 0) {
-		out = append(out, renderedArtifact{relPath: "MEMORY.md", content: []byte(buildMOCMarkdown(space, spineDocs, notes, obsidianSyntax))})
-	}
-	sortArtifacts(out)
-	return out
-}
-
-func renderObsidianArtifacts(space, filterClean string, spineDocs []renderedArtifact, notes []freeNote, rulesMD []byte) []renderedArtifact {
-	out := renderMarkdownArtifacts(space, filterClean, spineDocs, notes, true)
-	if filterClean == "" && len(out) > 0 {
-		out = append(out,
-			renderedArtifact{relPath: "_nektar/MEMORIES.base", content: buildObsidianBaseYAML(space)},
-			renderedArtifact{relPath: "_nektar/MEMORY_MAP.canvas", content: buildObsidianCanvasJSON(space, spineDocs, notes)},
-		)
-	}
-	if filterClean == "" && len(rulesMD) > 0 {
-		out = append(out, renderedArtifact{relPath: "_nektar/ACTIVE_RULES.md", content: ensureTrailingLFBytes(rulesMD)})
+		out = append(out, renderedArtifact{relPath: "MEMORY.md", content: []byte(buildMOCMarkdown(space, spineDocs, notes))})
 	}
 	sortArtifacts(out)
 	return out
@@ -375,7 +358,7 @@ func defaultNoteMDPath(fn freeNote) string {
 	return rel
 }
 
-func formatNoteMarkdownWithFrontmatter(space string, fn freeNote, obsidianSyntax bool) string {
+func formatNoteMarkdownWithFrontmatter(space string, fn freeNote) string {
 	body := strings.TrimSpace(fn.text)
 	if strings.HasPrefix(body, "---\n") || fn.coalesced || fn.class == "plan-section" {
 		return ensureTrailingLF(body)
@@ -391,18 +374,14 @@ func formatNoteMarkdownWithFrontmatter(space string, fn freeNote, obsidianSyntax
 	b.WriteString("nektar_readonly: true\n")
 	b.WriteString("---\n\n")
 	if fn.driftNote != "" {
-		if obsidianSyntax {
-			fmt.Fprintf(&b, "> [!WARNING] Code Drift Detected\n> %s\n\n", strings.TrimSpace(fn.driftNote))
-		} else {
-			fmt.Fprintf(&b, "> **Code Drift Detected:** %s\n\n", strings.TrimSpace(fn.driftNote))
-		}
+		fmt.Fprintf(&b, "> **Code Drift Detected:** %s\n\n", strings.TrimSpace(fn.driftNote))
 	}
 	b.WriteString(body)
 	b.WriteByte('\n')
 	return b.String()
 }
 
-func buildMOCMarkdown(space string, spineDocs []renderedArtifact, notes []freeNote, obsidianSyntax bool) string {
+func buildMOCMarkdown(space string, spineDocs []renderedArtifact, notes []freeNote) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "nektar_space: %q\n", space)
@@ -410,22 +389,13 @@ func buildMOCMarkdown(space string, spineDocs []renderedArtifact, notes []freeNo
 	b.WriteString("nektar_readonly: true\n")
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# Memory Index — `%s`\n\n", space)
-	if obsidianSyntax {
-		b.WriteString("> [!INFO] Read-Only Projection from Nektar Fragments\n")
-	} else {
-		b.WriteString("> **Read-Only Projection from Nektar Fragments**\n")
-	}
+	b.WriteString("> **Read-Only Projection from Nektar Fragments**\n")
 	b.WriteString("> Reconstructed deterministically from Nektar Memory fragments. Do not edit directly; update via Nektar / MCP or import changes with `nektar ingest`.\n\n")
 
 	if len(spineDocs) > 0 {
 		b.WriteString("## Reconstructed Documents\n\n")
 		for _, d := range spineDocs {
-			if obsidianSyntax {
-				wiki := strings.TrimSuffix(d.relPath, path.Ext(d.relPath))
-				fmt.Fprintf(&b, "- [[%s]] (`%s`)\n", wiki, d.relPath)
-			} else {
-				fmt.Fprintf(&b, "- [%s](%s)\n", d.relPath, d.relPath)
-			}
+			fmt.Fprintf(&b, "- [%s](%s)\n", d.relPath, d.relPath)
 		}
 		b.WriteByte('\n')
 	}
@@ -437,12 +407,7 @@ func buildMOCMarkdown(space string, spineDocs []renderedArtifact, notes []freeNo
 			if fn.freshness == "drifted" || fn.freshness == "stale" {
 				badge += " · ⚠ " + fn.freshness
 			}
-			if obsidianSyntax {
-				wiki := strings.TrimSuffix(rel, path.Ext(rel))
-				fmt.Fprintf(&b, "- [[%s]] — `%s#%d` (%s): %s\n", wiki, space, fn.seq, badge, firstSummaryLine(fn.text))
-			} else {
-				fmt.Fprintf(&b, "- [%s](%s) — `%s#%d` (%s): %s\n", rel, rel, space, fn.seq, badge, firstSummaryLine(fn.text))
-			}
+			fmt.Fprintf(&b, "- [%s](%s) — `%s#%d` (%s): %s\n", rel, rel, space, fn.seq, badge, firstSummaryLine(fn.text))
 		}
 	}
 	return b.String()

@@ -46,14 +46,13 @@ type Request struct {
 	Branch          string
 	OutPath         string // target directory or single file path
 	FilterPath      string // optional single logical document path inside Space
-	Format          string // auto | md | obsidian | txt | llms-txt
+	Format          string // auto | md | txt | llms-txt
 	AtRef           string // optional commit hash prefix or tag name for historical reconstruction
 	Unseal          bool
 	AllowUnseal     bool // true ONLY on local owner CLI; ALWAYS false on MCP / remote calls
 	Force           bool
 	ReadOnlyChmod   bool
 	Principal       policy.Principal
-	ActiveRulesMD   []byte
 	FreshnessLookup func(ctx context.Context, space string, seq int64) (status, note string)
 }
 
@@ -153,8 +152,6 @@ func normalizeFormat(raw string) string {
 		return "auto"
 	case "md", "markdown":
 		return "md"
-	case "obsidian", "vault":
-		return "obsidian"
 	case "txt", "text", "plain":
 		return "txt"
 	case "llms-txt", "llmstxt", "llms.txt":

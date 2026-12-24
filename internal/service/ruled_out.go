@@ -19,7 +19,7 @@ type (
 )
 
 // SaveRuledOut commits a durable canonical `::EXCLUDE{...}` card and optionally promotes it into
-// an enforced `nektar gate` Active Law rule (owner-only).
+// an enforced `nektar gate` Rule (owner-only).
 func (a *App) SaveRuledOut(ctx context.Context, clientID string, in RuledOutInput) (*RuledOutSaveResult, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("service: engine unavailable")

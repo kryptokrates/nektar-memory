@@ -312,7 +312,7 @@ func TestDockHermesPureMCPPreservesMemoryAndCleansLegacyPlugin(t *testing.T) {
 		t.Fatalf("unexpected hermes dock result: %+v", res)
 	}
 	if !dirExists(judgePlug) {
-		t.Fatal("active Robot Judge plugins/nektar dir must be preserved")
+		t.Fatal("active Rules plugins/nektar dir must be preserved")
 	}
 	if dirExists(legacyPlug) {
 		t.Fatal("expected obsolete plugins/hermes-memory-nektar dir to be cleaned up")

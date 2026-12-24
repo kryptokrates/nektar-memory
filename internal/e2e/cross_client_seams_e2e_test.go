@@ -325,7 +325,7 @@ func TestCrossClientSeams_CodexClaudeObsidianHermes(t *testing.T) {
 	st, matRaw := doObsidianHTTP(http.MethodPost, "/v1/materialize", "app://obsidian.md", srv.AuthToken, map[string]any{
 		"space":   "obsidianvault",
 		"outPath": vaultDir,
-		"format":  "obsidian",
+		"format":  "md",
 		"force":   true,
 	})
 	if st != http.StatusOK {

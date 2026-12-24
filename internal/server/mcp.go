@@ -486,7 +486,7 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 		}
 		if args.Authority && !args.DryRun {
 			if clientID != "owner" && clientID != "cli" {
-				return nil, fmt.Errorf("only the human owner can pin ingested fragments as Legislative Authority")
+				return nil, fmt.Errorf("only the human owner can pin ingested fragments as Pinned Rules")
 			}
 			if recs, lErr := app.DB.ListFragments(firstNonEmptyMCP(res.Repo, sp, memengine.PersonalSpace)); lErr == nil {
 				for _, r := range recs {
@@ -657,7 +657,7 @@ func firstNonEmptyMCP(vals ...string) string {
 func registerActiveLawMCPResource(srv *mcp.Server, app *service.App) {
 	srv.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: "nektar://spaces/{space}/active-law",
-		Name:        "Space Active Law Gates",
+		Name:        "Space Rules",
 		Description: "Fragment-backed PreToolUse & LawBook rules mechanically enforced by nektar gate for a Space.",
 		MIMEType:    "application/json",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {

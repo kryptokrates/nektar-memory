@@ -257,7 +257,7 @@ func TestDeepSeekZIPReconstructsKeptUserBranchOnly(t *testing.T) {
 			{"id": 1, "parent_id": null, "role": "USER", "fragments": [{"type": "REQUEST", "content": "Remember: always run go vet before tagging releases"}]},
 			{"id": 2, "parent_id": 1, "role": "USER", "fragments": [{"type": "REQUEST", "content": "Remember: EDITED_AWAY_DEEPSEEK_BRANCH_MUST_SKIP"}]},
 			{"id": 3, "parent_id": 1, "role": "ASSISTANT", "fragments": [{"type": "RESPONSE", "content": "Remember: ASSISTANT_TEXT_MUST_NEVER_BE_IMPORTED"}]},
-			{"id": 4, "parent_id": 3, "role": "USER", "fragments": [{"type": "REQUEST", "content": "DECISION: keep Robot Judge 100% zero-CGO pure Go"}]}
+			{"id": 4, "parent_id": 3, "role": "USER", "fragments": [{"type": "REQUEST", "content": "DECISION: keep Rules engine 100% zero-CGO pure Go"}]}
 		]
 	}`
 	zr := buildInMemoryZIP(t, map[string]string{
