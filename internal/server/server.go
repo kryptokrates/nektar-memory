@@ -156,7 +156,7 @@ func (s *Server) registerSpaceAndCoreRoutes() {
 	s.mux.HandleFunc("POST /v1/verify/workspace", s.handleVerifyWorkspace)
 	s.mux.HandleFunc("POST /v1/share", s.handleShare)
 	s.mux.HandleFunc("POST /v1/share/preview", s.handleSharePreview)
-	s.mux.HandleFunc("POST /v1/adopt", s.handleAdoptProofCard)
+	s.mux.HandleFunc("POST /v1/adopt", s.handleAdoptMemoryPacket)
 	s.mux.HandleFunc("GET /v1/grace", s.handleListGraceUndo)
 	s.mux.HandleFunc("POST /v1/grace/undo", s.handleGraceUndo)
 	s.mux.HandleFunc("GET /v1/stats/impact", s.handleWorkImpactStats)

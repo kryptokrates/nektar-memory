@@ -145,7 +145,7 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 			DryRun:    args.DryRun || act == "share_preview",
 		})
 	case "adopt":
-		return app.AdoptProofCard(ctx, service.AdoptRequest{
+		return app.AdoptMemoryPacket(ctx, service.AdoptRequest{
 			Source: args.CardSource,
 			Space:  sp,
 			Branch: args.Branch,

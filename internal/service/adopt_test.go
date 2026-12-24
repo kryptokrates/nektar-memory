@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,101 +10,72 @@ import (
 	"path/filepath"
 	"testing"
 
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/kryptokrates/nektar-core/receipt"
+	"github.com/kryptokrates/nektar-core/memengine"
 )
 
-func TestAdoptReceiptJSONRequiresFullJudgeVerificationSection18(t *testing.T) {
+func TestAdoptMemoryPacketOnlyAndRejectsReceiptAndLegacy(t *testing.T) {
 	ctx := context.Background()
+	tmp := t.TempDir()
 
-	// Build a self-signed attacker .receipt.json (valid outer ECDSA signature, fabricated unverified citations).
-	attackerKey, err := ec.NewPrivateKey()
+	// 1. .receipt.json MUST be rejected fail-closed as verify-only.
+	rcptPath := filepath.Join(tmp, "verdict.receipt.json")
+	if err := os.WriteFile(rcptPath, []byte(`{"receiptToken":"nektarr1.abc","receipt":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := Open(ctx, Config{DataDir: filepath.Join(tmp, "buyer"), Network: "memory", JudgeURL: "off"})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Open buyer: %v", err)
 	}
-	rcpt := receipt.Receipt{
-		Answer:      "PROVEN: allow_admin(\"mallory\")",
-		CheckResult: "verified",
-		Timestamp:   1_766_600_000,
-		TruthNote:   receipt.TruthNote,
-		IssuerPub:   hex.EncodeToString(attackerKey.PubKey().Compressed()),
-	}
-	dig, err := receipt.ReceiptSignDigest(rcpt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := attackerKey.Sign(dig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rcpt.IssuerSig = hex.EncodeToString(sig.Serialize())
-	rcptHash, err := receipt.ReceiptHash(rcpt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rcptTok, err := receipt.ReceiptToken(rcptHash)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawReceipt, err := json.Marshal(map[string]any{
-		"receiptToken": rcptTok,
-		"receipt":      rcpt,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rcptPath := filepath.Join(t.TempDir(), "forged.receipt.json")
-	if err := os.WriteFile(rcptPath, rawReceipt, 0o600); err != nil {
-		t.Fatal(err)
+	defer func() { _ = buyer.Close() }()
+	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: rcptPath, Space: "inbox", Offline: true}); !errors.Is(err, ErrAdoptReceiptVerifyOnly) {
+		t.Fatalf("expected .receipt.json rejected with ErrAdoptReceiptVerifyOnly, got %v", err)
 	}
 
-	// 1. Standalone app with NO connected Judge verifier MUST fail closed on .receipt.json (§18).
-	standaloneApp, err := Open(ctx, Config{DataDir: t.TempDir(), Network: "memory", JudgeURL: "off"})
-	if err != nil {
-		t.Fatalf("Open standalone: %v", err)
+	// 2. Legacy nektar-bundle/json MUST be rejected fail-closed.
+	legacyPath := filepath.Join(tmp, "old.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"format":"nektar-bundle/json"}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = standaloneApp.Close() }()
-	if _, err := standaloneApp.AdoptProofCard(ctx, AdoptRequest{Source: rcptPath, Space: "work"}); !errors.Is(err, ErrAdoptInvalidProof) {
-		t.Fatalf("SECURITY FAILURE: expected self-signed .receipt.json without Judge verifier to fail with ErrAdoptInvalidProof, got %v", err)
+	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: legacyPath, Space: "inbox", Offline: true}); !errors.Is(err, ErrAdoptInvalidProof) {
+		t.Fatalf("expected legacy bundle rejected with ErrAdoptInvalidProof, got %v", err)
 	}
 
-	// 2. Mock Judge returning red verdict MUST fail closed.
-	var mockResp map[string]any
-	mockJudge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/verify/bundle" {
-			http.NotFound(w, r)
-			return
-		}
+	// 3. Valid MemoryPacket from seller adopts cleanly (offline reports UNCHECKED_OFFLINE).
+	seller, err := Open(ctx, Config{DataDir: filepath.Join(tmp, "seller"), Network: "memory", JudgeURL: "off"})
+	if err != nil {
+		t.Fatalf("Open seller: %v", err)
+	}
+	defer func() { _ = seller.Close() }()
+	if _, err := seller.Remember(ctx, "owner", memengine.RememberInput{
+		Shard: "seller/tips", Path: "tip.md", Text: "# Clean Tip\nUse WAL mode.", Public: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, pktBytes, err := seller.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{Repo: "seller/tips", Branch: "main"})
+	if err != nil {
+		t.Fatalf("ExportMemoryPacket: %v", err)
+	}
+	pktPath := filepath.Join(tmp, "tip.memory.json")
+	if err := os.WriteFile(pktPath, pktBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: pktPath, Space: "buyer/inbox", Offline: true})
+	if err != nil {
+		t.Fatalf("AdoptMemoryPacket offline failed: %v", err)
+	}
+	if res.Kind != "memory-packet" || res.FreshnessStatus != "UNCHECKED_OFFLINE" || res.HopCount != 1 {
+		t.Fatalf("unexpected adopt result: %+v", res)
+	}
+
+	// 4. Online freshness check returning SUPERSEDED MUST reject with ErrAdoptOutdated!
+	freshSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(mockResp)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "SUPERSEDED", "summary": "replaced by newer fragment"})
 	}))
-	defer mockJudge.Close()
-
-	pairedApp, err := Open(ctx, Config{DataDir: t.TempDir(), Network: "memory", JudgeURL: mockJudge.URL})
-	if err != nil {
-		t.Fatalf("Open paired: %v", err)
-	}
-	defer func() { _ = pairedApp.Close() }()
-
-	mockResp = map[string]any{"ok": false, "verdict": "red", "reason": "AuditBundle hash mismatch (tampered)"}
-	if _, err := pairedApp.AdoptProofCard(ctx, AdoptRequest{Source: rcptPath, Space: "work"}); !errors.Is(err, ErrAdoptInvalidProof) {
-		t.Fatalf("SECURITY FAILURE: expected Judge-rejected .receipt.json to fail with ErrAdoptInvalidProof, got %v", err)
-	}
-
-	// 3. Attestation-only receipt MUST fail closed (no full §18 derivation replay).
-	mockResp = map[string]any{"ok": true, "verdict": "amber", "attestationOnly": true}
-	if _, err := pairedApp.AdoptProofCard(ctx, AdoptRequest{Source: rcptPath, Space: "work"}); !errors.Is(err, ErrAdoptInvalidProof) {
-		t.Fatalf("SECURITY FAILURE: expected attestationOnly .receipt.json to fail with ErrAdoptInvalidProof, got %v", err)
-	}
-
-	// 4. Full green Judge verification MUST succeed and report Anchored=true when citationsMined > 0.
-	mockResp = map[string]any{
-		"ok":           true,
-		"verdict":      "green",
-		"verification": map[string]any{"citationsMined": 1},
-	}
-	res, err := pairedApp.AdoptProofCard(ctx, AdoptRequest{Source: rcptPath, Space: "work"})
-	if err != nil || !res.OK || !res.Anchored || res.Kind != "receipt" {
-		t.Fatalf("expected Judge-verified green .receipt.json to adopt cleanly, got res=%+v err=%v", res, err)
+	defer freshSrv.Close()
+	t.Setenv("NEKTAR_JUDGE_URL", freshSrv.URL)
+	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: pktPath, Space: "buyer/inbox2", Offline: false}); !errors.Is(err, ErrAdoptOutdated) {
+		t.Fatalf("expected SUPERSEDED MemoryPacket rejected with ErrAdoptOutdated, got %v", err)
 	}
 }

@@ -13,26 +13,26 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// cmdAdopt verifies a signed `.zip`, `.receipt.json`, or `#archive=`/`#bundle=`
-// payload 100% offline and imports the verified solution into quarantined `memory/adopted/` so local
-// coding agents can immediately reuse it.
+// cmdAdopt strictly verifies and imports a canonical MemoryPacket ("nektar-memory-packet").
+// .receipt.json files are verify-only; use `nektar verify <file>` for receipts.
 func cmdAdopt(args []string) error {
 	var g globalFlags
 	var space, branch string
-	var dryRun, asJSON bool
+	var dryRun, offline, asJSON bool
 
 	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&space, "space", "", "Target Space (auto-detected from current project folder or 'personal')")
 	fs.StringVar(&branch, "branch", "main", "Target branch")
-	fs.BoolVar(&dryRun, "dry-run", false, "Verify Proof Card offline and preview without saving")
+	fs.BoolVar(&dryRun, "dry-run", false, "Verify MemoryPacket and preview without importing")
 	fs.BoolVar(&dryRun, "preview", false, "Alias for -dry-run")
+	fs.BoolVar(&offline, "offline", false, "Skip online Overlay/SPV freshness check (reports UNCHECKED_OFFLINE)")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("usage: nektar-memory adopt [-space <space>] <archive.zip | receipt.json>")
+		return errors.New("usage: nektar-memory adopt [-space <space>] [-offline] <packet.json>")
 	}
 	source := strings.TrimSpace(fs.Arg(0))
 	cwd, _ := os.Getwd()
@@ -44,12 +44,13 @@ func cmdAdopt(args []string) error {
 	}
 	defer func() { _ = app.Close() }()
 
-	res, err := app.AdoptProofCard(ctx, service.AdoptRequest{
-		Source: source,
-		Space:  space,
-		Branch: branch,
-		CWD:    cwd,
-		DryRun: dryRun,
+	res, err := app.AdoptMemoryPacket(ctx, service.AdoptRequest{
+		Source:  source,
+		Space:   space,
+		Branch:  branch,
+		CWD:     cwd,
+		DryRun:  dryRun,
+		Offline: offline,
 	})
 	if err != nil {
 		return err
@@ -61,23 +62,25 @@ func cmdAdopt(args []string) error {
 	}
 
 	if res.DryRun {
-		fmt.Printf("✓ Proof Card Verified Offline (Preview — not saved yet)\n")
+		fmt.Printf("✓ MemoryPacket Verified (Preview — not imported yet)\n")
 	} else {
-		fmt.Printf("✓ Adopted Verified Memory — %s\n", res.Title)
+		fmt.Printf("✓ Imported MemoryPacket into %s (%d fragment(s), marked tainted for local safety)\n", res.TargetSpace, res.ImportedFrags)
 	}
-	fmt.Printf("  Space       : %s (%s)\n", res.TargetSpace, res.AdoptedPath)
-	if res.SignerPub != "" {
-		short := res.SignerPub
+	if res.OriginSignerPub != "" {
+		short := res.OriginSignerPub
 		if len(short) > 20 {
 			short = short[:20] + "…"
 		}
-		fmt.Printf("  Verified key: %s (signature & SHA-256 intact)\n", short)
+		fmt.Printf("  Origin key  : %s (from %s · %d hop(s))\n", short, res.OriginRepo, res.HopCount)
 	}
-	if res.StrippedDirectives > 0 {
-		fmt.Printf("  Quarantine  : stripped %d foreign authority directive(s)\n", res.StrippedDirectives)
+	if res.UnbundledRefs > 0 {
+		fmt.Printf("  Lineage     : %d unbundled/redacted parent ref(s) preserved as hash commitments\n", res.UnbundledRefs)
 	}
-	if !res.DryRun {
-		fmt.Printf("  Ready       : your connected agents (Claude, Cursor, Codex, OpenBot) can now recall #%d immediately.\n", res.Seq)
+	if res.FreshnessWarn != "" {
+		fmt.Printf("  Freshness   : [%s] %s\n", res.FreshnessStatus, res.FreshnessWarn)
+	} else if res.FreshnessStatus != "" {
+		fmt.Printf("  Freshness   : %s\n", res.FreshnessStatus)
 	}
+	fmt.Printf("  Note        : %s\n", res.TruthNote)
 	return nil
 }

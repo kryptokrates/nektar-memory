@@ -35,8 +35,10 @@ type ShareRequest struct {
 	HarvestSecrets  bool   `json:"harvestSecrets,omitempty"`
 	WholeSpace      bool   `json:"wholeSpace,omitempty"`
 	AllowDraft      bool   `json:"allowDraft,omitempty"`
-	AutoAnchor      bool   `json:"autoAnchor,omitempty"`
-	VerifyPortalURL string `json:"verifyPortalUrl,omitempty"`
+	AutoAnchor        bool   `json:"autoAnchor,omitempty"`
+	VerifyPortalURL   string `json:"verifyPortalUrl,omitempty"`
+	RecipientPubHex   string `json:"recipientPubHex,omitempty"`
+	PaymentCommitment string `json:"paymentCommitment,omitempty"`
 }
 
 // ErrShareDiscardedDeadEnd blocks accidental sharing of an unresolved failing attempt as if it were a verified solution.
@@ -459,7 +461,12 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		_ = cap
 	}
 
-	bundleBytes, expRes, err := a.ExportSpaceArchive(ctx, exportSpace, exportBranch, "share", false)
+	expRes, _, bundleBytes, err := a.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{
+		Repo:              exportSpace,
+		Branch:            exportBranch,
+		RecipientPubHex:   req.RecipientPubHex,
+		PaymentCommitment: req.PaymentCommitment,
+	})
 	if err != nil {
 		return nil, err
 	}

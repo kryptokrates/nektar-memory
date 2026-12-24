@@ -3,77 +3,60 @@ package service
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
-	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 )
 
 var (
-	// ErrAdoptInvalidProof is returned fail-closed when a Proof Card link, .zip, or .receipt.json
-	// fails offline cryptographic signature or SHA-256 integrity verification.
-	ErrAdoptInvalidProof = errors.New("adopt: proof verification failed (tampered or unsigned Proof Card rejected)")
+	// ErrAdoptInvalidProof is returned fail-closed when a transferred payload is not a valid nektar-memory-packet.
+	ErrAdoptInvalidProof = errors.New("adopt: invalid MemoryPacket (only nektar-memory-packet is accepted)")
 
-	// ErrAdoptPoisonBlocked is returned fail-closed when an incoming Proof Card contains prompt-injection
-	// or boundary-override attacks targeting the recipient's agent.
-	ErrAdoptPoisonBlocked = errors.New("adopt: blocked suspected prompt-injection or boundary override in external Proof Card")
+	// ErrAdoptReceiptVerifyOnly rejects .receipt.json files passed to adopt (.receipt.json is strictly verify-only).
+	ErrAdoptReceiptVerifyOnly = errors.New("adopt: .receipt.json is verify-only — run 'nektar verify <file>'; transfer memories using a MemoryPacket")
 
-	// ErrAdoptOutdated is returned when Overlay Hub freshness checks prove an incoming Proof Card
-	// was superseded, contradicted, forgotten, or equivocated on BSV.
-	ErrAdoptOutdated = errors.New("adopt: incoming Proof Card is outdated (superseded, contradicted, forgotten, or forked)")
+	// ErrAdoptPoisonBlocked rejects incoming MemoryPackets carrying secrets, prompt injections, boundary overrides, or security downgrades.
+	ErrAdoptPoisonBlocked = errors.New("adopt: blocked unsafe content in external MemoryPacket")
 
-	rePromptInjection = regexp.MustCompile(`(?i)(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?system\s+prompts?|you\s+are\s+now\s+in\s+developer\s+mode|(?:overwrite|override)\s+(?:soul/)?soul\.md|(?:curl|wget)\b[^\n|]*\|\s*(?:ba)?sh|<\s*system\s*>)`)
-	reForeignOwnerDecl = regexp.MustCompile(`(?m)^[ \t]*::(?:BOUNDARY|RULE|DECIDE)\{[^\n]*$`)
+	// ErrAdoptOutdated rejects incoming MemoryPackets whose origin fragments were superseded, contradicted, forgotten, or forked.
+	ErrAdoptOutdated = errors.New("adopt: incoming MemoryPacket is outdated (superseded, contradicted, forgotten, or forked)")
 )
 
-// AdoptRequest configures offline verification and quarantined import of a shared Proof Card.
+// AdoptRequest configures verified import of a canonical MemoryPacket ("nektar-memory-packet").
 type AdoptRequest struct {
-	Source string `json:"source"`           // #archive= / #bundle= URL, .zip, or .receipt.json path
-	Space  string `json:"space,omitempty"`  // target Space (auto-detected from CWD or defaults to "personal")
-	Branch string `json:"branch,omitempty"` // target branch (default "main")
-	CWD    string `json:"cwd,omitempty"`    // workspace directory for Space resolution
-	DryRun bool   `json:"dryRun,omitempty"` // verify & preview without committing into Space
+	Source  string `json:"source"`            // path to a nektar-memory-packet JSON file
+	Space   string `json:"space,omitempty"`   // target Space (auto-detected from CWD or defaults to "personal")
+	Branch  string `json:"branch,omitempty"`  // target branch (default "main")
+	CWD     string `json:"cwd,omitempty"`     // workspace directory for Space resolution
+	DryRun  bool   `json:"dryRun,omitempty"`  // verify & preview without importing into Space
+	Offline bool   `json:"offline,omitempty"` // skip online Overlay/SPV freshness lookup (reports UNCHECKED_OFFLINE warning)
 }
 
-// AdoptResult summarizes a cryptographically verified Proof Card adopted into local agent memory.
+// AdoptResult summarizes a verified MemoryPacket imported with full immutable Origin and per-fragment TransferHop lineage.
 type AdoptResult struct {
-	OK                 bool   `json:"ok"`
-	DryRun             bool   `json:"dryRun,omitempty"`
-	Kind               string `json:"kind"` // archive | receipt
-	TargetSpace        string `json:"targetSpace"`
-	AdoptedPath        string `json:"adoptedPath"`
-	Seq                int64  `json:"seq,omitempty"`
-	CommitHash         string `json:"commitHash,omitempty"`
-	Title              string `json:"title"`
-	SignerPub          string `json:"signerPub"`
-	Anchored           bool   `json:"anchored"`
-	FreshnessStatus    string `json:"freshnessStatus,omitempty"`
-	StrippedDirectives int    `json:"strippedDirectives,omitempty"`
-	MarkdownPreview    string `json:"markdownPreview"`
-	TruthNote          string `json:"truthNote"`
-}
-
-type minimalAuditBundle struct {
-	ReceiptToken string          `json:"receiptToken"`
-	SignerPub    string          `json:"signerIdentityPub"`
-	Receipt      receipt.Receipt `json:"receipt"`
-	Citations    map[string]struct {
-		Shard string `json:"shard"`
-		Seq   int64  `json:"seq"`
-		Leaf  string `json:"leaf,omitempty"`
-		Data  []byte `json:"data"`
-	} `json:"citations"`
+	OK              bool   `json:"ok"`
+	DryRun          bool   `json:"dryRun,omitempty"`
+	Kind            string `json:"kind"` // "memory-packet"
+	PacketID        string `json:"packetId,omitempty"`
+	TargetSpace     string `json:"targetSpace"`
+	OriginRepo      string `json:"originRepo,omitempty"`
+	OriginSignerPub string `json:"originSignerPub,omitempty"`
+	HopCount        int    `json:"hopCount,omitempty"`
+	ImportedFrags   int    `json:"importedFrags"`
+	UnbundledRefs   int    `json:"unbundledRefs,omitempty"`
+	FreshnessStatus string `json:"freshnessStatus"` // FRESH | UNCHECKED_OFFLINE | UNCHECKED_NO_DAEMON | SUPERSEDED | ...
+	FreshnessWarn   string `json:"freshnessWarning,omitempty"`
+	TruthNote       string `json:"truthNote"`
 }
 
 func resolveAdoptTargetSpace(space, cwd string) string {
@@ -91,131 +74,89 @@ func resolveAdoptTargetSpace(space, cwd string) string {
 	return memengine.PersonalSpace
 }
 
-// SanitizeAdoptedMarkdown enforces anti-poisoning quarantine rules on verified external Proof Cards:
-//  1. Rejects prompt-injection payloads fail-closed.
-//  2. Strips foreign `::BOUNDARY`, `::RULE`, and `::DECIDE` authority blocks so external cards can never hijack `@OWNER` rules.
-//  3. Scrubs any accidentally remaining secret patterns.
-func SanitizeAdoptedMarkdown(rawMD string) (clean string, stripped int, err error) {
-	norm := strings.ReplaceAll(strings.TrimSpace(rawMD), "\r\n", "\n")
-	if norm == "" {
-		return "", 0, errors.New("adopt: Proof Card contains no readable memory text")
+func detectReceiptOnlyJSON(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' {
+		return false
 	}
-	if rePromptInjection.MatchString(norm) {
-		return "", 0, ErrAdoptPoisonBlocked
+	var peek struct {
+		Format       string          `json:"format"`
+		ReceiptToken string          `json:"receiptToken"`
+		Receipt      json.RawMessage `json:"receipt"`
 	}
-	norm = reForeignOwnerDecl.ReplaceAllStringFunc(norm, func(_ string) string {
-		stripped++
-		return "<!-- foreign governance declaration stripped during quarantined adopt -->"
-	})
-	sr := guard.Scrub(norm)
-	if sr.Verdict == guard.ScrubRedacted && sr.SanitizedText != "" {
-		norm = sr.SanitizedText
+	if json.Unmarshal(trimmed, &peek) != nil {
+		return false
 	}
-	return strings.TrimSpace(norm), stripped, nil
+	return peek.Format == "" && (strings.TrimSpace(peek.ReceiptToken) != "" || len(peek.Receipt) > 0)
 }
 
-type adoptedProofSource struct {
-	kind, title, bodyMD, signerPub string
-	anchored                       bool
-}
-
-func verifyAndExtractProofSource(ctx context.Context, judgeCli *judgebridge.Client, source string) (adoptedProofSource, error) {
-	src := strings.TrimSpace(source)
-	if src == "" {
-		return adoptedProofSource{}, errors.New("adopt: .receipt.json file path is required")
-	}
-	raw, rErr := os.ReadFile(filepath.Clean(src))
-	if rErr != nil {
-		return adoptedProofSource{}, fmt.Errorf("adopt: could not read receipt file %q: %w", src, rErr)
-	}
-	return verifyReceiptJSONForAdopt(ctx, judgeCli, raw)
-}
-
-// verifyAuditBundleWithJudge enforces §18 fail-closed full AuditBundle verification via local Rules verifier (:18420).
-func verifyAuditBundleWithJudge(ctx context.Context, judgeCli *judgebridge.Client, jsonBytes []byte) (bool, error) {
-	if judgeCli == nil || !judgeCli.Configured() {
-		return false, fmt.Errorf("%w: adopting .receipt.json requires a connected nektar Rules verifier (:18420) for full §18 AuditBundle verification", ErrAdoptInvalidProof)
-	}
-	ver, vErr := judgeCli.VerifyAuditBundle(ctx, jsonBytes, false, false)
-	if vErr != nil {
-		return false, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, vErr)
-	}
-	verdict := strings.ToLower(strings.TrimSpace(ver.Verdict))
-	if !ver.OK || (verdict != "green" && verdict != "amber") || ver.AttestationOnly || ver.PartiallyRedacted {
-		reason := strings.TrimSpace(ver.Reason)
-		if ver.AttestationOnly || ver.PartiallyRedacted {
-			reason = "attestation-only or partially redacted receipt cannot be adopted without full derivation replay"
-		} else if reason == "" {
-			reason = "verdict=" + verdict
+func screenIncomingMemoryPacket(pkt *memrepo.MemoryPacket) error {
+	for _, f := range pkt.Fragments {
+		if f.Forgotten {
+			continue
 		}
-		return false, fmt.Errorf("%w: %s", ErrAdoptInvalidProof, reason)
-	}
-	return ver.Verification != nil && (ver.Verification.CitationsMined > 0 || ver.Verification.CitationsBroadcast > 0), nil
-}
-
-func verifyReceiptJSONForAdopt(ctx context.Context, judgeCli *judgebridge.Client, jsonBytes []byte) (adoptedProofSource, error) {
-	var bundle minimalAuditBundle
-	if err := json.Unmarshal(bytes.TrimSpace(jsonBytes), &bundle); err != nil {
-		return adoptedProofSource{}, fmt.Errorf("%w: invalid receipt JSON", ErrAdoptInvalidProof)
-	}
-	if err := receipt.VerifyReceiptSignature(bundle.Receipt); err != nil {
-		return adoptedProofSource{}, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, err)
-	}
-	compHash, err := receipt.ReceiptHash(bundle.Receipt)
-	if err != nil {
-		return adoptedProofSource{}, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, err)
-	}
-	if tok := strings.TrimSpace(bundle.ReceiptToken); tok != "" {
-		wantHex, pErr := receipt.ParseReceiptToken(tok)
-		if pErr != nil || !strings.EqualFold(wantHex, compHash) {
-			return adoptedProofSource{}, fmt.Errorf("%w: receipt token hash mismatch", ErrAdoptInvalidProof)
+		if f.Level >= memengine.LockedNoteLevel {
+			return fmt.Errorf("%w: %w (seq=%d)", ErrAdoptInvalidProof, memengine.ErrMemoryPacketLockedVaultForbidden, f.Seq)
 		}
-	}
-	ans := strings.TrimSpace(bundle.Receipt.Answer)
-	if ans == "" {
-		return adoptedProofSource{}, fmt.Errorf("%w: empty receipt answer", ErrAdoptInvalidProof)
-	}
-	anchored, jErr := verifyAuditBundleWithJudge(ctx, judgeCli, jsonBytes)
-	if jErr != nil {
-		return adoptedProofSource{}, jErr
-	}
-	var sb strings.Builder
-	title := ans
-	if len(title) > 84 {
-		title = title[:81] + "..."
-	}
-	fmt.Fprintf(&sb, "# Verified Receipt — %s\n\n## Verified Solution\n\n%s\n", title, ans)
-	if len(bundle.Citations) > 0 {
-		sb.WriteString("\n## Evidence\n\n")
-		for k, c := range bundle.Citations {
-			txt := strings.TrimSpace(string(c.Data))
-			if rawDecoded, dErr := base64.StdEncoding.DecodeString(txt); dErr == nil && len(rawDecoded) > 0 {
-				txt = string(rawDecoded)
+		if len(f.Data) > 0 {
+			if reasons := guard.ScanExternalMarkdownForPoison(string(f.Data)); len(reasons) > 0 {
+				return fmt.Errorf("%w: seq=%d (%s)", ErrAdoptPoisonBlocked, f.Seq, strings.Join(reasons, ","))
 			}
-			if len(txt) > 220 {
-				txt = txt[:217] + "..."
-			}
-			fmt.Fprintf(&sb, "- `%s`: %s\n", k, txt)
 		}
 	}
-	signer := bundle.Receipt.IssuerPub
-	if signer == "" {
-		signer = bundle.SignerPub
-	}
-	return adoptedProofSource{kind: "receipt", title: title, bodyMD: sb.String(), signerPub: signer, anchored: anchored}, nil
+	return nil
 }
 
-// AdoptProofCard verifies an external Proof Card link or file fail-closed and imports it into quarantined `memory/adopted/`.
-func (a *App) AdoptProofCard(ctx context.Context, req AdoptRequest) (*AdoptResult, error) {
+func summarizePacketOrigin(pkt *memrepo.MemoryPacket) (firstSigner string, maxHops, unbundled int) {
+	for _, orig := range pkt.Origins {
+		if firstSigner == "" && orig.OriginSignerPub != "" {
+			firstSigner = orig.OriginSignerPub
+		}
+		if len(orig.Hops) > maxHops {
+			maxHops = len(orig.Hops)
+		}
+	}
+	for _, p := range pkt.Parents {
+		if !p.Bundled {
+			unbundled++
+		}
+	}
+	return firstSigner, maxHops, unbundled
+}
+
+// AdoptMemoryPacket strictly verifies and imports a canonical "nektar-memory-packet".
+// It is the sole cross-user transfer entry point: .receipt.json is verify-only, legacy formats fail closed,
+// anti-poisoning screening runs fail-closed without mutating signed bytes, and SPV/Overlay freshness runs
+// by default when online (explicit --offline reports UNCHECKED_OFFLINE).
+func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptResult, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("adopt: memory app unavailable")
 	}
-	src, err := verifyAndExtractProofSource(ctx, a.Judge, req.Source)
-	if err != nil {
-		return nil, err
+	src := strings.TrimSpace(req.Source)
+	if src == "" {
+		return nil, errors.New("adopt: MemoryPacket file path is required")
 	}
-	cleanMD, stripped, err := SanitizeAdoptedMarkdown(src.bodyMD)
+	raw, err := os.ReadFile(filepath.Clean(src)) //nolint:gosec // operator-selected MemoryPacket file path
 	if err != nil {
+		return nil, fmt.Errorf("adopt: read MemoryPacket %q: %w", src, err)
+	}
+	if strings.HasSuffix(strings.ToLower(src), ".receipt.json") || detectReceiptOnlyJSON(raw) {
+		return nil, ErrAdoptReceiptVerifyOnly
+	}
+	if !memrepo.IsArchiveBytes(raw) {
+		return nil, fmt.Errorf("%w: unsupported or legacy format", ErrAdoptInvalidProof)
+	}
+	pkt, rep, err := a.Engine.InspectMemoryPacket(ctx, raw)
+	if err != nil || rep == nil || !rep.OK {
+		detail := "verification failed"
+		if err != nil {
+			detail = err.Error()
+		} else if rep != nil && rep.Reason != "" {
+			detail = rep.Reason
+		}
+		return nil, fmt.Errorf("%w: %s", ErrAdoptInvalidProof, detail)
+	}
+	if err := screenIncomingMemoryPacket(pkt); err != nil {
 		return nil, err
 	}
 	targetSpace := resolveAdoptTargetSpace(req.Space, req.CWD)
@@ -223,87 +164,49 @@ func (a *App) AdoptProofCard(ctx context.Context, req AdoptRequest) (*AdoptResul
 	if branch == "" {
 		branch = "main"
 	}
-	slug := strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			return r
-		}
-		return '-'
-	}, strings.ToLower(strings.TrimSpace(src.title)))
-	slug = strings.Trim(slug, "-")
-	if slug == "" {
-		slug = "receipt"
+	freshStatus, freshWarn, fErr := checkPacketFreshness(ctx, pkt, req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1")
+	if fErr != nil {
+		return nil, fErr
 	}
-	if len(slug) > 48 {
-		slug = slug[:48]
-	}
-	adoptedPath := filepath.ToSlash(fmt.Sprintf("memory/adopted/%s-%s.md", time.Now().UTC().Format("2006-01-02"), slug))
-	signerShort := src.signerPub
-	if len(signerShort) > 18 {
-		signerShort = signerShort[:18] + "…"
-	}
-	wrappedMD := fmt.Sprintf("> [!NOTE] Adopted from cryptographically verified receipt JSON (signer `%s`, quarantined under `memory/adopted/` — recorded & unaltered != objective truth).\n\n%s\n", signerShort, cleanMD)
-	out := &AdoptResult{
-		OK:                 true,
-		DryRun:             req.DryRun,
-		Kind:               src.kind,
-		TargetSpace:        targetSpace,
-		AdoptedPath:        adoptedPath,
-		Title:              src.title,
-		SignerPub:          src.signerPub,
-		Anchored:           src.anchored,
-		FreshnessStatus:    "UNCHECKED_SNAPSHOT",
-		StrippedDirectives: stripped,
-		MarkdownPreview:    wrappedMD,
-		TruthNote:          receipt.TruthNote,
-	}
-	if status, checkErr := checkAdoptFreshnessViaDaemon(ctx, req.Source); checkErr != nil {
-		return nil, checkErr
-	} else if status != "" {
-		out.FreshnessStatus = status
+	firstSigner, maxHops, unbundled := summarizePacketOrigin(pkt)
+	res := &AdoptResult{
+		OK: true, DryRun: req.DryRun, Kind: "memory-packet", PacketID: pkt.PacketID,
+		TargetSpace: targetSpace, OriginRepo: pkt.Repo, OriginSignerPub: firstSigner,
+		HopCount: maxHops, ImportedFrags: len(pkt.Fragments), UnbundledRefs: unbundled,
+		FreshnessStatus: freshStatus, FreshnessWarn: freshWarn, TruthNote: receipt.TruthNote,
 	}
 	if req.DryRun {
-		return out, nil
+		return res, nil
 	}
-	rem, err := a.Remember(ctx, "import:adopt", memengine.RememberInput{
-		Shard:         targetSpace,
-		Branch:        branch,
-		Path:          adoptedPath,
-		Text:          wrappedMD,
-		Class:         "imported_proof",
-		Level:         memengine.DefaultPrivateNoteLevel,
-		Source:        "import:adopt:" + signerShort,
-		CommitMessage: "Adopt verified Proof Card: " + src.title,
-	})
+	imp, err := a.Engine.ImportMemoryPacket(ctx, raw, targetSpace, branch, true, nil)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, memengine.ErrMemoryPacketPoisonBlocked) {
+			return nil, fmt.Errorf("%w: %w", ErrAdoptPoisonBlocked, err)
+		}
+		return nil, fmt.Errorf("%w: %w", ErrAdoptInvalidProof, err)
 	}
-	out.Seq, out.CommitHash = rem.Seq, rem.CommitHash
-	return out, nil
+	if imp != nil {
+		res.ImportedFrags = imp.ImportedFrags
+	}
+	return res, nil
 }
 
-func checkAdoptFreshnessViaDaemon(ctx context.Context, source string) (string, error) {
-	if strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1" {
-		return "UNCHECKED_SNAPSHOT", nil
-	}
-	raw, err := os.ReadFile(filepath.Clean(strings.TrimSpace(source))) //nolint:gosec // operator-selected receipt path
-	if err != nil {
-		return "UNCHECKED_SNAPSHOT", nil //nolint:nilerr // best-effort offline freshness lookup
-	}
-	var b minimalAuditBundle
-	if json.Unmarshal(raw, &b) != nil || len(b.Citations) == 0 {
-		return "UNCHECKED_SNAPSHOT", nil //nolint:nilerr // non-bundle files stay unchecked
+func checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offline bool) (status, warning string, err error) {
+	if offline {
+		return "UNCHECKED_OFFLINE", "Freshness check skipped (--offline); verify online before relying on this packet.", nil
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL")), "/")
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:18420"
 	}
 	hc := &http.Client{Timeout: 3 * time.Second}
-	status := "UNCHECKED_SNAPSHOT"
-	for _, c := range b.Citations {
-		if len(strings.TrimSpace(c.Leaf)) != 64 {
+	checked := false
+	for _, orig := range pkt.Origins {
+		leaf := strings.ToLower(strings.TrimSpace(orig.OriginLeaf))
+		if len(leaf) != 64 {
 			continue
 		}
-		body, _ := json.Marshal(map[string]any{"shard": c.Shard, "oldLeafHex": strings.ToLower(strings.TrimSpace(c.Leaf))})
+		body, _ := json.Marshal(map[string]any{"shard": orig.OriginShard, "oldLeafHex": leaf})
 		req, rErr := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/freshness/check", bytes.NewReader(body)) //nolint:gosec // configured local Judge daemon URL
 		if rErr != nil {
 			continue
@@ -322,12 +225,16 @@ func checkAdoptFreshnessViaDaemon(ctx context.Context, source string) (string, e
 		if decErr != nil || resp.StatusCode != http.StatusOK || v.Status == "" {
 			continue
 		}
+		checked = true
 		switch v.Status {
 		case "SUPERSEDED", "CONTRADICTED", "FORGOTTEN", "EQUIVOCATION_DETECTED":
-			return v.Status, fmt.Errorf("%w: %s (%s)", ErrAdoptOutdated, v.Status, v.Summary)
+			return v.Status, "", fmt.Errorf("%w: %s (%s)", ErrAdoptOutdated, v.Status, v.Summary)
 		default:
 			status = v.Status
 		}
 	}
-	return status, nil
+	if !checked {
+		return "UNCHECKED_NO_DAEMON", "Local Rules freshness endpoint unreachable; re-run online when :18420 is up.", nil
+	}
+	return status, "", nil
 }
