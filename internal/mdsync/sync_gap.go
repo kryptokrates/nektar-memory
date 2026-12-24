@@ -121,13 +121,13 @@ func CheckGitSyncGap(ctx context.Context, repoDir, preferredRemote string, fetch
 		rep.Status = "in_sync"
 	case rep.Ahead > 0 && rep.Behind == 0:
 		rep.Status = "local_ahead"
-		rep.Notice = fmt.Sprintf("local brain has %d unpushed commit(s) ahead of %s", rep.Ahead, ref)
+		rep.Notice = fmt.Sprintf("local memory has %d unpushed commit(s) ahead of %s", rep.Ahead, ref)
 	case rep.Ahead == 0 && rep.Behind > 0:
 		rep.Status = "remote_ahead"
 		rep.Notice = fmt.Sprintf("sync gap: remote %s has %d commit(s) not on this machine; local memory kept authoritative (v3.4 local-first)", ref, rep.Behind)
 	default:
 		rep.Status = "diverged"
-		rep.Notice = fmt.Sprintf("sync gap: local brain (+%d) and remote %s (+%d) diverged; local memory kept authoritative (never overwrite blindly)", rep.Ahead, ref, rep.Behind)
+		rep.Notice = fmt.Sprintf("sync gap: local memory (+%d) and remote %s (+%d) diverged; local memory kept authoritative (never overwrite blindly)", rep.Ahead, ref, rep.Behind)
 	}
 	return rep, nil
 }

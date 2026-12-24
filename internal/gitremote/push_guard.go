@@ -23,7 +23,7 @@ import (
 
 var (
 	// ErrPublicRemoteBlocked is returned fail-closed when a Git remote is confirmed PUBLIC on GitHub or Gitee.
-	ErrPublicRemoteBlocked = errors.New("gitremote: push to PUBLIC repository is hard-blocked to protect private brain memory")
+	ErrPublicRemoteBlocked = errors.New("gitremote: push to PUBLIC repository is hard-blocked to protect private memory")
 	// ErrUnknownRemoteVisibility is returned fail-closed when remote visibility cannot be verified and no explicit allowPush override is configured.
 	ErrUnknownRemoteVisibility = errors.New("gitremote: remote visibility is unverified (fail-closed)")
 )
@@ -433,7 +433,7 @@ func PrePushCheckRepo(
 	var toScan []blobTarget
 
 	for _, rg := range ranges {
-		// Check full tree of localSHA to see if this branch is a Brain repo.
+		// Check full tree of localSHA to see if this branch is a Memory repo.
 		treeOut, err := SafeGitCommand(ctx, repoDir, "ls-tree", "-r", "--name-only", rg.localSHA).Output()
 		if err != nil {
 			continue
@@ -516,7 +516,7 @@ func PrePushCheckRepo(
 	}, nil
 }
 
-// InstallPrePushGuardHook installs a POSIX `.git/hooks/pre-push` script running `nektar-memory brain pre-push-check`.
+// InstallPrePushGuardHook installs a POSIX `.git/hooks/pre-push` script running `nektar-memory pre-push-check`.
 func InstallPrePushGuardHook(repoDir, binaryPath string) (string, error) {
 	if strings.TrimSpace(repoDir) == "" {
 		repoDir = "."

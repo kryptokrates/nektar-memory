@@ -1,5 +1,5 @@
 // integrations/openclaw/index.mjs — native OpenClaw `plugins.slots.memory`
-// plugin for nektar Brain (:18422) & Rules (:18420).
+// plugin for nektar Memory (:18422) & Rules (:18420).
 // Zero external runtime dependencies; enforces loopback-only daemon endpoints.
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -100,7 +100,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_recall',
     path: '/v1/recall',
-    description: 'Recall verified Public and Working Memory notes from the local Nektar Brain (Locked Vault secrets stay hidden).',
+    description: 'Recall verified Public and Working Memory notes from the local Nektar Memory (Locked Vault secrets stay hidden).',
     parameters: {
       type: 'object',
       properties: {
@@ -113,7 +113,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_remember',
     path: '/v1/remember',
-    description: 'Save a verified Markdown note into the local Nektar Brain (private Working Memory by default).',
+    description: 'Save a verified Markdown note into the local Nektar Memory (private Working Memory by default).',
     parameters: {
       type: 'object',
       properties: {
@@ -187,4 +187,4 @@ export function register(api) {
   }
 }
 
-export default { id: 'nektar-memory', name: 'Nektar Brain', register }
+export default { id: 'nektar-memory', name: 'Nektar Memory', register }

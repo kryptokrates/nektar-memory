@@ -1,4 +1,4 @@
-// Package todos keeps a shared, Brain-native todo list: your own checkbox lines in each Space's
+// Package todos keeps a shared, Memory-native todo list: your own checkbox lines in each Space's
 // todos.md plus the `next:` items agents write in signed ::PROGRESS handoffs (never edited in place).
 package todos
 
@@ -22,7 +22,7 @@ const (
 	fileHeader     = "# Todos\n\n"
 )
 
-// Store is the minimal Brain file access the todo list needs.
+// Store is the minimal Memory file access the todo list needs.
 type Store interface {
 	Spaces(ctx context.Context) ([]string, error)
 	ReadFile(ctx context.Context, space, path string) (string, bool)

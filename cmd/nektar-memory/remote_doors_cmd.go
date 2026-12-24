@@ -361,7 +361,7 @@ func cmdDoorsUnlock(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("doors unlock", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	space := fs.String("space", "brain", "Brain Space containing handoff/CURRENT.md")
+	space := fs.String("space", "brain", "Memory Space containing handoff/CURRENT.md")
 	branch := fs.String("branch", "main", "Space branch")
 	vault := fs.String("vault", "brain", "Target bsecret vault name")
 	name := fs.String("name", "", "Door secret name (or positional argument)")
@@ -410,7 +410,7 @@ func cmdDoorsOTP(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("doors otp", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	space := fs.String("space", "brain", "Brain Space")
+	space := fs.String("space", "brain", "Memory Space")
 	vault := fs.String("vault", "brain", "Target bsecret vault name")
 	name := fs.String("name", "", "Top Door identifier")
 	minutes := fs.Int("minutes", 15, "Single-use OTP validity window in minutes")

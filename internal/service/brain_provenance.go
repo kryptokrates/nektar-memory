@@ -448,7 +448,7 @@ func (a *App) CloseAndArchiveHandoff(ctx context.Context, space, branch, slug, n
 	}, nil
 }
 
-// ImportQuarantinedBrain imports an external Markdown file or directory under strict quarantine:
+// ImportQuarantinedMemory imports an external Markdown file or directory under strict quarantine:
 // foreign signatures are stripped, `::BOUNDARY` blocks become tentative `::FACT` advice, and output
 // lands exclusively under `memory/imports/<source>-<date>.md` (never touching `soul/soul.md`).
 func (a *App) ImportQuarantinedBrain(ctx context.Context, srcPath, sourceName, space, branch string) (*ilang.ImportQuarantineResult, error) {

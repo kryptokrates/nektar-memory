@@ -24,7 +24,7 @@ import (
 
 func cmdBrain(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nektar-memory brain <init|check|consolidate|boot|paste|handoff|sign-handoff|handoff-close|confirm-exclude|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
+		return errors.New("usage: nektar-memory <init|check|consolidate|boot|paste|handoff|sign-handoff|handoff-close|confirm-exclude|turn-sync|import|remote-check|pre-push-check|export-git|import-git> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -70,7 +70,7 @@ func cmdBrainInit(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("brain init", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	dir := fs.String("dir", ".", "Target directory for Mem-Forever compatible brain")
+	dir := fs.String("dir", ".", "Target directory for Mem-Forever compatible memory")
 	space := fs.String("space", "", "Space name (derived from folder if empty)")
 	branch := fs.String("branch", "main", "Branch name")
 	owner := fs.String("owner", "", "Owner display name for soul/soul.md")
@@ -98,7 +98,7 @@ func cmdBrainCheck(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("brain check", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	dir := fs.String("dir", ".", "Brain directory to validate offline")
+	dir := fs.String("dir", ".", "Memory directory to validate offline")
 	space := fs.String("space", "", "Optional Space/vault name to include bsecret:// doors in constant-edge check")
 	strict := fs.Bool("strict", false, "Fail on 30d/90d non-owner decay, broken constant edges, or expired stale_after files")
 	syncGap := fs.Bool("sync-gap", false, "Run non-destructive v3.4 local-first remote cross-check (git fetch, never pull)")
@@ -145,7 +145,7 @@ func cmdBrainConsolidate(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("brain consolidate", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	dir := fs.String("dir", "", "Local Markdown brain folder to audit offline (omit to audit -space in SQLite)")
+	dir := fs.String("dir", "", "Local Markdown memory folder to audit offline (omit to audit -space in SQLite)")
 	space := fs.String("space", "", "Space name to audit (defaults to 'personal' when -dir is omitted)")
 	branch := fs.String("branch", "main", "Branch name when auditing a Space")
 	threshold := fs.Float64("threshold", ilang.DefaultConsolidateThreshold, "Duplicate similarity threshold (0..1)")
@@ -182,7 +182,7 @@ func cmdBrainPaste(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("brain paste", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	dir := fs.String("dir", "", "Optional local brain directory containing handoff/CURRENT.md")
+	dir := fs.String("dir", "", "Optional local memory directory containing handoff/CURRENT.md")
 	space := fs.String("space", "", "Space name (derived from -dir if omitted)")
 	branch := fs.String("branch", "main", "Branch name")
 	lang := fs.String("lang", "auto", "Grammar card language: auto | en | zh")
@@ -385,7 +385,7 @@ func cmdBrainTurnSync(args []string) error {
 	var g globalFlags
 	fs := flag.NewFlagSet("brain turn-sync", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	dir := fs.String("dir", "", "Optional local brain directory (appends verbatim turn to log/YYYY-MM-DD.md)")
+	dir := fs.String("dir", "", "Optional local memory directory (appends verbatim turn to log/YYYY-MM-DD.md)")
 	space := fs.String("space", "", "Target Space name (derived from -dir if omitted)")
 	branch := fs.String("branch", "main", "Branch name")
 	role := fs.String("role", "owner", "Speaker role: owner | agent")
@@ -591,7 +591,7 @@ func cmdBrainImportGit(args []string) error {
 
 func cmdBrainRemoteCheck(args []string) error {
 	fs := flag.NewFlagSet("brain remote-check", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	dir := fs.String("dir", ".", "Local Git memory repository directory")
 	remote := fs.String("remote", "origin", "Git remote name")
 	remoteURL := fs.String("url", "", "Optional explicit remote URL")
 	if err := fs.Parse(args); err != nil {
@@ -606,7 +606,7 @@ func cmdBrainRemoteCheck(args []string) error {
 
 func cmdBrainPrePushCheck(args []string) error {
 	fs := flag.NewFlagSet("brain pre-push-check", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	dir := fs.String("dir", ".", "Local Git memory repository directory")
 	remote := fs.String("remote", "origin", "Git remote name")
 	remoteURL := fs.String("url", "", "Optional explicit remote URL")
 	if err := fs.Parse(args); err != nil {
@@ -625,7 +625,7 @@ func cmdBrainPrePushCheck(args []string) error {
 
 func cmdBrainInstallPushGuard(args []string) error {
 	fs := flag.NewFlagSet("brain install-push-guard", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "Local Git brain repository directory")
+	dir := fs.String("dir", ".", "Local Git memory repository directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

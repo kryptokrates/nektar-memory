@@ -11,7 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 )
 
-// Canonical Mem-Forever compatible brain file paths (relative POSIX paths inside a Space/repo).
+// Canonical Mem-Forever compatible memory file paths (relative POSIX paths inside a Space/repo).
 const (
 	BrainEntryPath   = "BRAIN.md"
 	BrainHandoffPath = "handoff/CURRENT.md"
@@ -20,7 +20,7 @@ const (
 	BrainIndexPath   = "memory/MEMORY.md"
 )
 
-// BrainInitOptions configures scaffolding a Mem-Forever compatible brain directory.
+// BrainInitOptions configures scaffolding a Mem-Forever compatible memory directory.
 type BrainInitOptions struct {
 	OwnerName string
 	AgentName string
@@ -90,7 +90,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 ::MEMORY{layout:mem-forever-compatible|encryption:clka-v3-l80|proof:nektar-bsv}
 ::RULE{read_first:BRAIN.md,handoff/CURRENT.md,soul/soul.md,memory/MEMORY.md|local_first:local_clone_and_store_are_authoritative_report_remote_deltas_as_sync_gap|no_second_copy:never_store_code_paths_or_live_state_HEAD_holds|secrets:wrap_in_LOCK_callout_never_plaintext}
 
-# %s Brain
+# %s Memory
 
 - **Handoff:** [handoff/CURRENT.md](handoff/CURRENT.md)
 - **Owner Profile:** [soul/soul.md](soul/soul.md)
@@ -102,7 +102,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 `, proj, today, proj),
 		BrainHandoffPath: fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Project: %s\n- Status: Ready for multi-agent handoff with verifiable receipts.\n", initProg, proj),
 		BrainSoulPath:    fmt.Sprintf("# Owner Soul\n\n- Owner: %s\n- Principle: Human sets direction; AI executes within deterministic Nektar rules.\n", owner),
-		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar Brain & Rules.\n", agent),
+		BrainAgentPath:   fmt.Sprintf("# Agent Working Contract\n\n- Agent: %s\n- Protocol: Offline MIT iLang v5.0 + Nektar Memory & Rules.\n", agent),
 		BrainIndexPath:   "# Memory Index\n\nOne file per durable topic under `memory/`. Keep this index compact (~1 line per memory).\n",
 		".gitignore":     "__pycache__/\n*.pyc\n*.tmp\n.nektar-local/\nenv/otp.json\n",
 		"log/.gitkeep":   "",
@@ -124,7 +124,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 	return rep, nil
 }
 
-// BrainCheckReport reports offline integrity & validation checks on a Mem-Forever compatible brain folder.
+// BrainCheckReport reports offline integrity & validation checks on a Mem-Forever compatible memory folder.
 type BrainCheckReport struct {
 	OK             bool                    `json:"ok"`
 	RootDir        string                  `json:"rootDir"`

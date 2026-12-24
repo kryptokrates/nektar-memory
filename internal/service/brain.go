@@ -23,7 +23,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 )
 
-// BrainSyncResult reports scaffolding + fragment-first ingest of a Mem-Forever compatible brain directory.
+// BrainSyncResult reports scaffolding + fragment-first ingest of a Mem-Forever compatible memory directory.
 type BrainSyncResult struct {
 	Space  string                   `json:"space"`
 	Init   *mdsync.BrainInitReport  `json:"init,omitempty"`
@@ -57,7 +57,7 @@ type HandoffCommitResult struct {
 	Review        *mdsync.HandoffReviewResult `json:"review"`
 }
 
-// InitAndSyncBrain scaffolds a Mem-Forever compatible brain folder and immediately ingests it into
+// InitAndSyncMemory scaffolds a Mem-Forever compatible memory folder and immediately ingests it into
 // ordered memory fragments (sealing any > [!LOCK] / [LOCK] blocks at CLKA Level 80 without mutating source files).
 func (a *App) InitAndSyncBrain(ctx context.Context, rootDir, space, branch string, opts mdsync.BrainInitOptions) (*BrainSyncResult, error) {
 	initRep, err := mdsync.InitBrainDir(rootDir, opts)
@@ -88,7 +88,7 @@ func (a *App) InitAndSyncBrain(ctx context.Context, rootDir, space, branch strin
 	}, nil
 }
 
-// ImportGitBrain imports an existing Mem-Forever directory into a nektar-memory Space (sealing [!LOCK] blocks at L80).
+// ImportGitMemory imports an existing Mem-Forever directory into a nektar-memory Space (sealing [!LOCK] blocks at L80).
 func (a *App) ImportGitBrain(ctx context.Context, brainDir, space, branch string) (*BrainSyncResult, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
@@ -110,7 +110,7 @@ func (a *App) ImportGitBrain(ctx context.Context, brainDir, space, branch string
 	}, nil
 }
 
-// ExportGitBrain exports a nektar-memory Space as a standard pure-Go Git repository (zero git binary needed)
+// ExportGitMemory exports a nektar-memory Space as a standard pure-Go Git repository (zero git binary needed)
 // preserving Mem-Forever paths while keeping CLKA L80 Locked secrets redacted when includePrivate is false.
 func (a *App) ExportGitBrain(ctx context.Context, space, branch, targetDir, actor string, includePrivate bool) (*memrepo.GitExportResult, error) {
 	if strings.TrimSpace(targetDir) == "" {

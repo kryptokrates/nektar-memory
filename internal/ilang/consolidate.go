@@ -301,7 +301,7 @@ func jaccardUint64(a, b map[uint64]struct{}) float64 {
 	return math.Round((float64(inter)/float64(union))*1000) / 1000
 }
 
-// ConsolidateBrain executes a 100% deterministic, zero-LLM consolidation audit over Markdown files:
+// ConsolidateMemory executes a 100% deterministic, zero-LLM consolidation audit over Markdown files:
 // 1. Exact & near-duplicate note clustering (64-bit SimHash + 3-gram Jaccard).
 // 2. Conflicting active ::FACT / ::DECIDE / ::STATE values for identical keys.
 // 3. Unresolved [[WikiLink]] targets.

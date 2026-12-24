@@ -16,7 +16,7 @@ import (
 
 func cmdBrainPack(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Println("Usage: nektar-memory brain-pack <keyring|rotate-epoch|export|verify|import> [flags]")
+		fmt.Println("Usage: nektar-memory-pack <keyring|rotate-epoch|export|verify|import> [flags]")
 		return nil
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
@@ -29,7 +29,7 @@ func cmdBrainPack(args []string) error {
 	minEpoch := fs.Uint64("min-epoch", 0, "Minimum GGM epoch")
 	maxEpoch := fs.Uint64("max-epoch", 0, "Maximum GGM epoch")
 	krPath := fs.String("keyring", "", "Path to scoped KeyRing JSON file")
-	zipPath := fs.String("file", "", "Path to scoped Brain handoff archive")
+	zipPath := fs.String("file", "", "Path to scoped Memory handoff archive")
 	outPath := fs.String("out", "", "Output file path")
 	issuerPub := fs.String("issuer-pub", "", "Expected issuer compressed pubkey hex")
 	if err := fs.Parse(args[1:]); err != nil {

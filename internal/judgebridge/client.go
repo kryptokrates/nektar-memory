@@ -64,7 +64,7 @@ type SyncFactsRequest struct {
 	Anchor     bool                      `json:"anchor,omitempty"`
 }
 
-// SyncVerifiedILangRequest sends raw Working Brain iLang/Markdown text + OwnerPubHex to the Rules'
+// SyncVerifiedILangRequest sends raw Working Memory iLang/Markdown text + OwnerPubHex to the Rules'
 // zero-trust POST /v1/lawbook/{shard}/sync-ilang endpoint so the Judge itself verifies BRC-100 ECDSA signatures
 // on every L0 ::BOUNDARY / ::EXCLUDE / ::RULE block (Trap 3 — never pre-verified over HTTP).
 type SyncVerifiedILangRequest struct {
@@ -420,7 +420,7 @@ func (c *Client) SyncFacts(ctx context.Context, req SyncFactsRequest) (*SyncFact
 	return &res, nil
 }
 
-// SyncVerifiedILang sends raw Working Brain iLang declarations + OwnerPubHex to nektar's
+// SyncVerifiedILang sends raw Working Memory iLang declarations + OwnerPubHex to nektar's
 // POST /v1/lawbook/{shard}/sync-ilang so the Rules verifies BRC-100 ECDSA signatures directly (Trap 3).
 func (c *Client) SyncVerifiedILang(ctx context.Context, req SyncVerifiedILangRequest) (*SyncFactsResult, error) {
 	sh := strings.TrimSpace(req.Shard)

@@ -499,7 +499,7 @@ func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverr
 	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
 }
 
-// SyncMarkdownFactsToJudgeExt accepts an optional Working Brain space name so virtual Space files
+// SyncMarkdownFactsToJudgeExt accepts an optional Working Memory space name so virtual Space files
 // (such as "soul/soul.md" or "memory/policy.md") can be compiled and synced without a local disk checkout.
 func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	if a.Judge == nil || !a.Judge.Configured() {

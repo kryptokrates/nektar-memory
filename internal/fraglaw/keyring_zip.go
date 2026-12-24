@@ -36,7 +36,7 @@ const (
 )
 
 var (
-	ErrLockedVaultKeyRingForbidden = errors.New("service: Locked Vault secrets (wire >= 80) can never be included in a scoped handoff KeyRing or Brain-Pack .zip")
+	ErrLockedVaultKeyRingForbidden = errors.New("service: Locked Vault secrets (wire >= 80) can never be included in a scoped handoff KeyRing or Memory-Pack .zip")
 	reNoteSlugSafe                 = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 	reJudgeShardSafe               = regexp.MustCompile(`[^a-z0-9_-]+`)
 )

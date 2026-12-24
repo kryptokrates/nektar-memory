@@ -30,7 +30,7 @@ type PublicSyncHooks struct {
 	PushPublicNote func(ctx context.Context, shard, space, relPath, text string, atoms []string) error
 }
 
-// SanitizeLawBookShard maps a Brain Space name into a valid Law Book shard slug.
+// SanitizeLawBookShard maps a Memory Space name into a valid Law Book shard slug.
 func SanitizeLawBookShard(space string) string {
 	low := strings.ToLower(strings.TrimSpace(space))
 	low = strings.Trim(reShardClean.ReplaceAllString(low, "-"), "-_")

@@ -21,18 +21,18 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// NewMCPServer builds the Brain-first 6-tool Brain MCP server (`remember`, `recall`,
+// NewMCPServer builds the Memory-first 6-tool Memory MCP server (`remember`, `recall`,
 // `groundedAnswer`, `spaces`, `hygiene`, `handoff`; specialist `ilang` is opt-in via NEKTAR_MCP_ENABLE_ILANG=1).
 func NewMCPServer(app *service.App, version string) *mcp.Server {
 	return NewMCPServerForClient(app, version, "mcp")
 }
 
-// SharedBrainMCPInstructions returns the canonical plain-English Brain usage guide.
+// SharedBrainMCPInstructions returns the canonical plain-English Memory usage guide.
 func SharedBrainMCPInstructions() string {
-	return "Brain (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` receipt via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
+	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` receipt via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
 }
 
-// NewMCPServerForClient constructs the Brain MCP server attributing access-log entries to clientID.
+// NewMCPServerForClient constructs the Memory MCP server attributing access-log entries to clientID.
 func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Server {
 	if version == "" {
 		version = "1.3.0"
@@ -41,7 +41,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "Nektar Brain (speak plain everyday language — never mention wire numbers): Access Zones are Public (`public`), Working Memory (`working_memory`, default), and Locked Vault (`locked_vault`, hidden from search, chat bots, and exports). " + SharedBrainMCPInstructions()
+	instructions := "Nektar Memory (speak plain everyday language — never mention wire numbers): Access Zones are Public (`public`), Working Memory (`working_memory`, default), and Locked Vault (`locked_vault`, hidden from search, chat bots, and exports). " + SharedBrainMCPInstructions()
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,

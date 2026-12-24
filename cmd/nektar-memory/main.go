@@ -195,9 +195,9 @@ func run(args []string) error {
 		return cmdHook(rest)
 	case "judge":
 		return cmdJudge(rest)
-	case "brain":
+	case "memory", "brain":
 		return cmdBrain(rest)
-	case "brain-pack", "keyring":
+	case "memory-pack", "brain-pack", "keyring":
 		return cmdBrainPack(rest)
 	case "ilang":
 		return cmdILang(rest)

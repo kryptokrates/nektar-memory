@@ -12,7 +12,7 @@ import (
 const kvDockClientSpaceGrants = "dock:client_space_grants:v1"
 
 // ClientSpaceGrant restricts one docked AI client (e.g. "claude-code", "cursor", "hermes")
-// to an explicit allowlist of Brain Spaces. An absent or empty Spaces slice means all
+// to an explicit allowlist of Memory Spaces. An absent or empty Spaces slice means all
 // non-paused working Spaces remain accessible (default behavior).
 type ClientSpaceGrant struct {
 	ClientID  string   `json:"clientId"`

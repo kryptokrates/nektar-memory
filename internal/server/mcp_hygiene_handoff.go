@@ -502,7 +502,7 @@ func compactHandoffToolSchema() map[string]any {
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
 			"minEpoch":             map[string]any{"type": "integer"},
 			"maxEpoch":             map[string]any{"type": "integer"},
-			"zipBase64":            map[string]any{"type": "string", "description": "Base64 Brain-Pack .zip (for import_zip)"},
+			"zipBase64":            map[string]any{"type": "string", "description": "Base64 Memory-Pack .zip (for import_zip)"},
 			"dryRun":               map[string]any{"type": "boolean"},
 		},
 	}

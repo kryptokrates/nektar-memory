@@ -1,11 +1,11 @@
 # nektar-memory
 
-**One shared, drift-free Brain for your AI agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
+**One shared, drift-free Memory for your AI agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
 
 Works quietly behind **Claude Code, Cursor, Codex, Gemini**, zero-plugin **Obsidian**, and 24/7 assistants (**Hermes, OpenClaw**) so all your agents share one encrypted local memory — never isolated text files that drift or leak secrets.  
 No cloud database. No account. No wallet required.
 
-> **Want the full Brain + Rules in one installer?**  
+> **Want the full Memory + Rules in one installer?**  
 > Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (it includes `nektar-memory` automatically; creators can also opt into BSV Live Oracles & Community Pools later). Use this repo directly if you only want the lightweight memory engine.
 
 <p align="center">

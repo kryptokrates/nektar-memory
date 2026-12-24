@@ -270,7 +270,7 @@ func printUsage() {
 	fmt.Println(`nektar-memory — Every important agent task automatically becomes a verifiable, reusable memory.
 
 Usage:
-  nektar-memory              Show live brain pulse (connected agents, saves, reuse impact)
+  nektar-memory              Show live memory pulse (connected agents, saves, reuse impact)
   nektar-memory <command> [flags]
 
 Everyday Commands:
@@ -298,7 +298,7 @@ Advanced & Plumbing Commands:
   recall         Targeted Space/branch/time-travel search (-at commit, -graph, -sessions)
   sessions       Inspect or manage captured coding-session logs: list | search | show | promote | forget
   materialize    Reconstruct read-only .md, .txt, llms.txt, or wikilink-preset views from fragments (-at commit, -unseal)
-  brain          Structured Markdown brains: init | check | consolidate | boot | paste | handoff | sign-handoff | install-push-guard
+  brain          Structured Markdown memories: init | check | consolidate | boot | paste | handoff | sign-handoff | install-push-guard
   doors          Encrypted Secret Doors: harvest | add | unlock | otp | verify | status | enroll-device | revoke-device
   dock           Inspect or target specific AI clients (21 supported clients)
   repo           Git-DAG Spaces: list | log | diff | branch | merge | anchor | export | markdown
