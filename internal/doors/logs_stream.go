@@ -163,7 +163,7 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 		return nil, fmt.Errorf("doors: serialize blogs provenance: %w", pErr)
 	}
 	hdp := core.ComputeHDPV2(metaRaw, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: metaRaw, Ciphertext: ciphertext, Provenance: prov, HDP: hdp})
+	leaf := core.ComputeLeaf(core.Fragment{Data: metaRaw, Ciphertext: ciphertext, Provenance: prov, HDP: hdp, RecordClass: core.RecordClassFragment, Level: 80})
 	if _, _, err := db.AppendFragment(store.FragmentRecord{
 		Shard: BlogsLogShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
 		Data: metaRaw, Ciphertext: ciphertext, Provenance: provBytes, Level: 80, Class: "blogs-batch",

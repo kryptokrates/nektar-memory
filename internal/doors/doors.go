@@ -316,7 +316,7 @@ func (m *Manager) saveHall(st *HallState) error {
 		return pErr
 	}
 	hdp := core.ComputeHDPV2(b, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: b, Provenance: prov, HDP: hdp})
+	leaf := core.ComputeLeaf(core.Fragment{Data: b, Provenance: prov, HDP: hdp, RecordClass: core.RecordClassFragment, Level: 0})
 	_, _, err = m.db.AppendFragment(store.FragmentRecord{
 		Shard: doorsHallShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
 		Data: b, Provenance: provBytes, Level: 0, Class: "doors-hall",

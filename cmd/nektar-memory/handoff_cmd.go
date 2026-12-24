@@ -107,7 +107,7 @@ func appendHandoffDispatchFrag(ctx context.Context, app *service.App, rec handof
 		return pErr
 	}
 	hdp := core.ComputeHDPV2(raw, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp})
+	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp, RecordClass: core.RecordClassFragment, Level: memengine.DefaultPrivateNoteLevel})
 	_, _, err = app.DB.AppendFragment(store.FragmentRecord{Shard: handoffDispatchShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf), Data: raw, Provenance: provBytes, Level: memengine.DefaultPrivateNoteLevel, Class: handoffDispatchClass, RecordClass: core.RecordClassFragment, CreatedAt: now, BatchN: -1, LeafIndex: -1})
 	return err
 }

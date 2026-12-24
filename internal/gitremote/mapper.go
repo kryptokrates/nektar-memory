@@ -297,7 +297,7 @@ func appendGitRemoteTombstone(ctx context.Context, app *service.App, space, bran
 		return pErr
 	}
 	hdp := core.ComputeHDPV2(raw, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp})
+	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp, RecordClass: core.RecordClassFragment, Level: memengine.DefaultPrivateNoteLevel})
 	_, _, err = app.DB.AppendFragment(store.FragmentRecord{
 		Shard:       gitRemoteTombstoneShard,
 		HDP:         core.ToHex(hdp),
