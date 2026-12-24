@@ -159,15 +159,32 @@ func TestRealGitPushAndClone_MemForeverNoHooks_FailClosedLedgerEnv(t *testing.T)
 		t.Fatalf("expected RFC-007 mapping telemetry on push stderr, got:\n%s", outPush)
 	}
 
-	// Verify blogs batch was persisted in SQLite!
+	// Verify blogs batch was committed as an immutable Locked Vault fragment in __logs__ (zero mutable KV blobs!).
 	db, err := store.Open(filepath.Join(dataDir, "nektar-memory.sqlite"))
 	if err != nil {
 		t.Fatalf("reopen sqlite: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	streamKey := "blogs_batch:" + bstack.NormalizeBlogsStream("nektar_my-brain") + ":1"
-	if rawBatch, ok, _ := db.GetKV(streamKey); !ok || !strings.Contains(rawBatch, "intervalRoot") {
-		t.Fatalf("expected persisted RFC 6962 blogs batch #1 in sqlite (%s), got ok=%v raw=%s", streamKey, ok, rawBatch)
+	streamName := bstack.NormalizeBlogsStream("nektar_my-brain")
+	if _, legacyOK, _ := db.GetKV("blogs_batch:" + streamName + ":1"); legacyOK {
+		t.Fatal("legacy mutable blogs_batch KV entry must not be written")
+	}
+	if _, legacyOK, _ := db.GetKV("blogs_stream:" + streamName); legacyOK {
+		t.Fatal("legacy mutable blogs_stream KV entry must not be written")
+	}
+	logFrags, err := db.ListFragments("__access__")
+	if err != nil || len(logFrags) == 0 {
+		t.Fatalf("expected committed RFC 6962 blogs fragment in __access__, got %d (err=%v)", len(logFrags), err)
+	}
+	foundBatch := false
+	for _, f := range logFrags {
+		if f.Level == 80 && f.Class == "blogs-batch" && strings.Contains(string(f.Data), streamName) && strings.Contains(string(f.Data), "intervalRoot") {
+			foundBatch = true
+			break
+		}
+	}
+	if !foundBatch {
+		t.Fatalf("expected Level-80 blogs-batch fragment for %q with intervalRoot in __access__", streamName)
 	}
 
 	// 5. REAL `git clone nektar://my-brain <cloneDir>` -> restores readable brain with ZERO L80 leakage!
