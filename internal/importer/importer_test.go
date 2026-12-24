@@ -176,7 +176,7 @@ func TestDeepSeekZIPReconstructsKeptUserBranchOnly(t *testing.T) {
 		]
 	}`
 	zr := buildInMemoryZIP(t, map[string]string{
-		"manifest.json":             `{"export_format_version": 3}`,
+		"manifest.json":              `{"export_format_version": 3}`,
 		"chat_sessions/sess-42.json": sessionJSON,
 	})
 	fmtKind, err := SniffZIPFormat(zr)

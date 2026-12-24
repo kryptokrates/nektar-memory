@@ -47,14 +47,14 @@ type SessionBootPacket struct {
 
 // HandoffCommitResult reports deterministic review, commit, and verifiable receipt stamping of handoff/CURRENT.md.
 type HandoffCommitResult struct {
-	Space         string                      `json:"space"`
-	Branch        string                      `json:"branch"`
-	Committed     bool                        `json:"committed"`
-	Seq           int64                       `json:"seq,omitempty"`
-	CommitHash    string                      `json:"commitHash,omitempty"`
-	ReceiptToken  string                      `json:"receiptToken,omitempty"`
-	ReceiptCallout string                     `json:"receiptCallout,omitempty"`
-	Review        *mdsync.HandoffReviewResult `json:"review"`
+	Space          string                      `json:"space"`
+	Branch         string                      `json:"branch"`
+	Committed      bool                        `json:"committed"`
+	Seq            int64                       `json:"seq,omitempty"`
+	CommitHash     string                      `json:"commitHash,omitempty"`
+	ReceiptToken   string                      `json:"receiptToken,omitempty"`
+	ReceiptCallout string                      `json:"receiptCallout,omitempty"`
+	Review         *mdsync.HandoffReviewResult `json:"review"`
 }
 
 // InitAndSyncMemory scaffolds a Mem-Forever compatible memory folder and immediately ingests it into

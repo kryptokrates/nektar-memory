@@ -9,9 +9,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/kryptokrates/nektar-memory/internal/extract"
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	verifycore "github.com/kryptokrates/nektar-core/archive"
+	memory "github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/extract"
 )
 
 func safeZIPBaseName(entryName string) (string, bool) {

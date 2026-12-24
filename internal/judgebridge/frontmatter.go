@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/ilangcore"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
+	"gopkg.in/yaml.v3"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // ExtractedMarkdownFacts holds structured Rules facts AND compiled iLang v5.0 assertions/boundaries/rules
@@ -16,19 +16,19 @@ import (
 // ```nektar-facts blocks, and canonical iLang declarations (`::FACT`, `::STATE`, `::DECIDE`, `::BOUNDARY`,
 // `::EXCLUDE`, `::RULE`, `[VERB:...] => [...]`).
 type ExtractedMarkdownFacts struct {
-	Shard            string                    `json:"shard,omitempty"`
-	Domain           string                    `json:"domain,omitempty"`
-	Tier             int                       `json:"tier,omitempty"`
-	Atoms            []string                  `json:"atoms,omitempty"`
-	GroundAtomsL0    []string                  `json:"groundAtomsL0,omitempty"`
-	Assertions       []core.CanonicalAssertion `json:"assertions,omitempty"`
-	LawBookRulesL0   []string                  `json:"lawBookRulesL0,omitempty"`
-	LawBookRulesTier []string                  `json:"lawBookRulesTier,omitempty"`
-	PolicyDAGRules   []string                  `json:"policyDagRules,omitempty"`
-	ILangMode        string                    `json:"ilangMode,omitempty"`
-	ILangRestrictive bool                      `json:"ilangRestrictive,omitempty"`
-	ILangJudgeBlock  string                    `json:"ilangJudgeBlock,omitempty"`
-	Progress         *ilang.ProgressEntry      `json:"progress,omitempty"`
+	Shard            string                        `json:"shard,omitempty"`
+	Domain           string                        `json:"domain,omitempty"`
+	Tier             int                           `json:"tier,omitempty"`
+	Atoms            []string                      `json:"atoms,omitempty"`
+	GroundAtomsL0    []string                      `json:"groundAtomsL0,omitempty"`
+	Assertions       []protocol.CanonicalAssertion `json:"assertions,omitempty"`
+	LawBookRulesL0   []string                      `json:"lawBookRulesL0,omitempty"`
+	LawBookRulesTier []string                      `json:"lawBookRulesTier,omitempty"`
+	PolicyDAGRules   []string                      `json:"policyDagRules,omitempty"`
+	ILangMode        string                        `json:"ilangMode,omitempty"`
+	ILangRestrictive bool                          `json:"ilangRestrictive,omitempty"`
+	ILangJudgeBlock  string                        `json:"ilangJudgeBlock,omitempty"`
+	Progress         *ilang.ProgressEntry          `json:"progress,omitempty"`
 }
 
 type frontmatterMeta struct {

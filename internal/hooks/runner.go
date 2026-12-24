@@ -14,15 +14,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/speakeasy-api/agenthooks"
-
-	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
+	"github.com/speakeasy-api/agenthooks"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -320,7 +321,7 @@ func (d *DaemonHTTPBackend) ResolveSpaceForCWD(cwd string) string {
 
 func (d *DaemonHTTPBackend) tokenForClient(clientID string) string {
 	if d.DockToken != "" && clientID != "" {
-		return core.DeriveClientDockToken(d.DockToken, clientID)
+		return sysutil.DeriveClientDockToken(d.DockToken, clientID)
 	}
 	if d.DockToken != "" {
 		return d.DockToken
@@ -378,7 +379,7 @@ func (d *DaemonHTTPBackend) ClientPolicy(ctx context.Context, clientID string) (
 	if json.Unmarshal(raw, &parsed) != nil {
 		return false, true, nil
 	}
-	g, ok := parsed.Grants[core.NormalizeDockClientID(clientID)]
+	g, ok := parsed.Grants[sysutil.NormalizeDockClientID(clientID)]
 	if !ok {
 		return false, true, nil
 	}
@@ -565,7 +566,7 @@ func makeSessionStartHandler(b Backend) func(context.Context, *agenthooks.Sessio
 			Space:       space,
 			SessionID:   sessionID,
 			Client:      "dock:" + clientID,
-			EventKind:   core.TraceEventSessionStart,
+			EventKind:   protocol.TraceEventSessionStart,
 			InputBytes:  []byte(e.Source),
 			OutputBytes: []byte(injected),
 			Summary:     fmt.Sprintf("SessionStart (%s, %d notes)", space, len(resp.Notes)),
@@ -625,7 +626,7 @@ func makePromptSubmittedHandler(b Backend) func(context.Context, *agenthooks.Pro
 			Space:          space,
 			SessionID:      sessionID,
 			Client:         "dock:" + clientID,
-			EventKind:      core.TraceEventPromptPrefetch,
+			EventKind:      protocol.TraceEventPromptPrefetch,
 			InputBytes:     cleanPrompt,
 			OutputBytes:    []byte(injected),
 			DerivedFromIDs: citedRefs,
@@ -711,7 +712,7 @@ func makeToolDoneHandler(b Backend) func(context.Context, *agenthooks.ToolPostEv
 			Space:        space,
 			SessionID:    sessionID,
 			Client:       "dock:" + clientID,
-			EventKind:    core.TraceEventPostTool,
+			EventKind:    protocol.TraceEventPostTool,
 			ToolName:     e.Tool.Name,
 			InputBytes:   cleanIn,
 			OutputBytes:  cleanPayload,
@@ -817,7 +818,7 @@ func makeCompactPreHandler(b Backend) func(context.Context, *agenthooks.CompactE
 			Space:       space,
 			SessionID:   sessionID,
 			Client:      "dock:" + clientID,
-			EventKind:   core.TraceEventPreCompact,
+			EventKind:   protocol.TraceEventPreCompact,
 			InputBytes:  []byte(e.Trigger),
 			OutputBytes: outPayload,
 			HasSecret:   hadSecret,

@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // BundleFile is one embedded adapter file (OpenClaw plugin source).
@@ -335,7 +335,7 @@ func mcpCommandArgs(_ bool) []string {
 
 func mcpCommandArgsForClient(enableMarket bool, clientID string) []string {
 	args := mcpCommandArgs(enableMarket)
-	if cid := core.NormalizeDockClientID(clientID); cid != "" {
+	if cid := sysutil.NormalizeDockClientID(clientID); cid != "" {
 		args = append(args, "--client", cid)
 	}
 	return args
@@ -371,7 +371,7 @@ func preferNektarOnPath(home, candidate string, pinExe bool) string {
 func entryPayload(home string, t TargetSpec, exePath, mcpURL string, opts Options) any {
 	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	mcpArgs := mcpCommandArgsForClient(opts.EnableMarket, t.ID)
-	clientTok := core.DeriveClientDockToken(opts.Token, t.ID)
+	clientTok := sysutil.DeriveClientDockToken(opts.Token, t.ID)
 	switch t.Mode {
 	case "vscode":
 		return map[string]any{"type": "stdio", "command": mcpExe, "args": mcpArgs}

@@ -142,16 +142,16 @@ func writeContextEdgeLines(sb *strings.Builder, block string) {
 }
 
 type commonEditInput struct {
-	FilePath   string `json:"file_path"`
-	Path       string `json:"path"`
-	TargetFile string `json:"target_file"`
-	OldString  string `json:"old_string"`
-	NewString  string `json:"new_string"`
-	OldStr     string `json:"old_str"`
-	NewStr     string `json:"new_str"`
-	Target     string `json:"Target"`
-	Replace    string `json:"Replacement"`
-	Content    string `json:"content"`
+	FilePath   string                   `json:"file_path"`
+	Path       string                   `json:"path"`
+	TargetFile string                   `json:"target_file"`
+	OldString  string                   `json:"old_string"`
+	NewString  string                   `json:"new_string"`
+	OldStr     string                   `json:"old_str"`
+	NewStr     string                   `json:"new_str"`
+	Target     string                   `json:"Target"`
+	Replace    string                   `json:"Replacement"`
+	Content    string                   `json:"content"`
 	FileText   string                   `json:"file_text"`
 	Command    extract.FlexShellCommand `json:"command"`
 }

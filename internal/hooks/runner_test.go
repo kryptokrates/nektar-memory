@@ -15,8 +15,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 )
 

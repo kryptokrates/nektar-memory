@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 var (
@@ -155,7 +155,7 @@ func buildHermesNektarNode(spec hermesWireSpec) *yaml.Node {
 			"url", yamlStrNode(mcpURL),
 			"enabled", yamlBoolNode(true),
 		)
-		if tok := core.DeriveClientDockToken(spec.tok, "hermes"); tok != "" {
+		if tok := sysutil.DeriveClientDockToken(spec.tok, "hermes"); tok != "" {
 			yamlMapSet(node, "headers", yamlKVNode("Authorization", yamlQuotedStrNode("Bearer "+tok)))
 		}
 	}
@@ -618,7 +618,7 @@ func uninstallFiles(res *ApplyResult, paths []string, primary string, dry bool) 
 func buildOpenAIDockFiles(exePath, liveURL, tok string, enableMarket bool) ([]byte, []byte) {
 	mcpURL := strings.TrimRight(liveURL, "/") + "/mcp"
 	mcpArgs := mcpCommandArgsForClient(enableMarket, "openai")
-	clientTok := core.DeriveClientDockToken(tok, "openai")
+	clientTok := sysutil.DeriveClientDockToken(tok, "openai")
 	envBody := fmt.Sprintf(
 		"# Source in bash/zsh (`source ~/.nektar/openai.env`) or load via dotenv in Python/TS OpenAI Agents SDK.\n"+
 			"NEKTAR_MCP_URL=%q\n",
@@ -664,7 +664,7 @@ func dockOpenWebUISnippet(home, liveURL, tok string, dry, uninstall bool) ApplyR
 		"url":          mcpURL,
 		"instructions": "Open WebUI stores MCP servers in Admin Settings -> External Tools -> + -> MCP (Streamable HTTP). Paste the url (and Bearer token if configured).",
 	}
-	if clientTok := core.DeriveClientDockToken(tok, "open-webui"); clientTok != "" {
+	if clientTok := sysutil.DeriveClientDockToken(tok, "open-webui"); clientTok != "" {
 		doc["headers"] = map[string]string{"Authorization": "Bearer " + clientTok}
 	}
 	out, _ := json.MarshalIndent(doc, "", "  ")
@@ -688,7 +688,7 @@ func dockPostmanSnippet(home, exePath, liveURL string, opts Options) ApplyResult
 	}
 	mcpURL := strings.TrimRight(liveURL, "/") + "/mcp"
 	httpEntry := map[string]any{"type": "http", "url": mcpURL}
-	if clientTok := core.DeriveClientDockToken(opts.Token, "postman"); clientTok != "" {
+	if clientTok := sysutil.DeriveClientDockToken(opts.Token, "postman"); clientTok != "" {
 		httpEntry["headers"] = map[string]string{"Authorization": "Bearer " + clientTok}
 	}
 	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)

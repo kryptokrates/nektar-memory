@@ -13,17 +13,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
@@ -75,7 +75,7 @@ func resolveOrCreateAuthToken(app *service.App) string {
 	tok := hex.EncodeToString(buf)
 	_ = os.MkdirAll(app.DataDir, 0o700)
 	if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); err == nil {
-		_ = core.HardenSecretFileACL(tokPath)
+		_ = sysutil.HardenSecretFileACL(tokPath)
 	}
 	return tok
 }

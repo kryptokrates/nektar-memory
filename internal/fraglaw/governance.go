@@ -614,9 +614,9 @@ func InspectFragmentLineage(ctx context.Context, env Env, space string, seq int6
 		Space: sp, Seq: rec.Seq, HDP: rec.HDP, Leaf: rec.Leaf, CommitHash: rec.CommitHash,
 		AccessZone: AccessZoneName(rec.Level), Domain: ExtractFragmentDomain(rec), Epoch: ep,
 		EpistemicBasis: basis, DecayRemainingSec: decayRem,
-		IsAuthority: fragstore.IsAuthorityFragment(ctx, env.DB, sp, seq),
+		IsAuthority:          fragstore.IsAuthorityFragment(ctx, env.DB, sp, seq),
 		AuthorityConflictSeq: fragstore.GetAuthorityConflictSeq(ctx, env.DB, sp, seq),
-		Freshness: fr, ActiveLawGates: gates,
+		Freshness:            fr, ActiveLawGates: gates,
 	}
 	addVertex := func(targetShard string, targetSeq int64, rel, reason string) {
 		r, gErr := env.DB.GetFragment(targetShard, targetSeq)

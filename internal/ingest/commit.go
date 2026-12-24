@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-memory/internal/materialize"
 )
 

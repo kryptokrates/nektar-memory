@@ -58,11 +58,11 @@ func cmdRecent(args []string) error {
 	}
 
 	payload := map[string]any{
-		"ok":                 true,
-		"count":              len(filtered),
-		"autoPromotedCount":  promotedCount,
+		"ok":                  true,
+		"count":               len(filtered),
+		"autoPromotedCount":   promotedCount,
 		"estimatedStepsSaved": totalSaved,
-		"workLogs":           filtered,
+		"workLogs":            filtered,
 	}
 	isTTY := isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	if asJSON || !isTTY {

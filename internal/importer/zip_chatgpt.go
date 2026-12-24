@@ -9,14 +9,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kryptokrates/nektar-memory/internal/extract"
 	memory "github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/extract"
 )
 
 type chatGPTConversation struct {
-	Title       string                  `json:"title"`
-	CurrentNode string                  `json:"current_node"`
-	Mapping     map[string]chatGPTNode  `json:"mapping"`
+	Title       string                 `json:"title"`
+	CurrentNode string                 `json:"current_node"`
+	Mapping     map[string]chatGPTNode `json:"mapping"`
 }
 
 type chatGPTNode struct {
@@ -41,11 +41,11 @@ type chatGPTMessage struct {
 }
 
 type chatGPTContent struct {
-	ContentType          string            `json:"content_type"`
-	Parts                []json.RawMessage `json:"parts"`
-	UserProfile          string            `json:"user_profile"`
-	UserInstructions     string            `json:"user_instructions"`
-	Text                 string            `json:"text"`
+	ContentType      string            `json:"content_type"`
+	Parts            []json.RawMessage `json:"parts"`
+	UserProfile      string            `json:"user_profile"`
+	UserInstructions string            `json:"user_instructions"`
+	Text             string            `json:"text"`
 }
 
 // reconstructActiveChatGPTBranch walks `current_node` parent pointers back to the root,

@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kryptokrates/nektar-memory/internal/extract"
-	memory "github.com/kryptokrates/nektar-core/memengine"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	memory "github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/extract"
 )
 
 // Format identifies the auto-detected or explicit source format for `nektar import`.

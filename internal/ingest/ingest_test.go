@@ -16,9 +16,9 @@ import (
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/eventbus"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 )

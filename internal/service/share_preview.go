@@ -6,9 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
-	"strings"
-	"time"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
@@ -16,6 +13,9 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
+	"regexp"
+	"strings"
+	"time"
 )
 
 type SharePreviewItem struct {
@@ -45,16 +45,16 @@ var ErrShareDiscardedDeadEnd = errors.New("share: session ended with an unresolv
 // ShareResult contains the two-column trust preview ("Shared" vs "KeptPrivate") plus the
 // 1-click offline Proof Card URL and signed `.zip` archive when DryRun is false.
 type ShareResult struct {
-	OK               bool               `json:"ok"`
-	DryRun           bool               `json:"dryRun"`
-	SourceSpace      string             `json:"sourceSpace"`
-	ProofSpace       string             `json:"proofSpace,omitempty"`
-	SessionID        string             `json:"sessionId,omitempty"`
-	SourceSeq        int64              `json:"sourceSeq,omitempty"`
-	SharedSeq        int64              `json:"sharedSeq,omitempty"`
-	Title            string             `json:"title"`
-	Goal             string             `json:"goal,omitempty"`
-	Outcome          string             `json:"outcome,omitempty"`
+	OK                bool               `json:"ok"`
+	DryRun            bool               `json:"dryRun"`
+	SourceSpace       string             `json:"sourceSpace"`
+	ProofSpace        string             `json:"proofSpace,omitempty"`
+	SessionID         string             `json:"sessionId,omitempty"`
+	SourceSeq         int64              `json:"sourceSeq,omitempty"`
+	SharedSeq         int64              `json:"sharedSeq,omitempty"`
+	Title             string             `json:"title"`
+	Goal              string             `json:"goal,omitempty"`
+	Outcome           string             `json:"outcome,omitempty"`
 	ResearchSteps     []string           `json:"researchSteps,omitempty"`
 	FilesModified     []string           `json:"filesModified,omitempty"`
 	VerificationRuns  []string           `json:"verificationRuns,omitempty"`
@@ -62,24 +62,24 @@ type ShareResult struct {
 	QualityTier       string             `json:"qualityTier,omitempty"`
 	ExecutedFlow      string             `json:"executedFlow,omitempty"`
 	SavedStepsEst     int                `json:"savedStepsEst,omitempty"`
-	SignerPub        string             `json:"signerPub,omitempty"`
-	ReceiptToken     string             `json:"receiptToken,omitempty"`
-	TimestampUnix    int64              `json:"timestampUnix"`
-	ObservedUnix     int64              `json:"observedUnix,omitempty"`
-	RecordedUnix     int64              `json:"recordedUnix,omitempty"`
-	ConfirmedUnix    int64              `json:"confirmedUnix,omitempty"`
-	Anchored         bool               `json:"anchored"`
-	AnchorTxID       string             `json:"anchorTxid,omitempty"`
-	Shared           []SharePreviewItem `json:"shared"`
-	KeptPrivate      []SharePreviewItem `json:"keptPrivate"`
-	SecretsScrubbed  int                `json:"secretsScrubbed"`
-	LockedBlocksKept int                `json:"lockedBlocksKept"`
-	PrivateNotesKept int                `json:"privateNotesKept"`
-	SanitizedMarkdown string            `json:"sanitizedMarkdown"`
-	ProofCardURL     string             `json:"proofCardUrl,omitempty"`
-	ArchiveSizeBytes int                `json:"archiveSizeBytes,omitempty"`
-	ArchiveBytes     []byte             `json:"-"`
-	TruthNote        string             `json:"truthNote"`
+	SignerPub         string             `json:"signerPub,omitempty"`
+	ReceiptToken      string             `json:"receiptToken,omitempty"`
+	TimestampUnix     int64              `json:"timestampUnix"`
+	ObservedUnix      int64              `json:"observedUnix,omitempty"`
+	RecordedUnix      int64              `json:"recordedUnix,omitempty"`
+	ConfirmedUnix     int64              `json:"confirmedUnix,omitempty"`
+	Anchored          bool               `json:"anchored"`
+	AnchorTxID        string             `json:"anchorTxid,omitempty"`
+	Shared            []SharePreviewItem `json:"shared"`
+	KeptPrivate       []SharePreviewItem `json:"keptPrivate"`
+	SecretsScrubbed   int                `json:"secretsScrubbed"`
+	LockedBlocksKept  int                `json:"lockedBlocksKept"`
+	PrivateNotesKept  int                `json:"privateNotesKept"`
+	SanitizedMarkdown string             `json:"sanitizedMarkdown"`
+	ProofCardURL      string             `json:"proofCardUrl,omitempty"`
+	ArchiveSizeBytes  int                `json:"archiveSizeBytes,omitempty"`
+	ArchiveBytes      []byte             `json:"-"`
+	TruthNote         string             `json:"truthNote"`
 }
 
 var (

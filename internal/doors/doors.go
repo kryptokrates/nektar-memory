@@ -23,6 +23,8 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 const (
@@ -326,7 +328,7 @@ func (m *Manager) saveHall(st *HallState) error {
 }
 
 func computeDeviceRevocationRoot(st *HallState) string {
-	smt := core.NewSparseMerkleTree()
+	smt := merkle.NewSparseMerkleTree()
 	if st != nil {
 		for pub, rec := range st.Devices {
 			if rec.Active {

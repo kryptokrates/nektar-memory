@@ -15,6 +15,8 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type traceStepSummaryMeta struct {
@@ -107,7 +109,7 @@ func (a *App) appendShareTrajectoryTraces(ctx context.Context, exportSpace strin
 			Space:       exportSpace,
 			SessionID:   sid,
 			Client:      "proof-trajectory",
-			EventKind:   core.TraceEventPostTool,
+			EventKind:   protocol.TraceEventPostTool,
 			ToolName:    firstNonEmptyShareStr(st.Tool, st.Kind),
 			InputBytes:  []byte(cleanTarget),
 			OutputBytes: []byte(st.IOSHA256),
@@ -136,7 +138,7 @@ func (a *App) appendShareTrajectoryTraces(ctx context.Context, exportSpace strin
 			Space:       exportSpace,
 			SessionID:   sid,
 			Client:      "proof-trajectory",
-			EventKind:   core.TraceEventSessionEnd,
+			EventKind:   protocol.TraceEventSessionEnd,
 			ToolName:    "session_end",
 			InputBytes:  []byte(fmt.Sprintf("session:%s:steps:%d", sid, written)),
 			OutputBytes: endBytes,
@@ -168,7 +170,7 @@ type parsedTrajectoryZip struct {
 	steps       []traceStepSummaryMeta
 	endMeta     *traceSessionEndMeta
 	endTraceIdx int
-	transitions []core.CanonicalTransition
+	transitions []protocol.CanonicalTransition
 	notesMD     string
 }
 
@@ -196,7 +198,7 @@ func parseTrajectoryZipFile(f *zip.File) parsedTrajectoryZip {
 	}
 	sc := bufio.NewScanner(io.LimitReader(rc, 4<<20))
 	for sc.Scan() {
-		var ct core.CanonicalTransition
+		var ct protocol.CanonicalTransition
 		if json.Unmarshal(sc.Bytes(), &ct) == nil && ct.Version == 1 && ct.Class == core.RecordClassTrace {
 			out.transitions = append(out.transitions, ct)
 		}
@@ -356,7 +358,7 @@ func VerifyProofArchiveFaithfulnessDetailed(zipBytes []byte, rep *archive.Archiv
 		return TrajectoryCompletenessReport{}, fmt.Errorf("trajectory faithfulness failed: archive verified %d trace(s), expected >= %d signed trajectory step(s)", rep.TracesVerified, expectedTraces)
 	}
 	if len(parsed.transitions) > 0 {
-		if _, cErr := core.VerifyCanonicalTransitionChain(parsed.transitions, false); cErr != nil {
+		if _, cErr := protocol.VerifyCanonicalTransitionChain(parsed.transitions, false); cErr != nil {
 			return TrajectoryCompletenessReport{}, fmt.Errorf("trajectory faithfulness failed: truncated or broken trace chain: %w", cErr)
 		}
 	}

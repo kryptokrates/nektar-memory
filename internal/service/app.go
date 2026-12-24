@@ -38,32 +38,32 @@ import (
 
 // Config configures a standalone nektar-memory application instance.
 type Config struct {
-	DataDir           string
-	Network           string // main | testnet | memory
-	WalletMode        string // embedded | client
-	VerifyBaseURL     string
-	HubURLs           []string
-	JudgeURL          string
-	JudgeBearerToken  string
-	RequireJudgeGate  bool
-	JudgePolicyShard  string
-	InMemory          bool
+	DataDir          string
+	Network          string // main | testnet | memory
+	WalletMode       string // embedded | client
+	VerifyBaseURL    string
+	HubURLs          []string
+	JudgeURL         string
+	JudgeBearerToken string
+	RequireJudgeGate bool
+	JudgePolicyShard string
+	InMemory         bool
 }
 
 // App is the top-level universal Markdown memory service composing nektar-core's
 // verifiable engine with SQLite FTS5 indexing, AST Markdown sync, ingestion,
 // directive undo grace queues, and the optional Nektar Rules bridge.
 type App struct {
-	DataDir   string
-	Network   string
-	DB        *store.DB
-	Port      *chain.Port
-	Engine    *memengine.Service
-	Index     *memindex.Index
-	Grace     *extract.GraceQueue
-	Judge     *judgebridge.Client
-	Backup    *backup.Manager
-	Discovery *discovery.Service
+	DataDir    string
+	Network    string
+	DB         *store.DB
+	Port       *chain.Port
+	Engine     *memengine.Service
+	Index      *memindex.Index
+	Grace      *extract.GraceQueue
+	Judge      *judgebridge.Client
+	Backup     *backup.Manager
+	Discovery  *discovery.Service
 	Bus        *eventbus.Bus
 	Objects    bstack.ObjectStore
 	stopAnchor func()
@@ -276,17 +276,17 @@ func (a *App) Close() error {
 
 // RecallOptions configures universal Space recall combining FTS5 ranking + memengine verification.
 type RecallOptions struct {
-	ClientID             string `json:"clientId,omitempty"`
-	Space                string `json:"space,omitempty"`
+	ClientID             string   `json:"clientId,omitempty"`
+	Space                string   `json:"space,omitempty"`
 	Query                string   `json:"query,omitempty"`
 	CWD                  string   `json:"cwd,omitempty"`
 	ActiveFiles          []string `json:"activeFiles,omitempty"`
 	Branch               string   `json:"branch,omitempty"`
-	AtCommit             string `json:"atCommit,omitempty"`
-	Limit                int    `json:"limit,omitempty"`
-	AllowUnanchoredDraft bool   `json:"allowUnanchoredDraft,omitempty"`
-	IncludeLocked        bool   `json:"includeLocked,omitempty"`
-	IncludeGraph         bool   `json:"includeGraph,omitempty"`
+	AtCommit             string   `json:"atCommit,omitempty"`
+	Limit                int      `json:"limit,omitempty"`
+	AllowUnanchoredDraft bool     `json:"allowUnanchoredDraft,omitempty"`
+	IncludeLocked        bool     `json:"includeLocked,omitempty"`
+	IncludeGraph         bool     `json:"includeGraph,omitempty"`
 	IncludeSessions      bool     `json:"includeSessions,omitempty"`
 	IncludeDiscarded     bool     `json:"includeDiscarded,omitempty"`
 	ExcludeStale         bool     `json:"excludeStale,omitempty"`
@@ -692,15 +692,15 @@ func (a *App) ExportFlatMarkdown(ctx context.Context, space, branch string) ([]b
 
 // VerifyResult unifies offline verification across .zip Open Memory Archives, nektarr1.* tokens, and .md files.
 type VerifyResult struct {
-	OK               bool                              `json:"ok"`
-	Kind             string                            `json:"kind"` // archive | receipt | markdown
-	Verdict          string                            `json:"verdict"`
-	Reason           string                            `json:"reason,omitempty"`
-	ArchiveReport          *archive.ArchiveVerifyReport      `json:"archiveReport,omitempty"`
-	TrajectoryCompleteness *TrajectoryCompletenessReport     `json:"trajectoryCompleteness,omitempty"`
-	ReceiptVerify          *memengine.ReceiptVerification    `json:"receiptVerify,omitempty"`
-	EmbeddedReceipts []judgebridge.EmbeddedReceiptRef  `json:"embeddedReceipts,omitempty"`
-	TruthNote        string                            `json:"truthNote"`
+	OK                     bool                             `json:"ok"`
+	Kind                   string                           `json:"kind"` // archive | receipt | markdown
+	Verdict                string                           `json:"verdict"`
+	Reason                 string                           `json:"reason,omitempty"`
+	ArchiveReport          *archive.ArchiveVerifyReport     `json:"archiveReport,omitempty"`
+	TrajectoryCompleteness *TrajectoryCompletenessReport    `json:"trajectoryCompleteness,omitempty"`
+	ReceiptVerify          *memengine.ReceiptVerification   `json:"receiptVerify,omitempty"`
+	EmbeddedReceipts       []judgebridge.EmbeddedReceiptRef `json:"embeddedReceipts,omitempty"`
+	TruthNote              string                           `json:"truthNote"`
 }
 
 // VerifyBytes verifies a .zip Open Memory Archive offline using nektar-core/archive.

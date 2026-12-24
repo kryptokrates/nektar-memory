@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // TestDockAll19ClientsSchemaIdempotencyAndUninstall exercises every single one of the 21 supported AI
@@ -347,7 +347,7 @@ func TestDockHermesReplacesUnmanagedHTTPAndSupportsRemoteURL(t *testing.T) {
 	}
 	remoteRaw, _ := os.ReadFile(cfgPath)
 	remoteStr := string(remoteRaw)
-	wantHermesTok := core.DeriveClientDockToken("secret-tok", "hermes")
+	wantHermesTok := sysutil.DeriveClientDockToken("secret-tok", "hermes")
 	if !strings.Contains(remoteStr, "url: https://brain.example.com/mcp") || !strings.Contains(remoteStr, `Authorization: "Bearer `+wantHermesTok+`"`) {
 		t.Fatalf("unexpected remote hermes config:\n%s", remoteStr)
 	}

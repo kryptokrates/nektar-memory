@@ -78,12 +78,12 @@ type SpaceGraphReport struct {
 }
 
 var (
-	reWikiLink     = regexp.MustCompile(`(!?)\[\[([^\[\]\r\n]+)\]\]`)
-	reMDLink       = regexp.MustCompile(`(!?)\[([^\[\]\r\n]*)\]\(([^()\r\n]+)\)`)
-	reInlineTag    = regexp.MustCompile(`(?:^|[\s(])#([A-Za-z][A-Za-z0-9_/-]{1,48})\b`)
-	reFragRef      = regexp.MustCompile(`\b([a-zA-Z0-9][a-zA-Z0-9_/-]{0,63})#(\d+)\b`)
-	reEdgeTokens   = regexp.MustCompile(`[\s,;]+`)
-	reSlugNonAln   = regexp.MustCompile(`[^a-z0-9/]+`)
+	reWikiLink   = regexp.MustCompile(`(!?)\[\[([^\[\]\r\n]+)\]\]`)
+	reMDLink     = regexp.MustCompile(`(!?)\[([^\[\]\r\n]*)\]\(([^()\r\n]+)\)`)
+	reInlineTag  = regexp.MustCompile(`(?:^|[\s(])#([A-Za-z][A-Za-z0-9_/-]{1,48})\b`)
+	reFragRef    = regexp.MustCompile(`\b([a-zA-Z0-9][a-zA-Z0-9_/-]{0,63})#(\d+)\b`)
+	reEdgeTokens = regexp.MustCompile(`[\s,;]+`)
+	reSlugNonAln = regexp.MustCompile(`[^a-z0-9/]+`)
 )
 
 var binaryAssetExts = map[string]bool{

@@ -1,13 +1,13 @@
 package gitremote
 
 import (
+	"github.com/kryptokrates/nektar-memory/internal/service"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func hubHTTPClient(app *service.App) *http.Client {
@@ -15,7 +15,7 @@ func hubHTTPClient(app *service.App) *http.Client {
 	if app != nil {
 		netName = app.Network
 	}
-	if hc := core.SafeHTTPClientForNetwork(netName, 20*time.Second); hc != nil {
+	if hc := sysutil.SafeHTTPClientForNetwork(netName, 20*time.Second); hc != nil {
 		return hc
 	}
 	return &http.Client{Timeout: 20 * time.Second}

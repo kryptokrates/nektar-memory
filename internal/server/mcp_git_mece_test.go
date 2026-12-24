@@ -397,4 +397,3 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		t.Fatal("expected removed legacy 'memory' monolith tool call to return unknown-tool error")
 	}
 }
-

@@ -616,4 +616,3 @@ func validateExclusionRefuter(refConst string, knownIDs map[string]bool) error {
 	}
 	return nil
 }
-

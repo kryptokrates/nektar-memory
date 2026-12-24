@@ -124,16 +124,16 @@ type rawToolArgs struct {
 	Command     FlexShellCommand `json:"command"`
 	Cmd         FlexShellCommand `json:"cmd"`
 	CommandLine FlexShellCommand `json:"CommandLine"`
-	OldString   string `json:"old_string"`
-	NewString   string `json:"new_string"`
-	OldStr      string `json:"old_str"`
-	NewStr      string `json:"new_str"`
-	Target      string `json:"Target"`
-	Replacement string `json:"Replacement"`
-	Content     string `json:"content"`
-	FileText    string `json:"file_text"`
-	Patch       string `json:"patch"`
-	Input       string `json:"input"`
+	OldString   string           `json:"old_string"`
+	NewString   string           `json:"new_string"`
+	OldStr      string           `json:"old_str"`
+	NewStr      string           `json:"new_str"`
+	Target      string           `json:"Target"`
+	Replacement string           `json:"Replacement"`
+	Content     string           `json:"content"`
+	FileText    string           `json:"file_text"`
+	Patch       string           `json:"patch"`
+	Input       string           `json:"input"`
 }
 
 var (

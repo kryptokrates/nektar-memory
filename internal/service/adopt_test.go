@@ -20,14 +20,14 @@ func TestAdoptProofCardVerifiesSignatureBlocksTamperingAndQuarantines(t *testing
 	defer func() { _ = appA.Close() }()
 
 	if err := appA.Index.UpsertSessionCapsule(ctx, memindex.SessionCapsule{
-		SessionID:        "onion-research",
-		Client:           "claude",
-		Space:            "research",
-		PromptGoal:       "Why do onions turn green?",
-		ResearchSteps:    []string{"Utah State University Extension", "Cornell University"},
-		OutcomeSummary:   "Light triggers chlorophyll formation in outer onion layers; green sprouts are normal edible leaves.",
-		ToolCount:        3,
-		SavedStepsEst:    3,
+		SessionID:      "onion-research",
+		Client:         "claude",
+		Space:          "research",
+		PromptGoal:     "Why do onions turn green?",
+		ResearchSteps:  []string{"Utah State University Extension", "Cornell University"},
+		OutcomeSummary: "Light triggers chlorophyll formation in outer onion layers; green sprouts are normal edible leaves.",
+		ToolCount:      3,
+		SavedStepsEst:  3,
 	}); err != nil {
 		t.Fatalf("UpsertSessionCapsule: %v", err)
 	}

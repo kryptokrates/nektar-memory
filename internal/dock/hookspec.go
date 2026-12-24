@@ -9,7 +9,8 @@ import (
 	"github.com/speakeasy-api/agenthooks/install"
 
 	"github.com/kryptokrates/nektar-core/buildinfo"
-	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // AllHookProviders lists the 10 Tier-1 coding agents supported by Nektar's universal agenthooks runner.
@@ -30,7 +31,7 @@ func AllHookProviders() []agenthooks.Provider {
 
 // ProviderForDockClient maps a Nektar dock client ID to its Tier-1 agenthooks.Provider, if supported.
 func ProviderForDockClient(clientID string) (agenthooks.Provider, bool) {
-	switch core.NormalizeDockClientID(clientID) {
+	switch sysutil.NormalizeDockClientID(clientID) {
 	case "claude", "claude-code":
 		return agenthooks.ProviderClaudeCode, true
 	case "cursor":

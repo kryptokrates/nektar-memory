@@ -35,28 +35,28 @@ var (
 
 // AdoptRequest configures offline verification and quarantined import of a shared Proof Card.
 type AdoptRequest struct {
-	Source  string `json:"source"`            // #archive= / #bundle= URL, .proof.html, .zip, or .receipt.json path
-	Space   string `json:"space,omitempty"`   // target Space (auto-detected from CWD or defaults to "personal")
-	Branch  string `json:"branch,omitempty"`  // target branch (default "main")
-	CWD     string `json:"cwd,omitempty"`     // workspace directory for Space resolution
-	DryRun  bool   `json:"dryRun,omitempty"`  // verify & preview without committing into Space
+	Source string `json:"source"`           // #archive= / #bundle= URL, .proof.html, .zip, or .receipt.json path
+	Space  string `json:"space,omitempty"`  // target Space (auto-detected from CWD or defaults to "personal")
+	Branch string `json:"branch,omitempty"` // target branch (default "main")
+	CWD    string `json:"cwd,omitempty"`    // workspace directory for Space resolution
+	DryRun bool   `json:"dryRun,omitempty"` // verify & preview without committing into Space
 }
 
 // AdoptResult summarizes a cryptographically verified Proof Card adopted into local agent memory.
 type AdoptResult struct {
-	OK               bool     `json:"ok"`
-	DryRun           bool     `json:"dryRun,omitempty"`
-	Kind             string   `json:"kind"` // archive | receipt
-	TargetSpace      string   `json:"targetSpace"`
-	AdoptedPath      string   `json:"adoptedPath"`
-	Seq              int64    `json:"seq,omitempty"`
-	CommitHash       string   `json:"commitHash,omitempty"`
-	Title            string   `json:"title"`
-	SignerPub        string   `json:"signerPub"`
-	Anchored         bool     `json:"anchored"`
+	OK                 bool   `json:"ok"`
+	DryRun             bool   `json:"dryRun,omitempty"`
+	Kind               string `json:"kind"` // archive | receipt
+	TargetSpace        string `json:"targetSpace"`
+	AdoptedPath        string `json:"adoptedPath"`
+	Seq                int64  `json:"seq,omitempty"`
+	CommitHash         string `json:"commitHash,omitempty"`
+	Title              string `json:"title"`
+	SignerPub          string `json:"signerPub"`
+	Anchored           bool   `json:"anchored"`
 	StrippedDirectives int    `json:"strippedDirectives,omitempty"`
-	MarkdownPreview  string   `json:"markdownPreview"`
-	TruthNote        string   `json:"truthNote"`
+	MarkdownPreview    string `json:"markdownPreview"`
+	TruthNote          string `json:"truthNote"`
 }
 
 type minimalAuditBundle struct {

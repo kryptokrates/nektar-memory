@@ -12,6 +12,8 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/spacesync"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func mustDecodeSyncCapB64(t *testing.T, s string) []byte {
@@ -213,7 +215,7 @@ func TestHygieneAndSpaceCountsExcludeToolTraces(t *testing.T) {
 			Space:       space,
 			SessionID:   "sess-trace-1",
 			Client:      "claude-code",
-			EventKind:   core.TraceEventPostTool,
+			EventKind:   protocol.TraceEventPostTool,
 			ToolName:    "Bash",
 			InputBytes:  []byte("go test ./..."),
 			OutputBytes: []byte("ok"),

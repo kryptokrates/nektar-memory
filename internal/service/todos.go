@@ -41,6 +41,12 @@ func (s todoStore) CommitTodo(ctx context.Context, space, text string, supersede
 	}
 	return res.Seq, nil
 }
-func (a *App) ListTodos(ctx context.Context, includeDone bool) ([]todos.Item, error) { return todos.List(ctx, todoStore{a}, includeDone) }
-func (a *App) AddTodo(ctx context.Context, space, text string) (todos.Item, error)    { return todos.Add(ctx, todoStore{a}, space, text) }
-func (a *App) CompleteTodo(ctx context.Context, space, id string) (todos.Item, error) { return todos.Complete(ctx, todoStore{a}, space, id) }
+func (a *App) ListTodos(ctx context.Context, includeDone bool) ([]todos.Item, error) {
+	return todos.List(ctx, todoStore{a}, includeDone)
+}
+func (a *App) AddTodo(ctx context.Context, space, text string) (todos.Item, error) {
+	return todos.Add(ctx, todoStore{a}, space, text)
+}
+func (a *App) CompleteTodo(ctx context.Context, space, id string) (todos.Item, error) {
+	return todos.Complete(ctx, todoStore{a}, space, id)
+}

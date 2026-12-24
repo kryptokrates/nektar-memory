@@ -18,9 +18,10 @@ import (
 
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/lattice"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // DefaultJudgeURL is the default loopback endpoint for a co-located nektar Rules daemon.
@@ -54,14 +55,14 @@ type HealthStatus struct {
 
 // SyncFactsRequest submits typed Mangle ground atoms extracted from a Markdown document into nektar Rules.
 type SyncFactsRequest struct {
-	Shard      string                    `json:"shard"`
-	Domain     string                    `json:"domain,omitempty"`
-	Tier       int                       `json:"tier,omitempty"`
-	Path       string                    `json:"path,omitempty"`
-	Atoms      []string                  `json:"atoms,omitempty"`
-	Assertions []core.CanonicalAssertion `json:"assertions,omitempty"`
-	Annotation string                    `json:"annotation,omitempty"`
-	Anchor     bool                      `json:"anchor,omitempty"`
+	Shard      string                        `json:"shard"`
+	Domain     string                        `json:"domain,omitempty"`
+	Tier       int                           `json:"tier,omitempty"`
+	Path       string                        `json:"path,omitempty"`
+	Atoms      []string                      `json:"atoms,omitempty"`
+	Assertions []protocol.CanonicalAssertion `json:"assertions,omitempty"`
+	Annotation string                        `json:"annotation,omitempty"`
+	Anchor     bool                          `json:"anchor,omitempty"`
 }
 
 // SyncVerifiedILangRequest sends raw Working Memory iLang/Markdown text + OwnerPubHex to the Rules'
@@ -111,16 +112,16 @@ type AdjudicateRequest struct {
 
 // AdjudicateResponse captures the deterministic Rules verdict (PROVEN | DENIED | UNPROVABLE).
 type AdjudicateResponse struct {
-	Verdict        string                    `json:"verdict"`
-	ReceiptToken   string                    `json:"receiptToken,omitempty"`
-	ProofToken     string                    `json:"proofToken,omitempty"`
-	VerifyURL      string                    `json:"verifyUrl,omitempty"`
-	Reason         string                    `json:"reason,omitempty"`
-	DenialSource   string                    `json:"denialSource,omitempty"`
-	DiagnosticHint string                    `json:"diagnosticHint,omitempty"`
-	EscalationID   string                    `json:"escalationId,omitempty"`
-	TruthNote      string                    `json:"truthNote,omitempty"`
-	Failure        *core.FailurePresentation `json:"failure,omitempty"`
+	Verdict        string                        `json:"verdict"`
+	ReceiptToken   string                        `json:"receiptToken,omitempty"`
+	ProofToken     string                        `json:"proofToken,omitempty"`
+	VerifyURL      string                        `json:"verifyUrl,omitempty"`
+	Reason         string                        `json:"reason,omitempty"`
+	DenialSource   string                        `json:"denialSource,omitempty"`
+	DiagnosticHint string                        `json:"diagnosticHint,omitempty"`
+	EscalationID   string                        `json:"escalationId,omitempty"`
+	TruthNote      string                        `json:"truthNote,omitempty"`
+	Failure        *protocol.FailurePresentation `json:"failure,omitempty"`
 }
 
 func (c *Client) snapshotTransport() (baseURL, bearer string, authCli *authhttp.AuthFetch, hc *http.Client, polShard string, gate bool) {
@@ -172,7 +173,7 @@ func New(cfg Config) *Client {
 	if polShard == "" {
 		polShard = "governance"
 	}
-	hc := core.SafeHTTPClientForNetwork(cfg.Network, timeout)
+	hc := sysutil.SafeHTTPClientForNetwork(cfg.Network, timeout)
 	if base != "" {
 		if u, err := url.Parse(base); err == nil {
 			h := strings.ToLower(u.Hostname())
@@ -529,18 +530,18 @@ type DoorAdjudicateRequest struct {
 
 // DoorAdjudicateResponse reports the Rules' formal Secret Door verdict (`PROVEN` | `DENIED` | `ESCALATED_PENDING_APPROVAL`).
 type DoorAdjudicateResponse struct {
-	Verdict        string                    `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
-	Status         string                    `json:"status,omitempty"`
-	Code           string                    `json:"code,omitempty"`
-	ReceiptToken   string                    `json:"receiptToken,omitempty"`
-	VerifyURL      string                    `json:"verifyUrl,omitempty"`
-	Reason         string                    `json:"reason,omitempty"`
-	EscalationID   string                    `json:"escalationId,omitempty"`
-	EscalationKind string                    `json:"escalationKind,omitempty"`
-	ExpiresAt      int64                     `json:"expiresAt,omitempty"`
-	ApprovalTicket string                    `json:"approvalTicket,omitempty"`
-	HandoffSeq     uint64                    `json:"handoffSeq,omitempty"`
-	Failure        *core.FailurePresentation `json:"failure,omitempty"`
+	Verdict        string                        `json:"verdict"` // PROVEN | DENIED | ESCALATED_PENDING_APPROVAL
+	Status         string                        `json:"status,omitempty"`
+	Code           string                        `json:"code,omitempty"`
+	ReceiptToken   string                        `json:"receiptToken,omitempty"`
+	VerifyURL      string                        `json:"verifyUrl,omitempty"`
+	Reason         string                        `json:"reason,omitempty"`
+	EscalationID   string                        `json:"escalationId,omitempty"`
+	EscalationKind string                        `json:"escalationKind,omitempty"`
+	ExpiresAt      int64                         `json:"expiresAt,omitempty"`
+	ApprovalTicket string                        `json:"approvalTicket,omitempty"`
+	HandoffSeq     uint64                        `json:"handoffSeq,omitempty"`
+	Failure        *protocol.FailurePresentation `json:"failure,omitempty"`
 }
 
 // AdjudicateDoorUnlock calls POST /v1/doors/adjudicate on the Rules (fail-closed on network/HTTP error;

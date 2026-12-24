@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -338,7 +338,7 @@ func classifyFileHeaderOnly(absPath, relPath string, size, maxSingleBytes int64)
 	return ScannedItem{RelPath: relPath, AbsPath: absPath, Kind: kind, MediaType: inferUTF8MediaType(relPath, ext), Size: size}, ""
 }
 
-func loadIgnorePatterns(root string) *core.GitIgnoreMatcher {
+func loadIgnorePatterns(root string) *sysutil.GitIgnoreMatcher {
 	var lines []string
 	for _, fname := range []string{".gitignore", ".nektarignore"} {
 		raw, err := os.ReadFile(filepath.Join(root, fname))
@@ -347,10 +347,10 @@ func loadIgnorePatterns(root string) *core.GitIgnoreMatcher {
 		}
 		lines = append(lines, strings.Split(string(raw), "\n")...)
 	}
-	return core.ParseGitIgnore(lines)
+	return sysutil.ParseGitIgnore(lines)
 }
 
-func shouldIgnoreEntry(relPath, baseName string, isDir bool, matcher *core.GitIgnoreMatcher) bool {
+func shouldIgnoreEntry(relPath, baseName string, isDir bool, matcher *sysutil.GitIgnoreMatcher) bool {
 	lowerBase := strings.ToLower(baseName)
 	if isDir && defaultIgnoredDirs[lowerBase] {
 		return true

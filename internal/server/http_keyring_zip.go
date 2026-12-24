@@ -74,8 +74,8 @@ func (s *Server) handleExportScopedBrainZip(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleVerifyScopedBrainZip(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ZipBase64          string `json:"zipBase64"`
-		ExpectedIssuerPub  string `json:"expectedIssuerPubHex,omitempty"`
+		ZipBase64         string `json:"zipBase64"`
+		ExpectedIssuerPub string `json:"expectedIssuerPubHex,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 36<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
