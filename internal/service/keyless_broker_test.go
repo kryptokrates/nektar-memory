@@ -20,7 +20,7 @@ func (testSignerBackend) SigningPubKeyHex(context.Context) (string, error) { ret
 func (testSignerBackend) SignDigest(context.Context, []byte) (string, string, error) {
 	return "aa", "0201", nil
 }
-func (testSignerBackend) MintKeyRing(_ context.Context, req lattice.KeyRingRequest) (*lattice.KeyRing, error) {
+func (testSignerBackend) MintKeyRing(_ context.Context, req lattice.KeyRingRequest, _ bool) (*lattice.KeyRing, error) {
 	return &lattice.KeyRing{
 		IssuerPubHex: "0201",
 		Scope: lattice.KeyRingScope{
@@ -36,6 +36,15 @@ func (testSignerBackend) MintKeyRing(_ context.Context, req lattice.KeyRingReque
 }
 func (testSignerBackend) UnlockLockedVaultItem(context.Context, string, int64) ([]byte, error) {
 	return nil, nil
+}
+func (testSignerBackend) SealFragment(_ context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error) {
+	return &lattice.SealedEnvelope{Shard: in.Shard, Level: in.Level, Epoch: 1, Domain: in.Domain}, nil
+}
+func (testSignerBackend) ComputeTierHMAC(context.Context, string, uint64, int, []byte) (string, error) {
+	return "0000000000000000000000000000000000000000000000000000000000000000", nil
+}
+func (testSignerBackend) BuildManifest(_ context.Context, shard string, epoch uint64) (*lattice.Manifest, error) {
+	return &lattice.Manifest{Shard: shard, Epoch: epoch}, nil
 }
 
 func TestOpenKeylessBrokerModeHoldsNoMasterKey(t *testing.T) {

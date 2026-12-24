@@ -236,7 +236,7 @@ func TestArchFileSizeRatchet(t *testing.T) {
 func TestArchPackageSizeRatchet(t *testing.T) {
 	const defaultMaxPkgProdLines = 5000
 	legacyPkgCeilings := map[string]int{
-		"internal/service": 8490, // +keyless_broker.go (§7 split-custody broker client)
+		"internal/service": 8600, // +keyless_broker.go remote SealFragment/HMAC/Manifest client (§7 split-custody)
 	}
 
 	got := make(map[string]int)

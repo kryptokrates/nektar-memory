@@ -255,8 +255,10 @@ func printJSON(v any) error {
 }
 func cmdServe(args []string) error {
 	var g globalFlags
+	var ipcCfg server.IPCFlags
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
+	server.BindIPCFlags(fs, &ipcCfg)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -280,12 +282,11 @@ func cmdServe(args []string) error {
 	defer func() { _ = app.Close() }()
 
 	srv := server.New(app, version)
-	addr := g.listenAddr()
-	httpSrv := &http.Server{
-		Addr:              addr,
-		Handler:           srv,
-		ReadHeaderTimeout: 10 * time.Second,
+	if ep := strings.TrimSpace(ipcCfg.Endpoint); ep != "" {
+		return srv.ListenAndServeIPC(ctx, ep, ipcCfg.AllowSID, ipcCfg.AllowUID)
 	}
+	addr := g.listenAddr()
+	httpSrv := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

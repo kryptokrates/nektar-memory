@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/ipc"
 )
 
 // isExplicitlyAllowedOrigin reports whether origin is a local desktop plugin scheme (`app://*` or
@@ -168,7 +170,11 @@ func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 	if !checkMutationCSRF(w, r) {
 		return false
 	}
-	// 2. Bearer / X-Nektar-Token check when authentication is active.
+	// 2. Kernel-verified peer-authenticated IPC listener skips bearer-token files (already enforced fail-closed by ipc.NewHTTPServer).
+	if _, peerOK := ipc.PeerFromContext(r.Context()); peerOK {
+		return true
+	}
+	// 3. Bearer / X-Nektar-Token check when authentication is active.
 	if s.AuthToken == "" {
 		return true
 	}
