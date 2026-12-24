@@ -148,8 +148,6 @@ func run(args []string) error {
 		return cmdShare(rest)
 	case "proof":
 		return cmdProof(rest)
-	case "pr":
-		return cmdPR(rest)
 	case "handoff":
 		return cmdHandoff(rest)
 	case "adopt":
@@ -180,6 +178,8 @@ func run(args []string) error {
 		return cmdGround(rest)
 	case "verify":
 		return cmdVerify(rest)
+	case "fragment", "lineage", "explore", "backlinks":
+		return cmdExplore(cmd, rest)
 	case "repo":
 		return cmdRepo(rest)
 	case "ingest":

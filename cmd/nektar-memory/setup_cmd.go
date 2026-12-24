@@ -272,14 +272,14 @@ Usage:
 
 Everyday Commands:
   setup       Auto-connect Claude Code, Cursor, Codex & OpenBot + start silent background service
-  demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + .proof.html)
+  demo        Run the 60-second two-agent live demo (Agent A solves -> Agent B reuses + signed .zip)
   handoff     Build a compact, secret-safe context packet to switch agents mid-task (-copy, -out)
   ask         Search verified Library memories & notes (~10 ms; -include-discarded for Flight Recorder)
   remember    Save a private note manually into a Space
   undo        Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (-list)
-  share       Preview "Shared vs. Private" (auto-scrubs secrets) & save self-verifying .proof.html
-  adopt       Verify a .proof.html or .zip offline & adopt the solution for your own agents
-  verify      Verify any .proof.html, .zip archive, .md file, or receipt offline
+  share       Preview "Shared vs. Private" (auto-scrubs secrets) & save signed .zip bundle
+  adopt       Verify a .zip or .receipt.json offline & adopt the solution for your own agents
+  verify      Verify any .zip archive, .receipt.json, .md file, or receipt offline (or in local app)
   status      Show connected agents, saved memories & automatic work logs
 
 Run 'nektar-memory help --all' for background daemon, Git sync, Secret Doors & advanced commands.`)

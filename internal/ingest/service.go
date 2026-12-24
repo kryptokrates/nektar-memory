@@ -57,6 +57,7 @@ type Request struct {
 	ScrubPrivate       bool              `json:"scrubPrivate,omitempty"`
 	DryRun             bool              `json:"dryRun,omitempty"`
 	AutoAnchor         bool              `json:"autoAnchor,omitempty"`
+	SplitHeadings      bool              `json:"splitHeadings,omitempty"` // opt-in heading splitting; default false keeps 1 document = 1 atomic fragment
 	BorgGroup          string            `json:"borgGroup,omitempty"`
 	TargetWords        int               `json:"targetWords,omitempty"`
 	MaxFiles           int               `json:"maxFiles,omitempty"`

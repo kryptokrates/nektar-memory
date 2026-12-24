@@ -569,9 +569,15 @@ type FragmentLineageReport struct {
 	DecayRemainingSec    int64                    `json:"decayRemainingSec,omitempty"`
 	IsAuthority          bool                     `json:"isAuthority"`
 	AuthorityConflictSeq int64                    `json:"authorityConflictSeq,omitempty"`
-	Freshness            memindex.NoteFreshness   `json:"freshness"`
-	ActiveLawGates       []fragstore.ActiveLawRow `json:"activeLawGates,omitempty"`
-	Vertices             []FragmentLineageVertex  `json:"vertices"`
+	Freshness            memindex.NoteFreshness    `json:"freshness"`
+	ActiveLawGates       []fragstore.ActiveLawRow  `json:"activeLawGates,omitempty"`
+	Root                 *FragmentExploreNode      `json:"root,omitempty"`
+	Ancestors            []FragmentExploreNode     `json:"ancestors,omitempty"`
+	Descendants          []FragmentExploreNode     `json:"descendants,omitempty"`
+	Edges                []FragmentExploreEdge     `json:"edges,omitempty"`
+	Receipts             []FragmentExploreReceipt  `json:"receipts,omitempty"`
+	Backlinks            []FragmentExploreBacklink `json:"backlinks,omitempty"`
+	Vertices             []FragmentLineageVertex   `json:"vertices"`
 }
 
 func InspectFragmentLineage(ctx context.Context, env Env, space string, seq int64) (*FragmentLineageReport, error) {
@@ -638,6 +644,7 @@ func InspectFragmentLineage(ctx context.Context, env Env, space string, seq int6
 	if supBy, sErr := env.DB.SupersededBy(sp, seq); sErr == nil && supBy > 0 {
 		addVertex(sp, supBy, "superseded_by", "")
 	}
+	populateFragmentExplorer(ctx, env, rep)
 	return rep, nil
 }
 
@@ -723,11 +730,6 @@ func RevokeScopedBrainKeyRing(ctx context.Context, env Env, callerClientID, spac
 	if rotateEpoch && env.Engine != nil && env.Engine.Lattice() != nil {
 		if ep, rErr := env.Engine.Lattice().RotateEpoch(sp); rErr == nil {
 			out.NewBrainEpoch = ep
-		}
-	}
-	if env.Engine != nil {
-		if _, _, rErr := env.Engine.CommitSystemAuditRecord(ctx, memengine.RevocationsShard, "keyring-revoked", map[string]any{"kind": "keyring-revoked", "space": sp, "clearanceRoot": cr, "revokedUnix": time.Now().Unix()}, false); rErr != nil {
-			return nil, fmt.Errorf("service: commit keyring revocation fragment: %w", rErr)
 		}
 	}
 	if env.Engine != nil {

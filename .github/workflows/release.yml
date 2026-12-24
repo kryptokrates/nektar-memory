@@ -34,7 +34,7 @@ jobs:
           - { goos: linux,   goarch: arm64, ext: '',     archive: nektar-memory-linux-arm64.tar.gz }
           - { goos: darwin,  goarch: arm64, ext: '',     archive: nektar-memory-darwin-arm64.tar.gz }
           - { goos: darwin,  goarch: amd64, ext: '',     archive: nektar-memory-darwin-amd64.tar.gz }
-          - { goos: windows, goarch: amd64, ext: '.exe', archive: nektar-memory-windows-amd64.zip }
+          - { goos: windows, goarch: amd64, ext: '.exe', archive: nektar-memory-windows-amd64.tar.gz }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -54,11 +54,7 @@ jobs:
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+ ]]; then VERSION="0.1.0"; fi
           mkdir -p dist
           go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X main.version=${VERSION}" -o "dist/nektar-memory${{ matrix.ext }}" ./cmd/nektar-memory
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            (cd dist && zip -X -q "../${{ matrix.archive }}" "nektar-memory${{ matrix.ext }}")
-          else
-            tar -czf "${{ matrix.archive }}" -C dist "nektar-memory${{ matrix.ext }}"
-          fi
+          tar -czf "${{ matrix.archive }}" -C dist "nektar-memory${{ matrix.ext }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.archive }}

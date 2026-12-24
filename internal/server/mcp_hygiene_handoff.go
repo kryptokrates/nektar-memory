@@ -135,15 +135,6 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	sp := args.effectiveSpace()
 	switch act {
-	case "pr_proof":
-		return app.BuildGitHubPRProofBlock(ctx, service.ShareRequest{
-			Space:     sp,
-			Branch:    args.Branch,
-			SessionID: args.SessionID,
-			Seq:       args.Seq,
-			Text:      firstNonEmptyMCP(args.Text, args.Message),
-			DryRun:    args.DryRun,
-		})
 	case "share", "share_preview":
 		return app.Share(ctx, service.ShareRequest{
 			Space:     sp,
@@ -213,31 +204,6 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 			return nil, err
 		}
 		return map[string]any{"ok": true, "space": sp, "newEpoch": ep}, nil
-	case "export_zip":
-		pubOnly, err := resolveHandoffZonePublicOnly(args.Zone, args.PublicOnly)
-		if err != nil {
-			return nil, err
-		}
-		kr, err := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
-			Space:      sp,
-			PublicOnly: pubOnly,
-			MinEpoch:   args.MinEpoch,
-			MaxEpoch:   args.MaxEpoch,
-		})
-		if err != nil {
-			return nil, err
-		}
-		zipBytes, man, err := app.ExportScopedBrainZip(ctx, sp, kr)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true, "manifest": man, "keyRing": kr, "zipBase64": encodeBase64(zipBytes)}, nil
-	case "import_zip":
-		raw, err := decodeBase64(args.ZipBase64)
-		if err != nil {
-			return nil, err
-		}
-		return app.ImportScopedBrainZip(ctx, raw, sp, args.ExpectedIssuerPubHex)
 	default:
 		return nil, fmt.Errorf("unsupported handoff action %q", args.Action)
 	}
@@ -430,6 +396,7 @@ func compactRecallToolSchema() map[string]any {
 			"includeGraph":    map[string]any{"type": "boolean", "description": "Include 1-hop [[wikilinks]]"},
 			"includeSessions": map[string]any{"type": "boolean"},
 			"excludeStale":    map[string]any{"type": "boolean", "description": "Omit notes whose cited code files were deleted"},
+			"anchoredOnly":    map[string]any{"type": "boolean", "description": "Require on-chain anchored notes only (omit unanchored local drafts)"},
 		},
 	}
 }
@@ -439,8 +406,12 @@ func compactSpacesToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"list", "fragments", "lineage", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
+			"action":      map[string]any{"type": "string", "enum": []string{"list", "fragments", "lineage", "explore", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
 			"space":       map[string]any{"type": "string", "description": "Space name"},
+			"domain":      map[string]any{"type": "string", "description": "Optional domain filter (for fragments)"},
+			"zone":        map[string]any{"type": "string", "description": "Optional Access Zone filter: public|working|vault (for fragments)"},
+			"authority":   map[string]any{"type": "boolean", "description": "Pin/unpin fragment as a Pinned Rule (for pin_authority)"},
+			"pinned":      map[string]any{"type": "boolean", "description": "Pin/unpin state (for pin_authority)"},
 			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
 			"path":        map[string]any{"type": "string", "description": "File path in Space (for read/backlinks/promote_session)"},
 			"from":        map[string]any{"type": "string", "description": "Base or incoming Git branch/commit (for branch/diff/merge)"},

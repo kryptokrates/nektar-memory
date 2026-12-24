@@ -188,17 +188,23 @@ def _collect_refs(notes: list[dict[str, Any]]) -> list[dict[str, str]]:
         if space.startswith("proof-"):
             continue
         seq = str(note.get("seq") or "").strip()
+        hdp = str(note.get("hdp") or "").strip()[:12]
+        domain = str(note.get("domain") or "").strip()
+        epoch = str(note.get("epoch") or note.get("latticeEpoch") or "").strip()
         raw_path = str(note.get("path") or "").strip()
         commit = str(note.get("commitHash") or "").strip()[:12]
         raw_text = str(note.get("text") or note.get("snippet") or "")
         title = _extract_title(raw_text, raw_path.split("#", 1)[0] if raw_path else "")
-        dedup_key = f"{space}#{seq}" if seq else f"{space}:{raw_path}"
-        if dedup_key in seen:
+        dedup_key = f"{space}#{seq}" if seq else ""
+        if not dedup_key or dedup_key in seen:
             continue
         seen.add(dedup_key)
         refs.append({
             "space": space,
             "seq": seq,
+            "hdp": hdp,
+            "domain": domain,
+            "epoch": epoch,
             "path": raw_path,
             "commit": commit,
             "title": title,
@@ -299,6 +305,12 @@ def on_transform_llm_output(**kwargs: Any) -> Optional[str]:
         details: list[str] = []
         if ref.get("path"):
             details.append(f"{bt}{ref['path']}{bt}")
+        if ref.get("hdp"):
+            details.append(f"hdp:{bt}{ref['hdp']}{bt}")
+        if ref.get("domain"):
+            details.append(ref["domain"])
+        if ref.get("epoch"):
+            details.append(f"E{ref['epoch']}")
         if ref.get("commit"):
             details.append(f"Commit {bt}{ref['commit']}{bt}")
         suffix = f" ({' · '.join(details)})" if details else ""

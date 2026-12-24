@@ -13,7 +13,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-// cmdAdopt verifies a standalone `.proof.html`, signed `.zip`, `.receipt.json`, or `#archive=`/`#bundle=`
+// cmdAdopt verifies a signed `.zip`, `.receipt.json`, or `#archive=`/`#bundle=`
 // payload 100% offline and imports the verified solution into quarantined `memory/adopted/` so local
 // coding agents can immediately reuse it.
 func cmdAdopt(args []string) error {
@@ -32,7 +32,7 @@ func cmdAdopt(args []string) error {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("usage: nektar-memory adopt [-space <space>] <card.proof.html | archive.zip | receipt.json>")
+		return errors.New("usage: nektar-memory adopt [-space <space>] <archive.zip | receipt.json>")
 	}
 	source := strings.TrimSpace(fs.Arg(0))
 	cwd, _ := os.Getwd()

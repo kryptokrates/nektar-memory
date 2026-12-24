@@ -220,8 +220,8 @@ type StubReplacement struct {
 // without ever writing plaintext to disk or embedding local browser URLs in Markdown files.
 func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	ehShort := strings.ToLower(strings.TrimSpace(ehHex))
-	if len(ehShort) > 8 {
-		ehShort = ehShort[:8]
+	if len(ehShort) > 16 {
+		ehShort = ehShort[:16]
 	}
 	if ehShort == "" {
 		ehShort = "00000000"

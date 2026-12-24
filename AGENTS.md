@@ -1,11 +1,11 @@
 # nektar-memory — Living Memory Daemon Checklist
 
-**North Star (`../nektar/docs/specs/00-product-thesis.md`):** Fragment-first encrypted local memory, `[!LOCK]` secret vaulting, `<2 ms` drift verification, lossless Markdown/Obsidian projection, and offline `.proof.html` Proof Cards (`cmd/nektar-memory`, default `127.0.0.1:18422`, pure Go 1.27, `CGO_ENABLED=0`).
+**North Star (`../nektar/docs/specs/00-product-thesis.md`):** Fragment-first encrypted local memory, `[!LOCK]` secret vaulting, `<2 ms` drift verification, lossless Markdown/Obsidian projection, and offline signed `.zip` / `.receipt.json` proofs (`cmd/nektar-memory`, default `127.0.0.1:18422`, pure Go 1.27, `CGO_ENABLED=0`).
 
 ## 1. Memory & Security Invariants (`arch_test.go`)
 
 - **Fragment-first truth:** Encrypted SQLite/Git-DAG fragments (`nektar-core/{store,memrepo}`) are the sole source of truth. External folders and Obsidian vaults are reconstructable projections (`ingest` / `materialize`) requiring zero third-party plugins.
-- **Locked Vault `[!LOCK]` siphoning:** Every `> [!LOCK]`, `<!-- nektar:lock -->`, or `[LOCK]...[/LOCK]` span MUST be siphoned into a **Locked Vault** fragment (wire tier `80`) and replaced with a `{{NEKTAR_LOCK:...}}` / redacted placeholder before resting in **Working Memory** (wire tier `25`) or **Public** notes (`0`), entering FTS5, or leaving the machine in `.proof.html` shares.
+- **Locked Vault `[!LOCK]` siphoning:** Every `> [!LOCK]`, `<!-- nektar:lock -->`, or `[LOCK]...[/LOCK]` span MUST be siphoned into a **Locked Vault** fragment (wire tier `80`) and replaced with a `{{NEKTAR_LOCK:...}}` / redacted placeholder before resting in **Working Memory** (wire tier `25`) or **Public** notes (`0`), entering FTS5, or leaving the machine in shared exports.
 - **5-layer DAG & 3-repo DRY boundary (`TestArchLayerBoundaries`, `TestArchDRYAndPurityBoundaries`):**
   - `L0`: `ilang`, `memindex`, `extract`, `importer`, `judgebridge` (`ilang` is 100% offline — zero `net/http`)
   - `L1`: `dock`, `doors`, `materialize`, `ingest`, `hooks` · `L2`: `service` · `L3`: `server`, `gitremote` · `L4`: `e2e`

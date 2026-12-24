@@ -44,7 +44,7 @@ func (a *App) Supersede(ctx context.Context, clientID, space string, oldSeq int6
 	}
 	res, err := a.Remember(ctx, clientID, memengine.RememberInput{
 		Shard: sp, Branch: "main", Level: oldRec.Level, Class: cls, Text: body,
-		Refines: []core.RefinementEdge{{Kind: core.RefinementSupersedes, TargetShard: sp, TargetSeq: oldSeq, Reason: why}},
+		Refines: []core.RefinementEdge{{Kind: core.RefinementSupersedes, TargetShard: sp, TargetSeq: oldSeq, TargetHDP: oldRec.HDP, TargetLeaf: oldRec.Leaf, Reason: why}},
 	})
 	if err != nil {
 		return nil, err
@@ -72,13 +72,14 @@ func (a *App) ConfirmNote(ctx context.Context, clientID, space string, seq int64
 			return err
 		}
 	}
-	if rec, err := a.DB.GetFragment(sp, seq); err != nil || rec.Seq == 0 {
+	rec, err := a.DB.GetFragment(sp, seq)
+	if err != nil || rec.Seq == 0 {
 		return fmt.Errorf("service: target note %s#%d not found", sp, seq)
 	}
 	if _, err := a.Remember(ctx, actor, memengine.RememberInput{
 		Shard: sp, Branch: "main", Level: memengine.DefaultPrivateNoteLevel, Class: "corroboration",
 		Text:    fmt.Sprintf("Corroborated %s#%d by %s", sp, seq, actor),
-		Refines: []core.RefinementEdge{{Kind: core.RefinementCorroborates, TargetShard: sp, TargetSeq: seq, Reason: "owner/agent corroboration"}},
+		Refines: []core.RefinementEdge{{Kind: core.RefinementCorroborates, TargetShard: sp, TargetSeq: seq, TargetHDP: rec.HDP, TargetLeaf: rec.Leaf, Reason: "owner/agent corroboration"}},
 	}); err != nil {
 		return fmt.Errorf("service: commit corroboration fragment: %w", err)
 	}

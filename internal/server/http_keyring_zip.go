@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
@@ -47,72 +46,4 @@ func (s *Server) handleRotateSpaceEpoch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "space": space, "newEpoch": ep})
-}
-
-func (s *Server) handleExportScopedBrainZip(w http.ResponseWriter, r *http.Request) {
-	space := strings.TrimSpace(r.PathValue("space"))
-	var req struct {
-		KeyRing *lattice.KeyRing `json:"keyRing,omitempty"`
-	}
-	if r.Body != nil && r.Body != http.NoBody {
-		if err := json.NewDecoder(io.LimitReader(r.Body, 512<<10)).Decode(&req); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-	zipBytes, man, err := s.App.ExportScopedBrainZip(r.Context(), space, req.KeyRing)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"manifest":  man,
-		"zipBase64": base64.StdEncoding.EncodeToString(zipBytes),
-	})
-}
-
-func (s *Server) handleVerifyScopedBrainZip(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ZipBase64         string `json:"zipBase64"`
-		ExpectedIssuerPub string `json:"expectedIssuerPubHex,omitempty"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 36<<20)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.ZipBase64))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	rep, err := service.VerifyScopedBrainZip(raw, req.ExpectedIssuerPub)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rep)
-}
-
-func (s *Server) handleImportScopedBrainZip(w http.ResponseWriter, r *http.Request) {
-	space := strings.TrimSpace(r.PathValue("space"))
-	var req struct {
-		ZipBase64         string `json:"zipBase64"`
-		ExpectedIssuerPub string `json:"expectedIssuerPubHex,omitempty"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 36<<20)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.ZipBase64))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	res, err := s.App.ImportScopedBrainZip(r.Context(), raw, space, req.ExpectedIssuerPub)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
 }

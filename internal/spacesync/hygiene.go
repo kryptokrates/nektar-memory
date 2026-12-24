@@ -150,6 +150,8 @@ func AttachAutoSupersessionEdges(
 			Kind:        core.RefinementSupersedes,
 			TargetShard: in.Shard,
 			TargetSeq:   oldSeq,
+			TargetHDP:   oldRec.HDP,
+			TargetLeaf:  oldRec.Leaf,
 			Reason:      "auto-superseded older fix on " + fileKey + ":" + symKey,
 		})
 		superseded = append(superseded, oldSeq)

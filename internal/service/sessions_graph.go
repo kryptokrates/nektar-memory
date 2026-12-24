@@ -224,7 +224,6 @@ type PromoteSessionResult struct {
 	Commit        string                   `json:"commitHash,omitempty"`
 	Title         string                   `json:"title,omitempty"`
 	ReceiptToken  string                   `json:"receiptToken,omitempty"`
-	ProofCardPath string                   `json:"proofCardPath,omitempty"`
 	Capsule       *memindex.SessionCapsule `json:"capsule,omitempty"`
 }
 
@@ -373,10 +372,7 @@ func (a *App) promoteSessionInternal(
 	_ = a.Index.MarkSessionPromoted(ctx, cap.SessionID, rem.Seq, rcptTok, cap.TraceRoot, cap.QualityTier)
 	cap.PromotedSeq = rem.Seq
 	cap.ReceiptToken = rcptTok
-	var proofPath string
-	if auto {
-		proofPath = a.WriteLatestAutoProofCard(ctx, rem.Shard, cap.SessionID, cap.CWD)
-	}
+	_ = auto
 	return &PromoteSessionResult{
 		OK:            true,
 		AutoPromoted:  auto,
@@ -390,7 +386,6 @@ func (a *App) promoteSessionInternal(
 		Seq:           rem.Seq,
 		Commit:        rem.CommitHash,
 		ReceiptToken:  rcptTok,
-		ProofCardPath: proofPath,
 		Capsule:       cap,
 	}, nil
 }

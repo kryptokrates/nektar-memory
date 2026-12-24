@@ -103,7 +103,7 @@ func cmdPulse() error {
 	return nil
 }
 
-// openInDefaultBrowser opens a local .proof.html file in the user's default browser without blocking.
+// openInDefaultBrowser opens a local path or URL in the user's default browser without blocking.
 func openInDefaultBrowser(targetPath string) error {
 	abs, err := filepath.Abs(strings.TrimSpace(targetPath))
 	if err != nil {

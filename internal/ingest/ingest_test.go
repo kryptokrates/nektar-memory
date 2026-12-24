@@ -128,12 +128,13 @@ func TestIngest_MixedVault_1To1GitTree_SectionChunks_DockedAIPass2_AndIncrementa
 
 	svc := NewService(mem)
 
-	// Pass 1: Ingest mixed folder (UTF-8 + code + PDF binary) with 1-batch AutoAnchor.
+	// Pass 1: Ingest mixed folder (UTF-8 + code + PDF binary) with opt-in SplitHeadings + 1-batch AutoAnchor.
 	res1, err := svc.Run(ctx, Request{
-		Source:      vault,
-		Repo:        "research-vault",
-		TargetWords: 180,
-		AutoAnchor:  true,
+		Source:        vault,
+		Repo:          "research-vault",
+		TargetWords:   180,
+		SplitHeadings: true,
+		AutoAnchor:    true,
 	})
 	if err != nil {
 		t.Fatalf("Pass 1 Run: %v", err)

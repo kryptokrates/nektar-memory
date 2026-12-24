@@ -1,14 +1,11 @@
 package dock
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -57,74 +54,6 @@ func RenderMCPBManifest(version, goos string) ([]byte, error) {
 		return nil, fmt.Errorf("validate rendered mcpb manifest: %w", err)
 	}
 	return rendered, nil
-}
-
-// PackMCPB builds a self-contained .mcpb ZIP bundle (manifest.json + bin/nektar[.exe]) in pure Go.
-func PackMCPB(outPath, binaryPath, version, goos string) error {
-	manifest, err := RenderMCPBManifest(version, goos)
-	if err != nil {
-		return err
-	}
-	binFile, err := os.Open(binaryPath) //nolint:gosec // caller-supplied build artifact path
-	if err != nil {
-		return fmt.Errorf("open binary %s: %w", binaryPath, err)
-	}
-	defer binFile.Close()
-	st, err := binFile.Stat()
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o750); err != nil {
-		return err
-	}
-	tmp := outPath + ".tmp"
-	zf, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // controlled output path
-	if err != nil {
-		return err
-	}
-	zw := zip.NewWriter(zf)
-	if err := writeMCPBEntry(zw, "manifest.json", 0o644, bytes.NewReader(manifest)); err != nil {
-		_ = zw.Close()
-		_ = zf.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	entryName := "bin/nektar"
-	if strings.EqualFold(goos, "windows") || strings.EqualFold(goos, "win32") {
-		entryName = "bin/nektar.exe"
-	}
-	mode := st.Mode().Perm()
-	if mode == 0 {
-		mode = 0o755
-	}
-	if err := writeMCPBEntry(zw, entryName, mode, binFile); err != nil {
-		_ = zw.Close()
-		_ = zf.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := zw.Close(); err != nil {
-		_ = zf.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := zf.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, outPath)
-}
-
-func writeMCPBEntry(zw *zip.Writer, name string, perm os.FileMode, r io.Reader) error {
-	hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
-	hdr.SetMode(perm)
-	w, err := zw.CreateHeader(hdr)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(w, r)
-	return err
 }
 
 // --- Comment-preserving YAML AST helpers (gopkg.in/yaml.v3) ---

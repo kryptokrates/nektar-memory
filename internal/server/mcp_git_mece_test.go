@@ -361,19 +361,7 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in hygiene(action=doors): %s", string(rawDoors))
 	}
 
-	// 4. handoff(action="pr_proof") + handoff(action="boot_packet") + Locked Vault export rejection!
-	prOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
-		"action": "pr_proof",
-		"space":  "mece-space",
-		"seq":    remSeq,
-		"dryRun": true,
-	})
-	if prOut["markdown"] == nil && prOut["proofBlock"] == nil {
-		rawPR, _ := json.Marshal(prOut)
-		if !strings.Contains(string(rawPR), "nektar") {
-			t.Fatalf("unexpected handoff(pr_proof) output: %s", string(rawPR))
-		}
-	}
+	// 4. handoff(action="boot_packet") + Locked Vault export rejection!
 	bootOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
 		"action": "boot_packet",
 		"space":  "mece-space",

@@ -24,6 +24,7 @@ func (s *Server) registerUXRoutes() {
 	s.mux.HandleFunc("GET /v1/spaces/{space}/fragments", s.handleSpaceFragments)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/view-as", s.handleSpaceViewAs)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/fragments/{seq}/lineage", s.handleFragmentLineage)
+	s.mux.HandleFunc("GET /v1/spaces/{space}/fragments/{seq}/explore", s.handleFragmentLineage)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/fragments/{seq}/authority", s.handleFragmentAuthority)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/active-law", s.handleListActiveLaw)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/active-law", s.handlePromoteActiveLaw)

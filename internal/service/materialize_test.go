@@ -170,7 +170,7 @@ func TestMaterialize_SlotEvolution_HistoricalTimeTravel_Formats_AndAntiClobber(t
 	if err := os.WriteFile(docPath, []byte(v1Doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ing1, err := app.Ingest(ctx, ingest.Request{Source: srcDir, Repo: "evo-space"})
+	ing1, err := app.Ingest(ctx, ingest.Request{Source: srcDir, Repo: "evo-space", SplitHeadings: true})
 	if err != nil {
 		t.Fatalf("Ingest v1: %v", err)
 	}

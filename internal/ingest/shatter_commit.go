@@ -15,6 +15,8 @@ import (
 
 type boundLockRef struct {
 	seq      int64
+	hdp      string
+	leaf     string
 	eh16     string
 	syntax   string
 	lockPath string
@@ -108,12 +110,18 @@ func planShatteredScannedItem(
 	normPath string,
 	item ScannedItem,
 	mustScrub bool,
+	splitHeadings bool,
 ) (shatteredItemPlan, *BlockedFile) {
 	if isGeneratedReadOnlyIndex(normPath, item.Text) {
 		return shatteredItemPlan{skip: true}, nil
 	}
 	cleanText, priorNoteSeq := stripMaterializedProjectionWrapper(item.Text)
-	shattered := materialize.ShatterDocument(normPath, item.MediaType, cleanText)
+	var shattered materialize.ShatteredDoc
+	if splitHeadings {
+		shattered = materialize.ShatterDocument(normPath, item.MediaType, cleanText)
+	} else {
+		shattered = materialize.ShatterDocumentAtomic(normPath, item.MediaType, cleanText)
+	}
 	if len(shattered.Slots) == 0 {
 		return shatteredItemPlan{skip: true}, nil
 	}
@@ -205,6 +213,8 @@ func (s *Service) commitLocksForShatteredDoc(
 		}
 		refs[i] = boundLockRef{
 			seq:      r.Seq,
+			hdp:      stored.HDP,
+			leaf:     stored.Leaf,
 			eh16:     eh16,
 			syntax:   lk.Syntax,
 			lockPath: fmt.Sprintf("%s#__lock_%d", sh.RelPath, lk.Index),
@@ -275,7 +285,10 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 	}
 
 	const maxRefinesPerInput = 32
-	remRefines := spec.refines
+	// Keep parent fragment at its requested zone (Public/Working Memory); do not attach
+	// parent -> lock(L80) RefinementRefines edges (which rightly trigger Bell-LaPadula elevation).
+	// The Explorer derives parent <-> lock links directly from {{NEKTAR_LOCK:space#seq:...}} tokens.
+	remRefines := append([]core.RefinementEdge(nil), spec.refines...)
 	takeRefines := func() []core.RefinementEdge {
 		if len(remRefines) == 0 {
 			return nil
@@ -284,6 +297,47 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 		chunk := remRefines[:n]
 		remRefines = remRefines[n:]
 		return chunk
+	}
+
+	// Atomic Fragment Default: when SplitHeadings=false and document fits in 1 slot,
+	// commit it directly as ONE immutable fragment — zero doc-spine sidecar, zero #slot_* shattering.
+	if !spec.req.SplitHeadings && len(sh.Slots) == 1 {
+		atomicClass := strings.TrimSpace(spec.req.Class)
+		if atomicClass == "" {
+			atomicClass = "note"
+		}
+		inputs := []memory.RememberInput{{
+			Shard:             spec.repo,
+			Branch:            spec.branch,
+			Path:              spec.op.normPath,
+			MediaType:         sh.MediaType,
+			Text:              boundBodies[0] + sh.Slots[0].SeparatorAfter,
+			TreeFileBytes:     treeBytes,
+			TreeFileMediaType: sh.MediaType,
+			PreserveTree:      spec.op.preserveTree,
+			Source:            spec.op.sourceTag,
+			Level:             spec.req.Level,
+			Class:             atomicClass,
+			Public:            spec.req.Public,
+			BorgGroup:         spec.req.BorgGroup,
+			Distilled:         spec.distill,
+			Principal:         spec.req.Principal,
+			Refines:           takeRefines(),
+			AutoAnchor:        false,
+			ModelIDOverride:   spec.op.modelOverride,
+			CommitMessage:     fmt.Sprintf("ingest: %s", spec.op.normPath),
+		}}
+		for len(remRefines) > 0 {
+			inputs = append(inputs, memory.RememberInput{
+				Shard: spec.repo, Branch: spec.branch, Path: spec.op.normPath + "#__retract",
+				MediaType: "text/plain", Text: "ingest:superseded-refs", PreserveTree: true,
+				Source: spec.op.sourceTag, Level: spec.req.Level, Class: "retraction",
+				Public: spec.req.Public, BorgGroup: spec.req.BorgGroup, Distilled: spec.distill,
+				Principal: spec.req.Principal, Refines: takeRefines(), ModelIDOverride: spec.op.modelOverride,
+				CommitMessage: fmt.Sprintf("ingest: link extra refs for %s", spec.op.normPath),
+			})
+		}
+		return inputs, nil
 	}
 
 	inputs := make([]memory.RememberInput, 0, 1+len(sh.Slots))

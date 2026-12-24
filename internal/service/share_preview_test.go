@@ -1,15 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/memengine"
-	"github.com/kryptokrates/nektar-core/receipt"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -101,9 +101,8 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 		t.Fatalf("private data leaked into SanitizedMarkdown:\n%s", preview.SanitizedMarkdown)
 	}
 
-	// 4. Execute Share: produces a 1-click `#archive=` Proof Card URL whose decoded `.zip`
-	//    verifies 100% offline via nektar-core/archive (same engine as internal/verifycore)
-	//    and contains ZERO bytes of private notes or secrets!
+	// 4. Execute Share: produces standard JSON bundle bytes that verify offline
+	//    and contain ZERO bytes of private notes or secrets!
 	shared, err := app.Share(ctx, ShareRequest{
 		Space:          "project/payments",
 		SessionID:      "sess-pay-fix",
@@ -113,46 +112,21 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 	if err != nil {
 		t.Fatalf("Share(live): %v", err)
 	}
-	if !strings.HasPrefix(shared.ProofCardURL, receipt.DefaultVerifyPortalURL+"#archive=") {
-		t.Fatalf("expected 1-click #archive= Proof Card URL, got %q", shared.ProofCardURL)
+	if len(shared.ArchiveBytes) == 0 {
+		t.Fatalf("expected non-empty JSON bundle bytes")
 	}
-
-	decodedZip, err := receipt.DecodeProofCardArchiveFragment(shared.ProofCardURL)
-	if err != nil {
-		t.Fatalf("DecodeProofCardArchiveFragment: %v", err)
+	if strings.Contains(string(shared.ArchiveBytes), fakeStripe) ||
+		strings.Contains(string(shared.ArchiveBytes), "merch_secret_999") ||
+		strings.Contains(string(shared.ArchiveBytes), "Internal Q4 roadmap") ||
+		strings.Contains(string(shared.ArchiveBytes), "SUPER_PRIVATE_VAULT") {
+		t.Fatalf("CRITICAL: private note or secret leaked into shared JSON bundle bytes!")
 	}
-	if strings.Contains(string(decodedZip), fakeStripe) ||
-		strings.Contains(string(decodedZip), "merch_secret_999") ||
-		strings.Contains(string(decodedZip), "Internal Q4 roadmap") ||
-		strings.Contains(string(decodedZip), "SUPER_PRIVATE_VAULT") {
-		t.Fatalf("CRITICAL: private note or secret leaked into shared archive bytes!")
-	}
-
-	rep, err := archive.VerifySpaceArchive(ctx, decodedZip, archive.ArchiveVerifyOptions{
-		OfflineStructural: true,
+	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(shared.ArchiveBytes), memrepo.CapsuleVerifyOpts{
+		MemoryMode:           true,
+		RequireSignedTrailer: true,
 	})
-	if err != nil || rep == nil || !rep.OK || !rep.ManifestSigned {
-		t.Fatalf("expected shared Proof Card archive to verify 100%% offline, got rep=%+v err=%v", rep, err)
-	}
-
-	cardHTML := RenderStandaloneProofCardHTML(shared)
-	cardStr := string(cardHTML)
-	if !strings.Contains(cardStr, `id="nektar-archive"`) || !strings.Contains(cardStr, "Als Erinnerung übernehmen") || strings.Contains(cardStr, fakeStripe) {
-		t.Fatalf("unexpected standalone Proof Card HTML")
-	}
-	if strings.Contains(cardStr, "nektar.run/verify") {
-		t.Fatalf("standalone Proof Card HTML must not link to removed nektar.run/verify URI")
-	}
-	extractedZip, ok := ExtractProofCardArchiveBytes(cardHTML)
-	if !ok || len(extractedZip) == 0 {
-		t.Fatalf("expected ExtractProofCardArchiveBytes to decode embedded signed .zip from .proof.html")
-	}
-	repHTML, err := archive.VerifySpaceArchive(ctx, extractedZip, archive.ArchiveVerifyOptions{
-		OfflineStructural: true,
-		RequireSignature:  true,
-	})
-	if err != nil || repHTML == nil || !repHTML.OK || !repHTML.ManifestSigned {
-		t.Fatalf("expected embedded .zip from .proof.html to verify offline, got rep=%+v err=%v", repHTML, err)
+	if err != nil || rep == nil || !rep.OK || !rep.TrailerVerified {
+		t.Fatalf("expected shared JSON bundle to verify 100%% offline, got rep=%+v err=%v", rep, err)
 	}
 
 	// 5. Anti-Poisoning Share Guard: an unresolved `discarded` dead-end session MUST be blocked by default!
@@ -174,7 +148,7 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 	}
 }
 
-func TestAutoPromoteWritesZeroDirtyGitLatestProofCardWithFourQuestions(t *testing.T) {
+func TestAutoPromoteWritesZeroDirtyGitVerifiedWork(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -208,28 +182,5 @@ func TestAutoPromoteWritesZeroDirtyGitLatestProofCardWithFourQuestions(t *testin
 	res, promoted, err := app.AutoPromoteWorkIfEligible(ctx, "claude", "sess-auto-card")
 	if err != nil || !promoted || res == nil {
 		t.Fatalf("expected AutoPromoteWorkIfEligible to promote, got promoted=%v res=%+v err=%v", promoted, res, err)
-	}
-	wantDir := filepath.Join(repoDir, ".git", "nektar")
-	if filepath.Dir(res.ProofCardPath) != wantDir || !strings.HasSuffix(res.ProofCardPath, ".proof.html") || strings.HasSuffix(res.ProofCardPath, "latest.proof.html") {
-		t.Fatalf("expected immutable <hash>.proof.html inside %q, got %q", wantDir, res.ProofCardPath)
-	}
-	rawCard, err := os.ReadFile(res.ProofCardPath)
-	if err != nil {
-		t.Fatalf("read auto-generated latest.proof.html: %v", err)
-	}
-	htmlStr := string(rawCard)
-	for _, want := range []string{
-		"1. Angabe von Agent / Quelle",
-		"2. Aus Nachweis belegt",
-		"3. Beobachtet &amp; geprüft",
-		"4. Zeitstempel",
-		"Beobachtet:",
-		"Erfasst:",
-		"Bestätigt:",
-		"internal/pool/worker.go",
-	} {
-		if !strings.Contains(htmlStr, want) {
-			t.Fatalf("latest.proof.html missing 4-question proof element %q", want)
-		}
 	}
 }

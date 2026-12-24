@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"path"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/lattice"
@@ -14,29 +13,23 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-const ScopedBrainZipFormat = fraglaw.ScopedBrainZipFormat
-
 var ErrLockedVaultKeyRingForbidden = fraglaw.ErrLockedVaultKeyRingForbidden
 
 type (
-	ScopedBrainKeyRingInput    = fraglaw.ScopedBrainKeyRingInput
-	ScopedBrainZipNoteEntry    = fraglaw.ScopedBrainZipNoteEntry
-	ScopedBrainZipManifest     = fraglaw.ScopedBrainZipManifest
-	ScopedBrainZipVerifyReport = fraglaw.ScopedBrainZipVerifyReport
-	ScopedBrainImportResult    = fraglaw.ScopedBrainImportResult
-	ViewAsRequest              = fraglaw.ViewAsRequest
-	FragmentViewRow            = fraglaw.FragmentViewRow
-	ViewAsResult               = fraglaw.ViewAsResult
-	PromoteActiveLawInput      = fraglaw.PromoteActiveLawInput
-	PromoteActiveLawResult     = fraglaw.PromoteActiveLawResult
-	FragmentLineageVertex      = fraglaw.FragmentLineageVertex
-	FragmentLineageReport      = fraglaw.FragmentLineageReport
-	RevokeKeyRingResult        = fraglaw.RevokeKeyRingResult
-	RecallHitExplanation       = fraglaw.RecallHitExplanation
-	SuppressedRecallSummary    = fraglaw.SuppressedRecallSummary
-	RecallDetailedResult       = fraglaw.RecallDetailedResult
-	RememberPreviewResult      = fraglaw.RememberPreviewResult
-	DefenseDigest              = fraglaw.DefenseDigest
+	ScopedBrainKeyRingInput = fraglaw.ScopedBrainKeyRingInput
+	ViewAsRequest           = fraglaw.ViewAsRequest
+	FragmentViewRow         = fraglaw.FragmentViewRow
+	ViewAsResult            = fraglaw.ViewAsResult
+	PromoteActiveLawInput   = fraglaw.PromoteActiveLawInput
+	PromoteActiveLawResult  = fraglaw.PromoteActiveLawResult
+	FragmentLineageVertex   = fraglaw.FragmentLineageVertex
+	FragmentLineageReport   = fraglaw.FragmentLineageReport
+	RevokeKeyRingResult     = fraglaw.RevokeKeyRingResult
+	RecallHitExplanation    = fraglaw.RecallHitExplanation
+	SuppressedRecallSummary = fraglaw.SuppressedRecallSummary
+	RecallDetailedResult    = fraglaw.RecallDetailedResult
+	RememberPreviewResult   = fraglaw.RememberPreviewResult
+	DefenseDigest           = fraglaw.DefenseDigest
 )
 
 func (a *App) fragEnv() fraglaw.Env {
@@ -73,48 +66,6 @@ func (a *App) RotateSpaceEpoch(space string) (uint64, error) {
 
 func (a *App) IssueScopedBrainKeyRing(ctx context.Context, in ScopedBrainKeyRingInput) (*lattice.KeyRing, error) {
 	return fraglaw.IssueScopedBrainKeyRing(ctx, a.fragEnv(), in, true, in.Label)
-}
-
-func (a *App) ExportScopedBrainZip(ctx context.Context, space string, kr *lattice.KeyRing) ([]byte, *ScopedBrainZipManifest, error) {
-	return fraglaw.ExportScopedBrainZip(ctx, a.fragEnv(), space, kr)
-}
-
-func VerifyScopedBrainZip(zipBytes []byte, expectedIssuerPubHex string) (*ScopedBrainZipVerifyReport, error) {
-	return fraglaw.VerifyScopedBrainZip(zipBytes, expectedIssuerPubHex)
-}
-
-func (a *App) ImportScopedBrainZip(ctx context.Context, zipBytes []byte, targetSpace, expectedIssuerPubHex string) (*ScopedBrainImportResult, error) {
-	rep, err := fraglaw.VerifyScopedBrainZip(zipBytes, expectedIssuerPubHex)
-	if err != nil {
-		return nil, err
-	}
-	files, err := fraglaw.ReadSafeBrainZipFiles(zipBytes)
-	if err != nil {
-		return nil, err
-	}
-	man := fraglaw.ParseManifestFromFiles(files)
-	dst := strings.TrimSpace(targetSpace)
-	if dst == "" {
-		dst = man.Space
-	}
-	qDir := fraglaw.SafeImportQuarantineDir(man.Space)
-	imported := 0
-	for _, n := range man.Notes {
-		lvl := n.WireTier
-		if lvl < 0 || lvl >= memengine.LockedNoteLevel {
-			lvl = memengine.DefaultPrivateNoteLevel
-		}
-		rel := qDir + "/" + path.Base(n.ZipPath)
-		if _, rErr := a.Remember(ctx, "import:brain_pack", memengine.RememberInput{
-			Shard: dst, Path: rel, Text: string(files[n.ZipPath]), Level: lvl, Source: "import:" + man.Space,
-		}); rErr != nil {
-			return nil, rErr
-		}
-		imported++
-	}
-	return &ScopedBrainImportResult{
-		OK: true, TargetSpace: dst, SourceSpace: man.Space, ImportedNotes: imported, QuarantineDir: qDir, Verification: rep,
-	}, nil
 }
 
 func (a *App) RecallDetailed(ctx context.Context, opts RecallOptions) (*RecallDetailedResult, error) {

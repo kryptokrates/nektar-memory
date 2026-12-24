@@ -88,18 +88,6 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 	defer func() { _ = app.Close() }()
 	backend := hooks.NewInProcessBackendWithIndex(app.Engine, app.Index, app.Grace)
 	backend.RememberNote = app.Remember
-	backend.OnWorkPromoted = app.WriteLatestAutoProofCard
-	backend.BuildPRProof = func(ctx context.Context, space, sessionID, cwd string) (string, int, error) {
-		res, bErr := app.BuildGitHubPRProofBlock(ctx, service.ShareRequest{
-			Space:     space,
-			SessionID: sessionID,
-			CWD:       cwd,
-		})
-		if bErr != nil || res == nil {
-			return "", 0, bErr
-		}
-		return res.MarkdownBlock, res.SecretsScrubbed, nil
-	}
 	runner := hooks.NewRunner(backend)
 	if code := runner.Run(ctx, runnerArgs, os.Stdin, os.Stdout, os.Stderr); code != 0 {
 		return fmt.Errorf("hook exited with code %d", code)

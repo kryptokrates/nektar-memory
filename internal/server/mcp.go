@@ -73,10 +73,11 @@ type rememberArgs struct {
 	CommitMessage string `json:"commitMessage,omitempty"`
 	CWD           string `json:"cwd,omitempty"`
 	Origin        string `json:"origin,omitempty"`
-	Public        bool   `json:"public,omitempty"`
-	Locked        bool   `json:"locked,omitempty"`
-	Supersedes    int64  `json:"supersedes,omitempty"`
-	AutoAnchor    bool   `json:"autoAnchor,omitempty"`
+	Public        bool                 `json:"public,omitempty"`
+	Locked        bool                 `json:"locked,omitempty"`
+	Supersedes    int64                `json:"supersedes,omitempty"`
+	Refines       []rememberRefineArg  `json:"refines,omitempty"`
+	AutoAnchor    bool                 `json:"autoAnchor,omitempty"`
 	DryRun        bool   `json:"dryRun,omitempty"`
 	Exclude       bool   `json:"exclude,omitempty"`
 	ExcludeReason string `json:"excludeReason,omitempty"`
@@ -98,6 +99,7 @@ type recallArgs struct {
 	IncludeSessions bool   `json:"includeSessions,omitempty"`
 	ExcludeStale    bool   `json:"excludeStale,omitempty"`
 	SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty"`
+	AnchoredOnly    bool   `json:"anchoredOnly,omitempty"`
 	Explain         bool   `json:"explain,omitempty"`
 	RuledOutOnly    bool   `json:"ruledOutOnly,omitempty"`
 	CWD             string `json:"cwd,omitempty"`
@@ -141,6 +143,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			Public:        isPub,
 			Level:         lvl,
 			Supersedes:    args.Supersedes,
+			Refines:       resolveRememberRefineEdges(ctx, app, sp, args.Refines),
 			AutoAnchor:    args.AutoAnchor,
 		}
 		if args.Exclude {
@@ -202,7 +205,8 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			SinceUnix:            sinceTS,
 			UntilUnix:            untilTS,
 			Explain:              args.Explain,
-			AllowUnanchoredDraft: true,
+			AllowUnanchoredDraft: !args.AnchoredOnly,
+			AnchoredOnly:         args.AnchoredOnly,
 			IncludeGraph:         args.IncludeGraph,
 			IncludeSessions:      args.IncludeSessions,
 			ExcludeStale:         args.ExcludeStale,
@@ -242,7 +246,7 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 	}
 	type groundedArgs struct {
 		Claims               []groundedClaim `json:"claims"`
-		AllowUnanchoredDraft bool            `json:"allowUnanchoredDraft,omitempty"`
+		AllowUnanchoredDraft *bool           `json:"allowUnanchoredDraft,omitempty"`
 		AutoAnchor           bool            `json:"autoAnchor,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
@@ -282,13 +286,13 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 						},
 					},
 				},
-				"allowUnanchoredDraft": map[string]any{"type": "boolean", "description": "Allow citing recent local notes before 20s background timestamping finishes (default: true)"},
+				"allowUnanchoredDraft": map[string]any{"type": "boolean", "description": "Allow citing unanchored local notes before background anchoring finishes (default: true; set false for strict anchored-only §5 grounding)"},
 			},
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
-		allowDraft := args.AllowUnanchoredDraft
-		if !args.AutoAnchor && !args.AllowUnanchoredDraft {
-			allowDraft = true
+		allowDraft := !args.AutoAnchor
+		if args.AllowUnanchoredDraft != nil {
+			allowDraft = *args.AllowUnanchoredDraft
 		}
 		claims := make([]receipt.Claim, 0, len(args.Claims))
 		for _, cl := range args.Claims {
@@ -404,7 +408,7 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spaces",
 		Title:       "Manage Memory Spaces",
-		Description: "Manage Git-versioned Memory Spaces & files. Actions: `list` (), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, from, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (folderPath, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
+		Description: "Manage Git-versioned Memory Spaces & immutable fragments. Actions: `list` (), `fragments` (space, zone?, domain?, q?), `lineage` / `explore` (space, seq), `pin_authority` (space, seq, pinned), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, from, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (folderPath, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -502,7 +506,7 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 			Space: firstNonEmptyMCP(sp, memengine.PersonalSpace), ViewerKind: "agent", ClientID: clientID,
 			Query: args.Query, Domain: args.Domain, Zone: args.Zone, Limit: args.Limit,
 		})
-	case "lineage":
+	case "lineage", "explore":
 		return app.InspectFragmentLineage(ctx, sp, args.Seq)
 	case "pin_authority":
 		pin := true

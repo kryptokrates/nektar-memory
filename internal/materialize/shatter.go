@@ -164,8 +164,18 @@ func FormatUnsealedLock(syntax, secret string) string {
 	}
 }
 
+// ShatterDocumentAtomic keeps the entire document as a single immutable fragment,
+// extracting only inline [!LOCK] spans into Locked Vault child blocks.
+func ShatterDocumentAtomic(relPath, mediaType, rawText string) ShatteredDoc {
+	return shatterDocument(relPath, mediaType, rawText, false)
+}
+
 // ShatterDocument decomposes any UTF-8 text or Markdown file into ordered lossless slots and Level-80 LockBlocks.
 func ShatterDocument(relPath, mediaType, rawText string) ShatteredDoc {
+	return shatterDocument(relPath, mediaType, rawText, true)
+}
+
+func shatterDocument(relPath, mediaType, rawText string, splitHeadings bool) ShatteredDoc {
 	cleanRel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
 	normBytes := NormalizeLF([]byte(rawText))
 	sum := sha256.Sum256(normBytes)
@@ -184,13 +194,15 @@ func ShatterDocument(relPath, mediaType, rawText string) ShatteredDoc {
 	substituted := preserveExistingRedactedStubs(applyTempLockTokens(normBytes, locks), isMD)
 
 	var spans []namedSpan
-	if isMD {
-		spans = splitMarkdownSpans(substituted)
-	} else {
-		spans = splitPlainTextSpans(substituted)
+	if splitHeadings {
+		if isMD {
+			spans = splitMarkdownSpans(substituted)
+		} else {
+			spans = splitPlainTextSpans(substituted)
+		}
 	}
 	if len(spans) == 0 {
-		spans = []namedSpan{{key: "slot_0010_doc", start: 0, end: len(substituted)}}
+		spans = []namedSpan{{key: "doc", start: 0, end: len(substituted)}}
 	}
 
 	slots := make([]ShatteredSlot, 0, len(spans))

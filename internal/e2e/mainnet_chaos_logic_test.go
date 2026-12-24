@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"fmt"
@@ -293,39 +292,13 @@ func TestChaos03_AdversarialTamperingReceiptsArchivesAndPushGuard(t *testing.T) 
 
 func tamperZipEntry(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		t.Fatalf("open zip: %v", err)
+	out := append([]byte(nil), raw...)
+	idx := bytes.Index(out, []byte(`"repo":`))
+	if idx < 0 || idx+12 >= len(out) {
+		idx = len(out) / 2
 	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	tampered := false
-	for _, f := range zr.File {
-		rc, err := f.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var content bytes.Buffer
-		_, _ = content.ReadFrom(rc)
-		_ = rc.Close()
-		b := content.Bytes()
-		if !tampered && (strings.HasSuffix(f.Name, ".md") || strings.Contains(f.Name, "manifest")) && len(b) > 4 {
-			b[len(b)/2] ^= 0x01
-			tampered = true
-		}
-		w, err := zw.Create(f.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = w.Write(b)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !tampered {
-		t.Fatal("could not find zip entry to tamper")
-	}
-	return buf.Bytes()
+	out[idx+2] ^= 0x01
+	return out
 }
 
 // TestLogic01_StrictL80PrivacyBoundaryAcrossAllSurfaces verifies that a CLKA Level-80 secret

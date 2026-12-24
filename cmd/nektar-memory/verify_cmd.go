@@ -74,9 +74,6 @@ func emitVerifyResultCLI(res *service.VerifyResult) error {
 		return nil
 	}
 	reason := strings.TrimSpace(res.Reason)
-	if reason == "" && res.ArchiveReport != nil {
-		reason = strings.TrimSpace(res.ArchiveReport.Reason)
-	}
 	if reason == "" {
 		reason = "verification failed"
 	}
@@ -84,14 +81,6 @@ func emitVerifyResultCLI(res *service.VerifyResult) error {
 }
 
 func runVerifyTargetCLI(ctx context.Context, g globalFlags, target string) error {
-	if raw, rErr := os.ReadFile(target); rErr == nil && strings.Contains(string(raw), service.PRProofMarkerStart) {
-		res, vErr := service.VerifyGitHubPRProofOffline(ctx, string(raw))
-		if vErr != nil {
-			return vErr
-		}
-		return emitVerifyResultCLI(res)
-	}
-
 	app, err := openApp(ctx, g)
 	if err != nil {
 		return err
@@ -124,20 +113,19 @@ func runVerifyTargetCLI(ctx context.Context, g globalFlags, target string) error
 }
 
 func verifyLoadedFileBytes(ctx context.Context, app *service.App, target string, raw []byte) (*service.VerifyResult, error) {
-	if strings.EqualFold(filepath.Ext(target), ".zip") {
+	switch strings.ToLower(filepath.Ext(target)) {
+	case ".json":
 		return app.VerifyArchiveBytes(ctx, raw)
+	case ".md", ".markdown":
+		return app.VerifyMarkdownFile(ctx, raw)
+	default:
+		return nil, fmt.Errorf("verify: unsupported file format %q (expected .json or .md)", filepath.Ext(target))
 	}
-	if embeddedZip, ok := service.ExtractProofCardArchiveBytes(raw); ok {
-		return app.VerifyArchiveBytes(ctx, embeddedZip)
-	}
-	return app.VerifyMarkdownFile(ctx, raw)
 }
 
 func looksLikeFileTarget(p string) bool {
 	low := strings.ToLower(strings.TrimSpace(p))
 	return strings.HasSuffix(low, ".md") ||
-		strings.HasSuffix(low, ".zip") ||
-		strings.HasSuffix(low, ".html") ||
 		strings.HasSuffix(low, ".json") ||
 		strings.ContainsAny(p, `/\`)
 }

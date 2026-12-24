@@ -1,9 +1,7 @@
 package dock
 
 import (
-	"archive/zip"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -301,8 +299,8 @@ func TestApplyProjectRepoScopedDockAndUninstall(t *testing.T) {
 	}
 }
 
-func TestNativeEcosystemManifestsAndPackMCPB(t *testing.T) {
-	// 1. Validate repo-root native manifests parse cleanly as JSON with expected keys.
+func TestNativeEcosystemManifests(t *testing.T) {
+	// Validate repo-root native manifests parse cleanly as JSON with expected keys.
 	repoRoot := filepath.Join("..", "..")
 	for _, rel := range []string{
 		filepath.Join(".claude-plugin", "plugin.json"),
@@ -320,47 +318,6 @@ func TestNativeEcosystemManifestsAndPackMCPB(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("invalid JSON in %s: %v", rel, err)
 		}
-	}
-
-	// 2. Pack and inspect a real .mcpb ZIP bundle for Windows & Darwin.
-	tmp := t.TempDir()
-	fakeBin := filepath.Join(tmp, "nektar.exe")
-	if err := os.WriteFile(fakeBin, []byte("MZ-test-binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outMCPB := filepath.Join(tmp, "nektar-windows-amd64.mcpb")
-	if err := PackMCPB(outMCPB, fakeBin, "v0.2.2", "windows"); err != nil {
-		t.Fatalf("PackMCPB failed: %v", err)
-	}
-
-	zr, err := zip.OpenReader(outMCPB)
-	if err != nil {
-		t.Fatalf("open mcpb zip: %v", err)
-	}
-	defer zr.Close()
-	entries := make(map[string][]byte)
-	for _, f := range zr.File {
-		rc, err := f.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(rc)
-		_ = rc.Close()
-		entries[f.Name] = b
-	}
-	if _, ok := entries["bin/nektar.exe"]; !ok {
-		t.Fatalf("mcpb missing bin/nektar.exe, entries=%v", entries)
-	}
-	var mf map[string]any
-	if err := json.Unmarshal(entries["manifest.json"], &mf); err != nil {
-		t.Fatalf("invalid mcpb manifest.json: %v", err)
-	}
-	if mf["manifest_version"] != "0.4" || mf["version"] != "0.2.2" {
-		t.Fatalf("unexpected mcpb manifest header: %+v", mf)
-	}
-	srv, _ := mf["server"].(map[string]any)
-	if srv["type"] != "binary" || srv["entry_point"] != "bin/nektar.exe" {
-		t.Fatalf("unexpected mcpb server spec: %+v", srv)
 	}
 }
 

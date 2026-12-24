@@ -1,7 +1,6 @@
 package service
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/hex"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/backup"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
@@ -292,6 +290,7 @@ type RecallOptions struct {
 	AtCommit             string   `json:"atCommit,omitempty"`
 	Limit                int      `json:"limit,omitempty"`
 	AllowUnanchoredDraft bool     `json:"allowUnanchoredDraft,omitempty"`
+	AnchoredOnly         bool     `json:"anchoredOnly,omitempty"`
 	IncludeLocked        bool     `json:"includeLocked,omitempty"`
 	IncludeGraph         bool     `json:"includeGraph,omitempty"`
 	IncludeSessions      bool     `json:"includeSessions,omitempty"`
@@ -336,7 +335,7 @@ func (a *App) recallWithTrace(
 	}
 	ftsRank := make(map[string]float64)
 	hasHybridSignal := strings.TrimSpace(opts.Query) != "" || len(opts.ActiveFiles) > 0 || strings.TrimSpace(opts.CWD) != ""
-	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" {
+	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" && !opts.AnchoredOnly {
 		if fast, ok := a.recallHybridFastPath(ctx, opts, principal, allowedSpaces, ftsRank, limit, sup, sigMap); ok {
 			return fast, nil
 		}
@@ -392,7 +391,7 @@ func (a *App) recallSlowPathSpaces(
 	for _, sh := range spaces {
 		recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
 			Shard: sh, Branch: opts.Branch, AtCommit: opts.AtCommit, Query: opts.Query,
-			Limit: limit * 2, AllowUnanchoredDraft: true, Principal: principal,
+			Limit: limit * 2, AllowUnanchoredDraft: !opts.AnchoredOnly, Principal: principal,
 		})
 		if err != nil {
 			continue
@@ -694,62 +693,61 @@ func (a *App) ExportFlatMarkdown(ctx context.Context, space, branch string) ([]b
 	if err != nil {
 		return nil, err
 	}
-	return memrepo.WriteFlatMarkdown(capObj, a.Objects)
+	var sb strings.Builder
+	sb.WriteString("# " + space + " (" + branch + ")\n\n")
+	keys := make([]string, 0, len(capObj.Blobs))
+	for k := range capObj.Blobs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b := capObj.Blobs[k]
+		if b.Redacted || len(b.Inline) == 0 {
+			continue
+		}
+		sb.WriteString("## " + b.Path + "\n\n")
+		sb.Write(b.Inline)
+		sb.WriteString("\n\n---\n\n")
+	}
+	return []byte(sb.String()), nil
 }
 
-// VerifyResult unifies offline verification across .zip Open Memory Archives, nektarr1.* tokens, and .md files.
+// VerifyResult unifies offline verification across standard nektarr1.* receipt tokens and .md files.
 type VerifyResult struct {
-	OK                     bool                             `json:"ok"`
-	Kind                   string                           `json:"kind"` // archive | receipt | markdown
-	Verdict                string                           `json:"verdict"`
-	Reason                 string                           `json:"reason,omitempty"`
-	ArchiveReport          *archive.ArchiveVerifyReport     `json:"archiveReport,omitempty"`
-	TrajectoryCompleteness *TrajectoryCompletenessReport    `json:"trajectoryCompleteness,omitempty"`
-	ReceiptVerify          *memengine.ReceiptVerification   `json:"receiptVerify,omitempty"`
-	EmbeddedReceipts       []judgebridge.EmbeddedReceiptRef `json:"embeddedReceipts,omitempty"`
-	TruthNote              string                           `json:"truthNote"`
+	OK               bool                             `json:"ok"`
+	Kind             string                           `json:"kind"` // receipt | markdown | bundle
+	Verdict          string                           `json:"verdict"`
+	Reason           string                           `json:"reason,omitempty"`
+	ReceiptVerify    *memengine.ReceiptVerification   `json:"receiptVerify,omitempty"`
+	EmbeddedReceipts []judgebridge.EmbeddedReceiptRef `json:"embeddedReceipts,omitempty"`
+	TruthNote        string                           `json:"truthNote"`
 }
 
-// VerifyBytes verifies a .zip Open Memory Archive offline using nektar-core/archive.
-func (a *App) VerifyArchiveBytes(ctx context.Context, zipBytes []byte) (*VerifyResult, error) {
-	rep, err := archive.VerifySpaceArchive(ctx, zipBytes, archive.ArchiveVerifyOptions{
-		OfflineStructural: true,
+// VerifyArchiveBytes verifies a standard JSON shard bundle offline using memrepo.VerifyCapsuleStream.
+func (a *App) VerifyArchiveBytes(ctx context.Context, rawBytes []byte) (*VerifyResult, error) {
+	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(rawBytes), memrepo.CapsuleVerifyOpts{
+		MemoryMode: true,
 	})
-	if err != nil {
-		return &VerifyResult{ //nolint:nilerr // structured red VerifyResult is returned instead of RPC error
+	if err != nil || rep == nil || !rep.OK {
+		reason := "invalid JSON bundle"
+		if err != nil {
+			reason = err.Error()
+		} else if rep != nil && rep.Reason != "" {
+			reason = rep.Reason
+		}
+		return &VerifyResult{ //nolint:nilerr // structured red VerifyResult
 			OK:        false,
-			Kind:      "archive",
+			Kind:      "bundle",
 			Verdict:   "red",
-			Reason:    err.Error(),
+			Reason:    reason,
 			TruthNote: receipt.TruthNote,
 		}, nil
 	}
-	verdict := "red"
-	reason := ""
-	var comp *TrajectoryCompletenessReport
-	if rep.OK {
-		cRep, fErr := VerifyProofArchiveFaithfulnessDetailed(zipBytes, rep, false)
-		if fErr != nil {
-			rep.OK = false
-			rep.Verdict = "red"
-			rep.Reason = fErr.Error()
-			reason = fErr.Error()
-		} else {
-			comp = &cRep
-			verdict = rep.Verdict
-			if verdict == "" {
-				verdict = "green"
-			}
-		}
-	}
 	return &VerifyResult{
-		OK:                     rep.OK,
-		Kind:                   "archive",
-		Verdict:                verdict,
-		Reason:                 reason,
-		ArchiveReport:          rep,
-		TrajectoryCompleteness: comp,
-		TruthNote:              receipt.TruthNote,
+		OK:        true,
+		Kind:      "bundle",
+		Verdict:   "green",
+		TruthNote: receipt.TruthNote,
 	}, nil
 }
 
@@ -809,9 +807,6 @@ func (a *App) verifyToken(ctx context.Context, token string, allowJudgeFallback 
 
 // VerifyMarkdownFile scans a .md file for embedded nektarr1.* / nektarp1.* tokens and verifies each found receipt.
 func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyResult, error) {
-	if strings.Contains(string(mdBytes), PRProofMarkerStart) {
-		return VerifyGitHubPRProofOffline(ctx, string(mdBytes))
-	}
 	refs := judgebridge.ExtractEmbeddedReceipts(mdBytes)
 	if len(refs) == 0 {
 		return &VerifyResult{
@@ -884,7 +879,7 @@ func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, e
 	return svc.Run(ctx, req)
 }
 
-// ImportSource imports a ChatGPT .zip, Claude .zip, Markdown, or text file into a Space.
+// ImportSource imports a Markdown or plain text file into a Space (ZIP imports removed).
 func (a *App) ImportSource(ctx context.Context, sourcePath, space string, dryRun bool) (*importer.ImportReport, error) {
 	raw, err := os.ReadFile(sourcePath)
 	if err != nil {
@@ -892,37 +887,7 @@ func (a *App) ImportSource(ctx context.Context, sourcePath, space string, dryRun
 	}
 	ext := strings.ToLower(filepath.Ext(sourcePath))
 	if ext == ".zip" {
-		zr, zErr := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-		if zErr != nil {
-			return nil, fmt.Errorf("import: open zip: %w", zErr)
-		}
-		format, sErr := importer.SniffZIPFormat(zr)
-		if sErr != nil {
-			return nil, sErr
-		}
-		var (
-			cands   []importer.CandidateNote
-			sources []string
-		)
-		switch format {
-		case importer.FormatChatGPTZIP:
-			cands, sources, err = importer.ParseChatGPTZIP(zr)
-		case importer.FormatClaudeZIP:
-			cands, sources, err = importer.ParseClaudeZIP(zr, true)
-		case importer.FormatDeepSeekZIP:
-			cands, sources, err = importer.ParseDeepSeekZIP(zr)
-		default:
-			return nil, fmt.Errorf("import: unsupported zip format %q", format)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(space) != "" {
-			for i := range cands {
-				cands[i].Space = strings.TrimSpace(space)
-			}
-		}
-		return importer.CommitCandidates(ctx, appImportStore{app: a, source: string(format)}, format, cands, sources, dryRun)
+		return nil, errors.New("import: .zip archives are no longer supported; pass Markdown (.md), JSON, or plain text")
 	}
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {

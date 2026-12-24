@@ -368,10 +368,10 @@ func ExtractMarkdownGraph(relPath, raw string) ExtractedGraph {
 			}
 		}
 
-		// 4. Direct fragment references (`space#seq`) take priority over stem collisions.
+		// 4. Direct fragment references (`space#seq`) preserve space qualification so cross-space refs never collide.
 		for _, m := range reFragRef.FindAllStringSubmatch(line, -1) {
 			if seqNum, pErr := strconv.ParseInt(m[2], 10, 64); pErr == nil && seqNum > 0 {
-				addEdge("seq:"+m[2], m[1]+"#"+m[2], "fragment_ref")
+				addEdge("frag:"+m[1]+"#"+m[2], m[1]+"#"+m[2], "fragment_ref")
 			}
 		}
 
@@ -439,6 +439,7 @@ func indexFragmentGraphTx(ctx context.Context, tx *sql.Tx, shard string, seq int
 }
 
 type nodeMetaRow struct {
+	shard    string
 	seq      int64
 	path     string
 	normStem string
@@ -469,6 +470,7 @@ func (idx *Index) loadShardNodeLookup(ctx context.Context, shard string) (byKey 
 		if rows.Scan(&r.seq, &r.path, &r.normStem, &r.normPath, &alJSON) != nil {
 			continue
 		}
+		r.shard = strings.TrimSpace(shard)
 		_ = json.Unmarshal([]byte(alJSON), &r.aliases)
 		bySeq[r.seq] = r
 		if r.normPath != "" {
@@ -484,25 +486,6 @@ func (idx *Index) loadShardNodeLookup(ctx context.Context, shard string) (byKey 
 		}
 	}
 	return byKey, bySeq, rows.Err()
-}
-
-// resolveTargetToNode resolves direct seq: targets first, falling back to normalized path/stem/alias.
-func resolveTargetToNode(dstTarget string, byKey map[string]nodeMetaRow, bySeq ...map[int64]nodeMetaRow) (nodeMetaRow, bool) {
-	if s, ok := strings.CutPrefix(dstTarget, "seq:"); ok && len(bySeq) > 0 && bySeq[0] != nil {
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-			if r, exists := bySeq[0][n]; exists {
-				return r, true
-			}
-		}
-	}
-	if r, ok := byKey[dstTarget]; ok {
-		return r, true
-	}
-	if stem := NormalizeGraphStem(dstTarget); stem != "" {
-		r, ok := byKey[stem]
-		return r, ok
-	}
-	return nodeMetaRow{}, false
 }
 
 // Neighbors1Hop returns up to limit distinct 1-hop outgoing or incoming (backlink) neighbor seqs for seedSeqs.
@@ -522,6 +505,9 @@ func (idx *Index) Neighbors1Hop(ctx context.Context, shard string, seedSeqs []in
 	seedTargets := make(map[string]bool)
 	for _, s := range seedSeqs {
 		seedSet[s] = true
+		seqStr := strconv.FormatInt(s, 10)
+		seedTargets["seq:"+seqStr] = true
+		seedTargets["frag:"+strings.TrimSpace(shard)+"#"+seqStr] = true
 		if meta, ok := bySeq[s]; ok {
 			if meta.normPath != "" {
 				seedTargets[meta.normPath] = true

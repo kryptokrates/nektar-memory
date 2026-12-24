@@ -1,7 +1,6 @@
 package gitremote
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -26,7 +25,6 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 	"github.com/lightwebinc/bcommon/chirp"
 
-	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
@@ -36,7 +34,7 @@ import (
 
 const (
 	gitRemoteShardPrefix    = "gitremote:"
-	gitRemoteManifestPath   = ".nektar/gitremote-manifest.json"
+	gitRemoteSyncFormatJSON = "nektar-gitremote-sync/json"
 	gitRemoteManifestTag    = "nektar:gitremote-sync:v1|"
 	extKeyGitBranch         = uint64(101)
 	extKeyGitSourceHub      = uint64(103)
@@ -46,15 +44,33 @@ const (
 
 var errLiveCarrierUnfunded = errors.New("gitremote: unfunded wallet on live network")
 
+type gitRemoteFragmentMeta struct {
+	Key            string                `json:"key"`
+	Path           string                `json:"path,omitempty"`
+	Seq            int64                 `json:"seq"`
+	HDP            string                `json:"hdp,omitempty"`
+	Leaf           string                `json:"leaf,omitempty"`
+	Level          int                   `json:"level"`
+	Public         bool                  `json:"public,omitempty"`
+	Domain         string                `json:"domain,omitempty"`
+	Epoch          uint64                `json:"epoch,omitempty"`
+	Class          string                `json:"class,omitempty"`
+	Refines        []core.RefinementEdge `json:"refines,omitempty"`
+	CommitHash     string                `json:"commitHash,omitempty"`
+	TransitionHash string                `json:"transitionHash,omitempty"`
+	AnchorTxID     string                `json:"anchorTxid,omitempty"`
+}
+
 type gitRemoteSyncManifest struct {
-	Format    string            `json:"format"`
-	Space     string            `json:"space"`
-	Branch    string            `json:"branch"`
-	Exported  int64             `json:"exportedAt"`
-	Files     map[string]string `json:"files"`           // relative key -> lowercase SHA-256 hex
-	Zones     map[string]int    `json:"zones,omitempty"` // relative key -> Access Zone wire tier (0 or 25)
-	SignerPub string            `json:"signerPub"`
-	Signature string            `json:"signature"`
+	Format    string                           `json:"format"`
+	Space     string                           `json:"space"`
+	Branch    string                           `json:"branch"`
+	Exported  int64                            `json:"exportedAt"`
+	Files     map[string]string                `json:"files"`               // relative key -> lowercase SHA-256 hex
+	Zones     map[string]int                   `json:"zones,omitempty"`     // relative key -> Access Zone wire tier (0 or 25)
+	Fragments map[string]gitRemoteFragmentMeta `json:"fragments,omitempty"` // canonical fragment identity & DAG edges
+	SignerPub string                           `json:"signerPub"`
+	Signature string                           `json:"signature"`
 }
 
 type remoteSpaceHead struct {
@@ -64,6 +80,11 @@ type remoteSpaceHead struct {
 	SourceHubURL string
 	PublisherPub string
 	PushedAtUnix int64
+}
+
+type gitRemoteSyncBundle struct {
+	Manifest gitRemoteSyncManifest `json:"manifest"`
+	Notes    map[string]string     `json:"notes"`
 }
 
 func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branch string) ([]byte, error) {
@@ -86,19 +107,27 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 
 	fileHashes := make(map[string]string, len(paths))
 	zones := make(map[string]int, len(paths))
+	notes := make(map[string]string, len(paths))
+	fragMeta := make(map[string]gitRemoteFragmentMeta, len(paths))
+	fragIndex, _ := collectShareableFragmentMeta(ctx, app, space, branch, true)
 	for _, p := range paths {
 		sum := sha256.Sum256(files[p])
 		fileHashes[p] = hex.EncodeToString(sum[:])
-		zones[p] = 0 // buildSignedGitRemoteZip exports publicOnly=true fragments
+		zones[p] = 0 // exports publicOnly=true fragments
+		notes[p] = string(files[p])
+		if fm, ok := fragIndex[p]; ok {
+			fragMeta[p] = fm
+		}
 	}
 	pubHex := app.Port.IdentityPubHex()
 	manifest := gitRemoteSyncManifest{
-		Format:    "nektar-gitremote-sync/v1",
+		Format:    gitRemoteSyncFormatJSON,
 		Space:     space,
 		Branch:    branch,
 		Exported:  time.Now().Unix(),
 		Files:     fileHashes,
 		Zones:     zones,
+		Fragments: fragMeta,
 		SignerPub: pubHex,
 	}
 	canon, err := core.CanonicalJSON(manifest)
@@ -107,36 +136,10 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 	}
 	sigHex, err := bstack.SignArtifactRawWithWallet(ctx, app.Port.WalletInterface(), []byte(gitRemoteManifestTag), canon)
 	if err != nil {
-		return nil, fmt.Errorf("gitremote: sign sync archive manifest: %w", err)
+		return nil, fmt.Errorf("gitremote: sign sync manifest: %w", err)
 	}
 	manifest.Signature = sigHex
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	mw, err := zw.Create(gitRemoteManifestPath)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := mw.Write(manifestBytes); err != nil {
-		return nil, err
-	}
-	for _, p := range paths {
-		fw, err := zw.Create("notes/" + p)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(files[p]); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return json.Marshal(gitRemoteSyncBundle{Manifest: manifest, Notes: notes})
 }
 
 // replicateArchiveToHub uploads the signed, L80-stripped Git-sync archive (.zip) to the target LightBSV Hub
@@ -675,99 +678,55 @@ func importVerifiedArchiveIntoLocalSpace(
 	ctx context.Context,
 	app *service.App,
 	space, branch string,
-	zipBytes []byte,
+	rawJSON []byte,
 	expectedOwnerPub string,
 ) error {
-	latestByPath := make(map[string]string)
-	zoneByPath := make(map[string]int)
-
-	// Path 1: Canonical signed `nektar-gitremote-sync/v1` archive (.nektar/gitremote-manifest.json).
-	if zr, zErr := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes))); zErr == nil {
-		zipFiles := make(map[string][]byte, len(zr.File))
-		for _, f := range zr.File {
-			if f.FileInfo().IsDir() {
-				continue
-			}
-			rc, oErr := f.Open()
-			if oErr != nil {
-				continue
-			}
-			raw, rErr := io.ReadAll(io.LimitReader(rc, 4<<20))
-			_ = rc.Close()
-			if rErr == nil {
-				zipFiles[strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(f.Name)), "./")] = raw
-			}
-		}
-		if mRaw, ok := zipFiles[gitRemoteManifestPath]; ok {
-			var m gitRemoteSyncManifest
-			if err := json.Unmarshal(mRaw, &m); err != nil {
-				return fmt.Errorf("gitremote: invalid sync manifest: %w", err)
-			}
-			if m.Format != "nektar-gitremote-sync/v1" || len(m.SignerPub) != 66 || m.Signature == "" {
-				return errors.New("gitremote: invalid or unsigned sync archive manifest")
-			}
-			if expectedOwnerPub != "" && !strings.EqualFold(m.SignerPub, expectedOwnerPub) {
-				return fmt.Errorf("gitremote: sync archive signer %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", m.SignerPub)
-			}
-			sigHex := m.Signature
-			m.Signature = ""
-			canon, err := core.CanonicalJSON(m)
-			if err != nil {
-				return err
-			}
-			if err := bstack.VerifyArtifactRaw(m.SignerPub, sigHex, []byte(gitRemoteManifestTag), canon); err != nil {
-				return fmt.Errorf("gitremote: sync archive signature verification failed: %w", err)
-			}
-			for rel, wantHash := range m.Files {
-				clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
-				if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
-					continue
-				}
-				raw, exists := zipFiles["notes/"+clean]
-				if !exists {
-					return fmt.Errorf("gitremote: missing signed file %q in sync archive", clean)
-				}
-				got := sha256.Sum256(raw)
-				if !strings.EqualFold(hex.EncodeToString(got[:]), strings.TrimSpace(wantHash)) {
-					return fmt.Errorf("gitremote: SHA-256 mismatch for %q in sync archive (tampered)", clean)
-				}
-				latestByPath[clean] = string(raw)
-				if z, hasZ := m.Zones[rel]; hasZ && z >= 0 && z < memengine.LockedNoteLevel {
-					zoneByPath[clean] = z
-				}
-			}
-		}
+	var bundle gitRemoteSyncBundle
+	if err := json.Unmarshal(rawJSON, &bundle); err != nil {
+		return fmt.Errorf("gitremote: invalid sync JSON bundle: %w", err)
+	}
+	m := bundle.Manifest
+	if m.Format != gitRemoteSyncFormatJSON || len(m.SignerPub) != 66 || m.Signature == "" {
+		return errors.New("gitremote: invalid or unsigned sync JSON manifest")
+	}
+	if expectedOwnerPub != "" && !strings.EqualFold(m.SignerPub, expectedOwnerPub) {
+		return fmt.Errorf("gitremote: sync signer %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", m.SignerPub)
+	}
+	sigHex := m.Signature
+	m.Signature = ""
+	canon, err := core.CanonicalJSON(m)
+	if err != nil {
+		return err
+	}
+	if err := bstack.VerifyArtifactRaw(m.SignerPub, sigHex, []byte(gitRemoteManifestTag), canon); err != nil {
+		return fmt.Errorf("gitremote: sync signature verification failed: %w", err)
 	}
 
-	// Path 2: Fallback for standard Open Memory Archive (`nektar-archive/v2`).
-	if len(latestByPath) == 0 {
-		rep, err := archive.VerifySpaceArchive(ctx, zipBytes, archive.ArchiveVerifyOptions{
-			OfflineStructural: true,
-			RequireSignature:  true,
-		})
-		if err != nil || rep == nil || !rep.OK {
-			reason := ""
-			if rep != nil {
-				reason = rep.Reason
-			}
-			return fmt.Errorf("gitremote: remote archive verification failed: %s (%w)", reason, err)
+	latestByPath := make(map[string]string, len(m.Files))
+	zoneByPath := make(map[string]int, len(m.Zones))
+	metaByPath := make(map[string]gitRemoteFragmentMeta, len(m.Fragments))
+	for rel, wantHash := range m.Files {
+		clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+		if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
+			continue
 		}
-		if expectedOwnerPub != "" && rep.SignerPub != "" && !strings.EqualFold(rep.SignerPub, expectedOwnerPub) {
-			return fmt.Errorf("gitremote: remote archive signer %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", rep.SignerPub)
+		txt, exists := bundle.Notes[rel]
+		if !exists {
+			txt, exists = bundle.Notes[clean]
 		}
-		latestSeq := make(map[string]int64)
-		for _, n := range rep.Notes {
-			p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(n.Path)), "./")
-			if p == "" && strings.HasPrefix(n.ArchivePath, "notes/") {
-				p = strings.TrimPrefix(n.ArchivePath, "notes/")
-			}
-			if p == "" || strings.Contains(p, "#") || strings.HasPrefix(strings.ToLower(p), "log/") || strings.TrimSpace(n.Text) == "" {
-				continue
-			}
-			if prevSeq, ok := latestSeq[p]; !ok || n.Seq > prevSeq {
-				latestSeq[p] = n.Seq
-				latestByPath[p] = n.Text
-			}
+		if !exists {
+			return fmt.Errorf("gitremote: missing signed note %q in sync JSON bundle", clean)
+		}
+		got := sha256.Sum256([]byte(txt))
+		if !strings.EqualFold(hex.EncodeToString(got[:]), strings.TrimSpace(wantHash)) {
+			return fmt.Errorf("gitremote: SHA-256 mismatch for %q in sync JSON bundle (tampered)", clean)
+		}
+		latestByPath[clean] = txt
+		if z, hasZ := m.Zones[rel]; hasZ && z >= 0 && z < memengine.LockedNoteLevel {
+			zoneByPath[clean] = z
+		}
+		if fm, hasM := m.Fragments[rel]; hasM {
+			metaByPath[clean] = fm
 		}
 	}
 
@@ -785,14 +744,24 @@ func importVerifiedArchiveIntoLocalSpace(
 		if z, ok := zoneByPath[p]; ok && z >= 0 && z < memengine.LockedNoteLevel {
 			lvl = z
 		}
-		if _, err := app.Remember(ctx, "git-remote-nektar:clone", memengine.RememberInput{
+		in := memengine.RememberInput{
 			Shard:         space,
 			Branch:        branch,
 			Path:          p,
 			Text:          txt,
 			CommitMessage: "git-remote-nektar: sync from LightBSV Hub",
 			Level:         lvl,
-		}); err != nil {
+		}
+		if fm, ok := metaByPath[p]; ok {
+			if fm.Class != "" {
+				in.Class = fm.Class
+			}
+			in.Public = fm.Public || lvl == 0
+			if len(fm.Refines) > 0 {
+				in.Refines = fm.Refines
+			}
+		}
+		if _, err := app.Remember(ctx, "git-remote-nektar:clone", in); err != nil {
 			return err
 		}
 	}

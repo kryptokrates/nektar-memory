@@ -14,14 +14,7 @@ import (
 type Format string
 
 const (
-	FormatNektarZIP   Format = "nektar_zip"
-	FormatClaudeZIP   Format = "claude_zip"
-	FormatChatGPTZIP  Format = "chatgpt_zip"
-	FormatDeepSeekZIP Format = "deepseek_zip"
-	FormatText        Format = "text"
-
-	// MaxZIPMemberBytes caps decompression of any single ZIP entry to 64 MiB to defeat zip-bomb DoS.
-	MaxZIPMemberBytes = 64 << 20
+	FormatText Format = "text"
 )
 
 // CandidateNote is one normalized, deduplicable Note extracted by the zero-LLM rescue importer.

@@ -43,7 +43,7 @@ type ShareRequest struct {
 var ErrShareDiscardedDeadEnd = errors.New("share: session ended with an unresolved failure (discarded dead-end); pass -allow-draft to share as an open draft")
 
 // ShareResult contains the two-column trust preview ("Shared" vs "KeptPrivate") plus the
-// 1-click offline Proof Card URL and signed `.zip` archive when DryRun is false.
+// signed `.zip` archive when DryRun is false.
 type ShareResult struct {
 	OK                bool               `json:"ok"`
 	DryRun            bool               `json:"dryRun"`
@@ -76,7 +76,6 @@ type ShareResult struct {
 	LockedBlocksKept  int                `json:"lockedBlocksKept"`
 	PrivateNotesKept  int                `json:"privateNotesKept"`
 	SanitizedMarkdown string             `json:"sanitizedMarkdown"`
-	ProofCardURL      string             `json:"proofCardUrl,omitempty"`
 	ArchiveSizeBytes  int                `json:"archiveSizeBytes,omitempty"`
 	ArchiveBytes      []byte             `json:"-"`
 	TruthNote         string             `json:"truthNote"`
@@ -286,7 +285,7 @@ func (a *App) resolveShareCandidate(ctx context.Context, req ShareRequest) (
 
 // Share builds a transparent two-column preview ("What is shared" vs "What stays private"),
 // scrubs all secrets and `> [!LOCK]` blocks fail-closed, and (when !req.DryRun) mints a signed,
-// self-contained offline Proof Card archive & `.proof.html` payload.
+// self-contained offline `.zip` proof archive.
 func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("share: memory app unavailable")
@@ -457,27 +456,17 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		if out.ReceiptToken == "" {
 			out.ReceiptToken = a.mintPromotedWorkReceipt(ctx, exportSpace, rem.Seq, cleanMD)
 		}
-		if cap != nil {
-			_, _ = a.appendShareTrajectoryTraces(ctx, exportSpace, cap, req.CWD)
-		}
+		_ = cap
 	}
 
-	zipBytes, expRes, err := a.ExportSpaceArchive(ctx, exportSpace, exportBranch, "share", false)
+	bundleBytes, expRes, err := a.ExportSpaceArchive(ctx, exportSpace, exportBranch, "share", false)
 	if err != nil {
 		return nil, err
 	}
-	out.ArchiveBytes = zipBytes
-	out.ArchiveSizeBytes = len(zipBytes)
+	out.ArchiveBytes = bundleBytes
+	out.ArchiveSizeBytes = len(bundleBytes)
 	if expRes != nil && expRes.AnchorCount > 0 {
 		out.Anchored = true
-	}
-
-	portal := strings.TrimSpace(req.VerifyPortalURL)
-	if portal == "" {
-		portal = receipt.DefaultVerifyPortalURL
-	}
-	if link, lErr := receipt.EncodeProofCardArchiveURL(portal, zipBytes); lErr == nil {
-		out.ProofCardURL = link
 	}
 	return out, nil
 }

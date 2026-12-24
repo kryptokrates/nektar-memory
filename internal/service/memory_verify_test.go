@@ -1,11 +1,8 @@
 package service
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,49 +128,10 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 	}
 	verRes, err := app.VerifyArchiveBytes(ctx, shared.ArchiveBytes)
 	if err != nil || verRes == nil || !verRes.OK {
-		t.Fatalf("verify shared archive failed: res=%+v err=%v", verRes, err)
-	}
-	if verRes.ArchiveReport == nil || verRes.ArchiveReport.TracesVerified < 3 {
-		t.Fatalf("expected >=3 hash-chained trajectory traces verified in Proof Card archive, got %+v", verRes.ArchiveReport)
+		t.Fatalf("verify shared JSON bundle failed: res=%+v err=%v", verRes, err)
 	}
 
-	// 2. GitHub PR Proof block MUST embed trajectory traces and pass offline PR + Markdown verification!
-	prProof, err := app.BuildGitHubPRProofBlock(ctx, ShareRequest{
-		Space:     space,
-		SessionID: sid,
-		CWD:       repoDir,
-	})
-	if err != nil {
-		t.Fatalf("build PR proof: %v", err)
-	}
-	mdVer, err := app.VerifyMarkdownFile(ctx, []byte("Human PR summary\n\n"+prProof.MarkdownBlock))
-	if err != nil || mdVer == nil || !mdVer.OK {
-		t.Fatalf("VerifyMarkdownFile on PR proof failed: res=%+v err=%v", mdVer, err)
-	}
-
-	// 3. AdoptProofCard MUST remain 100% clean Markdown (no raw JSONL trace leakage into adopted notes!).
-	htmlCard := RenderStandaloneProofCardHTML(shared)
-	cardPath := filepath.Join(t.TempDir(), "fix.proof.html")
-	_ = os.WriteFile(cardPath, htmlCard, 0o600)
-
-	adopted, err := app.AdoptProofCard(ctx, AdoptRequest{
-		Source: cardPath,
-		Space:  "project-consumer",
-	})
-	if err != nil || !adopted.OK {
-		t.Fatalf("adopt proof card with traces failed: res=%+v err=%v", adopted, err)
-	}
-	if strings.Contains(adopted.MarkdownPreview, "nektarTrajectoryV1") {
-		t.Fatalf("adopted Markdown leaked raw trajectory JSON: %s", adopted.MarkdownPreview)
-	}
-
-	// 4. Faithfulness Tamper Check: a ZIP claiming an unedited file `internal/auth/backdoor.go` not in signed traces MUST fail!
-	tamperedZip := rewriteNoteInZipForTest(t, shared.ArchiveBytes, "internal/auth/token.go", "internal/auth/backdoor.go")
-	if _, fErr := VerifyProofArchiveFaithfulnessDetailed(tamperedZip, nil, false); fErr == nil {
-		t.Fatalf("expected VerifyProofArchiveFaithfulnessDetailed to reject unbacked file-edit claim")
-	}
-
-	// 5. Workspace Memory Audit (`VerifyWorkspaceMemory`) detects fresh -> drifted after removing `ValidateToken`!
+	// 2. Workspace Memory Audit (`VerifyWorkspaceMemory`) detects fresh -> drifted after removing `ValidateToken`!
 	wsRep1, err := app.VerifyWorkspaceMemory(ctx, repoDir, space)
 	if err != nil || !wsRep1.OK || wsRep1.FreshCount == 0 || wsRep1.DriftedCount != 0 {
 		t.Fatalf("expected clean fresh workspace audit before code change, got %+v (err=%v)", wsRep1, err)
@@ -225,32 +183,4 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 	if err != nil || len(ftsLeak) != 0 {
 		t.Fatalf("expected zero FTS5/Working Memory hits for siphoned secret, got %+v (err=%v)", ftsLeak, err)
 	}
-}
-
-func rewriteNoteInZipForTest(t *testing.T, origZip []byte, oldStr, newStr string) []byte {
-	t.Helper()
-	zr, err := zip.NewReader(bytes.NewReader(origZip), int64(len(origZip)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, f := range zr.File {
-		rc, err := f.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := io.ReadAll(rc)
-		_ = rc.Close()
-		if strings.HasPrefix(f.Name, "notes/") && strings.HasSuffix(f.Name, ".md") {
-			raw = []byte(strings.ReplaceAll(string(raw), oldStr, newStr))
-		}
-		w, err := zw.Create(f.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = w.Write(raw)
-	}
-	_ = zw.Close()
-	return buf.Bytes()
 }

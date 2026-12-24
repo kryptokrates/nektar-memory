@@ -87,6 +87,28 @@ func (s *Server) registerRoutes() {
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
 	s.mux.Handle("/mcp", mcpHandler)
 
+	s.registerSpaceAndCoreRoutes()
+	s.registerILangAndDoorRoutes()
+	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
+	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
+	s.registerSyncAndHygieneRoutes()
+	s.registerSpaceTreeRoutes()
+	s.registerTodoRoutes()
+	s.registerUXRoutes()
+
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"service": "nektar-memory",
+			"mode":    "headless",
+			"version": s.Version,
+			"mcp":     "/mcp",
+			"health":  "/v1/health",
+		})
+	})
+}
+
+func (s *Server) registerSpaceAndCoreRoutes() {
 	s.mux.HandleFunc("GET /v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/dock/grants", s.handleDockGrants)
 	s.mux.HandleFunc("POST /v1/dock/grants", s.handleSetDockGrant)
@@ -107,9 +129,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/spaces/{space}/connections", s.handleNoteConnections)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/keyring", s.handleIssueSpaceKeyRing)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/rotate-epoch", s.handleRotateSpaceEpoch)
-	s.mux.HandleFunc("POST /v1/spaces/{space}/export-zip", s.handleExportScopedBrainZip)
-	s.mux.HandleFunc("POST /v1/spaces/verify-zip", s.handleVerifyScopedBrainZip)
-	s.mux.HandleFunc("POST /v1/spaces/{space}/import-zip", s.handleImportScopedBrainZip)
 
 	s.mux.HandleFunc("POST /v1/remember", s.handleRemember)
 	s.mux.HandleFunc("POST /v1/recall", s.handleRecall)
@@ -137,8 +156,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/verify/workspace", s.handleVerifyWorkspace)
 	s.mux.HandleFunc("POST /v1/share", s.handleShare)
 	s.mux.HandleFunc("POST /v1/share/preview", s.handleSharePreview)
-	s.mux.HandleFunc("POST /v1/pr/proof", s.handlePRProof)
-	s.mux.HandleFunc("POST /v1/pr/verify", s.handlePRVerify)
 	s.mux.HandleFunc("POST /v1/adopt", s.handleAdoptProofCard)
 	s.mux.HandleFunc("GET /v1/grace", s.handleListGraceUndo)
 	s.mux.HandleFunc("POST /v1/grace/undo", s.handleGraceUndo)
@@ -150,17 +167,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/judge/policy-gate", s.handleJudgePolicyGate)
 	s.mux.HandleFunc("POST /v1/judge/sync-facts", s.handleJudgeSyncFacts)
 	s.mux.HandleFunc("POST /v1/judge/adjudicate", s.handleJudgeAdjudicate)
-
 	s.mux.HandleFunc("POST /v1/materialize", s.handleMaterialize)
+}
 
-	// Authenticated JSON APIs consumed by optional local desktop/editor plugins (zero standalone browser UI)
+func (s *Server) registerILangAndDoorRoutes() {
 	s.mux.HandleFunc("POST /v1/vault/items/list", s.handleVaultItemsList)
 	s.mux.HandleFunc("POST /v1/vault/items/read", s.handleVaultItemsRead)
 	s.mux.HandleFunc("POST /v1/vault/items/save", s.handleVaultItemsSave)
 	s.mux.HandleFunc("POST /v1/vault/items/unlock", s.handleVaultItemsUnlock)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/proof-overlay", s.handleSpaceProofOverlay)
 
-	// 100% offline MIT iLang canon, validators, deterministic f_v5, and Mem-Forever brain endpoints
 	s.mux.HandleFunc("GET /v1/ilang/manifest", s.handleILangManifest)
 	s.mux.HandleFunc("GET /v1/ilang/runtime", s.handleILangRuntime)
 	s.mux.HandleFunc("GET /v1/ilang/full", s.handleILangFull)
@@ -177,7 +193,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/brain/confirm-exclude", s.handleBrainConfirmExclude)
 	s.mux.HandleFunc("POST /v1/brain/consolidate", s.handleBrainConsolidate)
 
-	// Cryptographic Doors & L80 blogs summaries
 	s.mux.HandleFunc("GET /v1/doors/{space}", s.handleDoorsStatus)
 	s.mux.HandleFunc("POST /v1/doors/{space}/import", s.handleDoorsImport)
 	s.mux.HandleFunc("POST /v1/doors/{space}/harvest", s.handleDoorsHarvest)
@@ -186,24 +201,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/doors/{space}/enroll", s.handleDoorsEnroll)
 	s.mux.HandleFunc("POST /v1/doors/{space}/revoke", s.handleDoorsRevoke)
 	s.mux.HandleFunc("GET /v1/logs/{space}", s.handleLogsSummary)
-
-	s.mux.HandleFunc("GET /v1/wallet", s.handleWalletSummary)
-	s.mux.HandleFunc("GET /events", s.handleEventsSSE)
-	s.registerSyncAndHygieneRoutes()
-	s.registerSpaceTreeRoutes()
-	s.registerTodoRoutes()
-	s.registerUXRoutes()
-
-	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"service": "nektar-memory",
-			"mode":    "headless",
-			"version": s.Version,
-			"mcp":     "/mcp",
-			"health":  "/v1/health",
-		})
-	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -353,15 +350,16 @@ func (s *Server) handleExportSpace(w http.ResponseWriter, r *http.Request) {
 	space := strings.TrimSpace(r.PathValue("space"))
 	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
 	incPriv := r.URL.Query().Get("includePrivate") == "1" || r.URL.Query().Get("includePrivate") == "true"
-	zipBytes, _, err := s.App.ExportSpaceArchive(r.Context(), space, branch, "owner", incPriv)
+	dataBytes, _, err := s.App.ExportSpaceArchive(r.Context(), space, branch, "owner", incPriv)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.nektar-space.zip"`, filepath.Base(space)))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.nektar-space.json"`, filepath.Base(space)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(zipBytes)
+	_, _ = w.Write(dataBytes) //nolint:gosec // JSON bundle payload with nosniff and attachment disposition
 }
 
 func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
@@ -373,8 +371,9 @@ func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(md)
+	_, _ = w.Write(md) //nolint:gosec // plain Markdown export with nosniff
 }
 
 // handleRemember, handleRecall, and handleIngest are implemented in ux_http.go.

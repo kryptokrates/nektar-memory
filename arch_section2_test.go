@@ -29,6 +29,7 @@ var bannedSection2ImportSubstrings = []string{
 	"onnxruntime",
 	"jdkato/prose",
 	"gonum.org/v1/gonum/mat",
+	"archive/zip",
 }
 
 // TestArchSection2NoStochasticEmbeddingOrLLMImports mechanically enforces arXiv:2506.13246v1 §2:

@@ -11,6 +11,7 @@ import (
 	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/materialize"
 )
 
@@ -108,7 +109,7 @@ func planScannedItem(
 		}, nil, false
 	}
 
-	shPlan, blk := planShatteredScannedItem(normPath, item, mustScrub)
+	shPlan, blk := planShatteredScannedItem(normPath, item, mustScrub, req.SplitHeadings)
 	if blk != nil {
 		return plannedFileOp{}, blk, false
 	}
@@ -173,7 +174,12 @@ func planExtractedDoc(
 	if mt == "" {
 		mt = "text/markdown"
 	}
-	shattered := materialize.ShatterDocument(normPath, "text/markdown", md)
+	var shattered materialize.ShatteredDoc
+	if req.SplitHeadings {
+		shattered = materialize.ShatterDocument(normPath, "text/markdown", md)
+	} else {
+		shattered = materialize.ShatterDocumentAtomic(normPath, "text/markdown", md)
+	}
 	if len(shattered.Slots) == 0 {
 		return plannedFileOp{}, nil, true
 	}
@@ -360,7 +366,7 @@ func (s *Service) executeIngestPlan(
 		}
 
 		oldSeqs := collectPriorSeqs(op.normPath, prev, activeByPath, op.priorNoteSeq)
-		refines := buildSupersedesEdges(repo, oldSeqs)
+		refines := buildSupersedesEdges(s.mem.DB(), repo, oldSeqs)
 		fileInputs, lockSeqs, prepErr := s.prepareOpInputs(ctx, commitFileChunksSpec{
 			req: req, repo: repo, branch: branch, class: cls, distill: distilled, op: op, refines: refines,
 		}, flushTextBatch, res)
@@ -488,18 +494,25 @@ func collectPriorSeqs(normPath string, prev ingestedFileState, activeByPath map[
 	return out
 }
 
-func buildSupersedesEdges(repo string, oldSeqs []int64) []core.RefinementEdge {
+func buildSupersedesEdges(db *store.DB, repo string, oldSeqs []int64) []core.RefinementEdge {
 	if len(oldSeqs) == 0 {
 		return nil
 	}
 	edges := make([]core.RefinementEdge, 0, len(oldSeqs))
 	for _, seq := range oldSeqs {
-		edges = append(edges, core.RefinementEdge{
+		edge := core.RefinementEdge{
 			Kind:        core.RefinementSupersedes,
 			TargetShard: repo,
 			TargetSeq:   seq,
 			Reason:      "ingest:revised",
-		})
+		}
+		if db != nil {
+			if oldRec, err := db.GetFragment(repo, seq); err == nil && oldRec.Seq > 0 {
+				edge.TargetHDP = oldRec.HDP
+				edge.TargetLeaf = oldRec.Leaf
+			}
+		}
+		edges = append(edges, edge)
 	}
 	return edges
 }

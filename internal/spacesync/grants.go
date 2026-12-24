@@ -36,7 +36,7 @@ func NormalizeGrantClientID(raw string) string {
 		}
 	}
 	switch s {
-	case "owner", "local", "cli", "tui", "system", "nektar", "nektar-tui":
+	case "owner", "local", "cli", "system", "nektar":
 		return ""
 	case "claude", "claude_code", "claudecode":
 		return "claude-code"

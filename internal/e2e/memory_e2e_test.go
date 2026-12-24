@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
@@ -174,20 +174,20 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatalf("VerifyMarkdownFile failed: ver=%+v err=%v", mdVer, err)
 	}
 
-	// 5. Anchor & export standard .zip Open Memory Archive, then verify offline via nektar-core/archive!
+	// 5. Anchor & export standard JSON shard bundle, then verify offline via memrepo.VerifyCapsuleStream!
 	if _, err := app.Engine.AnchorShard(ctx, "project/treasury"); err != nil {
 		t.Fatalf("AnchorShard: %v", err)
 	}
-	zipBytes, _, err := app.ExportSpaceArchive(ctx, "project/treasury", "main", "owner", false)
-	if err != nil || len(zipBytes) == 0 {
+	bundleBytes, _, err := app.ExportSpaceArchive(ctx, "project/treasury", "main", "owner", false)
+	if err != nil || len(bundleBytes) == 0 {
 		t.Fatalf("ExportSpaceArchive: %v", err)
 	}
-	if bytes.Contains(zipBytes, []byte("DE89-SECRET-VAULT-42")) {
-		t.Fatal("PRIVACY LEAK: Locked secret leaked into shareable .zip Open Memory Archive")
+	if bytes.Contains(bundleBytes, []byte("DE89-SECRET-VAULT-42")) {
+		t.Fatal("PRIVACY LEAK: Locked secret leaked into shareable JSON bundle")
 	}
-	arcVer, err := archive.VerifySpaceArchive(ctx, zipBytes, archive.ArchiveVerifyOptions{OfflineStructural: true})
-	if err != nil || !arcVer.OK {
-		t.Fatalf("offline archive.VerifySpaceArchive failed: rep=%+v err=%v", arcVer, err)
+	_, arcVer, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	if err != nil || arcVer == nil || !arcVer.OK {
+		t.Fatalf("offline memrepo.VerifyCapsuleStream failed: rep=%+v err=%v", arcVer, err)
 	}
 
 	// 6. Sync structured YAML frontmatter facts to nektar Rules!

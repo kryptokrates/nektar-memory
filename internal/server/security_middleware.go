@@ -95,9 +95,7 @@ func isAllowedLocalClientOrigin(origin, reqHost string) bool {
 func maxRequestBodyBytesForPath(p string) int64 {
 	switch p {
 	case "/v1/verify/archive", "/v1/import", "/v1/adopt", "/v1/ingest":
-		return 68 << 20 // 68 MiB for 64 MiB archives and chat export bundles
-	case "/v1/spaces/verify-zip", "/v1/spaces/import-zip":
-		return 48 << 20 // 48 MiB cap for base64-encoded scoped Memory-Pack ZIPs
+		return 68 << 20 // 68 MiB for 64 MiB JSON bundles and imports
 	case "/mcp":
 		return 16 << 20 // 16 MiB cap on MCP JSON-RPC calls
 	default:

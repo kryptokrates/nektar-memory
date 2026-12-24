@@ -28,6 +28,8 @@ func mayContainInlineLockMarkup(s string) bool {
 
 type inlineLockRef struct {
 	seq      int64
+	hdp      string
+	leaf     string
 	eh16     string
 	syntax   string
 	lockPath string
@@ -80,6 +82,8 @@ func (a *App) commitInlineRememberLocks(
 		}
 		refs[i] = inlineLockRef{
 			seq:      r.Seq,
+			hdp:      stored.HDP,
+			leaf:     stored.Leaf,
 			eh16:     eh,
 			syntax:   lk.Syntax,
 			lockPath: fmt.Sprintf("%s#__lock_%d", sh.RelPath, lk.Index),
@@ -146,6 +150,9 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 	}
 
 	in.Text = boundBuf.String()
+	// Note: DO NOT add parent -> lock(L80) RefinementRefines edges here; nektar-core's
+	// Bell-LaPadula check rightly elevates any fragment that refines an L80 target to L80.
+	// The Explorer discovers parent <-> lock links directly from {{NEKTAR_LOCK:space#seq:...}} tokens.
 	if strings.TrimSpace(in.Path) != "" && !in.PreserveTree {
 		in.TreeFileBytes = redactedBuf.Bytes()
 		if in.TreeFileMediaType == "" {

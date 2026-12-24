@@ -22,7 +22,7 @@ No cloud database. No account. No wallet required.
 1. **Records work quietly:** When an agent reads files, edits code, and runs tests, `nektar-memory` captures a compact local log automatically in `<20 ms`.
 2. **Only saves what actually worked:** A fix is only promoted to your shared library if **tests actually passed after the last edit**. Broken attempts are marked as dead-ends so the next agent doesn't waste time repeating them.
 3. **Catches outdated notes before reuse:** Whenever an agent recalls an old memory, `nektar-memory` checks your real repo files in `<2 ms`. If the code changed or was deleted, the agent gets warned instead of misled.
-4. **Safe sharing & 5-minute undo:** Changed your mind? Run `nektar-memory undo` within 5 minutes. Want to share a fix? `nektar-memory share` automatically strips API keys and keeps `> [!LOCK]` paragraphs private, exporting a single offline `.proof.html` card anyone can verify.
+4. **Safe sharing & 5-minute undo:** Changed your mind? Run `nektar-memory undo` within 5 minutes. Want to share a fix? `nektar-memory share` automatically strips API keys and keeps `> [!LOCK]` paragraphs private, exporting a signed offline `.zip` proof bundle you can verify in the local Nektar app or `nektar verify`.
 
 ---
 
@@ -34,15 +34,15 @@ Something not working? See **[docs/GUIDE.md](https://github.com/kryptokrates/nek
 # Build from source (Go 1.27+, no C compiler needed) or download a release binary
 CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 
-# 1. Watch the 60-second two-agent demo & open the offline .proof.html card
-nektar-memory demo -open
+# 1. Watch the 60-second two-agent demo & inspect the signed offline proof bundle
+nektar-memory demo
 
 # 2. Auto-connect Claude Code, Cursor, Codex, Gemini & OpenBot
 nektar-memory setup
 
-# 3. Preview what is Shared vs. Private and export a .proof.html card
+# 3. Preview what is Shared vs. Private and export a signed .zip proof bundle
 nektar-memory share -preview
-nektar-memory share -open -copy
+nektar-memory share -out proof-bundle.zip
 ```
 
 **Using Hermes Agent?** Install in one line:
@@ -61,13 +61,13 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 |---|---|
 | `nektar-memory` | Shows live status (connected agents, today's verified fixes, active undo window). |
 | `nektar-memory setup` | Connects Claude Code, Cursor, Codex, Gemini & OpenBot and starts the background service. |
-| `nektar-memory demo` | Runs the 60-second two-agent demo (`-open` opens the offline `.proof.html` card). |
+| `nektar-memory demo` | Runs the 60-second two-agent demo (`-out bundle.zip` saves the signed offline bundle). |
 | `nektar-memory ask` | Searches your verified memories in ~10 ms (`-include-discarded` also shows failed dead-ends). |
 | `nektar-memory remember` | Saves a private Markdown note manually. |
 | `nektar-memory undo` | Cancels a recent auto-saved memory within 5 minutes (`-list` shows pending saves). |
-| `nektar-memory share` | Shows a *Shared vs. Private* preview, strips secrets, and exports a `.proof.html` card (`-open`, `-copy`). |
-| `nektar-memory adopt <file>` | Verifies a `.proof.html` or `.zip` offline and imports it safely for your agents. |
-| `nektar-memory verify` | Audits your workspace for integrity & live code drift (`--strict` for CI), or verifies any `.proof.html`, PR `.md`, `.zip`, or `nektarr1.*` file offline. |
+| `nektar-memory share` | Shows a *Shared vs. Private* preview, strips secrets, and exports a signed `.zip` proof bundle (`-out`). |
+| `nektar-memory adopt <file>` | Verifies a `.zip` or `.receipt.json` offline and imports it safely for your agents. |
+| `nektar-memory verify` | Audits your workspace for integrity & live code drift (`--strict` for CI), or verifies any `.zip`, `.receipt.json`, PR `.md`, or `nektarr1.*` file offline (or in the local Nektar app). |
 | `nektar-memory materialize <dir>` | Reconstructs read-only `.md`, `.txt`, `llms.txt`, or original files deterministically from fragments (`-format`, `-at <commit>`, `-unseal`). |
 
 ---

@@ -217,7 +217,7 @@ func collectFreeStandingNotes(
 		mem: cenv.mem, snap: cenv.snap, defaultSpace: cenv.req.Space, isMD: isMD, unseal: cenv.req.Unseal, res: cenv.res,
 	}
 	for _, f := range cenv.snap.activeOrdered {
-		if f.Class == DocSpineClass || f.Class == DocSlotClass {
+		if f.Class == DocSpineClass || (f.Class == DocSlotClass && spineMembers[f.Path]) {
 			continue
 		}
 		if f.Class == LockVaultClass || isFragmentReferencedAsRefinedChild(f, cenv.snap) {
@@ -233,8 +233,10 @@ func collectFreeStandingNotes(
 		if filterClean != "" && !strings.EqualFold(rel, filterClean) {
 			continue
 		}
+		fragEnv := env
+		fragEnv.isMD = IsMarkdownFile(rel, f.MediaType) && cenv.format != "txt" && cenv.format != "llms-txt"
 		eh16 := shortCiphertextEH(f.Ciphertext)
-		body, ok, err := resolveFreeNoteBody(ctx, env, f, eh16)
+		body, ok, err := resolveFreeNoteBody(ctx, fragEnv, f, eh16)
 		if err != nil {
 			return nil, err
 		}
