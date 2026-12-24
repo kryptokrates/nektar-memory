@@ -366,6 +366,12 @@ func VerifyScopedBrainZip(zipBytes []byte, expectedIssuerPubHex string) (*Scoped
 		if n.Epoch > 0 && (n.Epoch < man.MinEpoch || n.Epoch > man.MaxEpoch) {
 			return nil, fmt.Errorf("verify-brain-zip: note seq %d epoch %d outside KeyRing window [%d..%d]", n.Seq, n.Epoch, man.MinEpoch, man.MaxEpoch)
 		}
+		if len(strings.TrimSpace(n.HDP)) != 64 {
+			return nil, fmt.Errorf("verify-brain-zip: fragment seq %d missing valid 64-hex HDP", n.Seq)
+		}
+		if _, hErr := hex.DecodeString(strings.TrimSpace(n.HDP)); hErr != nil {
+			return nil, fmt.Errorf("verify-brain-zip: fragment seq %d invalid HDP hex: %w", n.Seq, hErr)
+		}
 		rawNote, exists := files[n.ZipPath]
 		if !exists {
 			return nil, fmt.Errorf("verify-brain-zip: missing note payload %q", n.ZipPath)

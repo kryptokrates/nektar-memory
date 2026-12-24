@@ -194,7 +194,7 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 	recalled, err := app.Engine.Recall(ctx, memengine.RecallInput{
 		Shard:                space,
 		Branch:               branch,
-		Limit:                512,
+		Limit:                4096,
 		AllowUnanchoredDraft: true,
 		Principal:            memengine.OwnerPrincipal(),
 	})
@@ -207,13 +207,13 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 		if r.Level >= memengine.LockedNoteLevel {
 			continue
 		}
-		// Public Hub archive replication MUST ONLY disclose Public (Zone 0) notes — never private Working Memory!
+		// Public Hub archive replication MUST ONLY disclose Public (Zone 0) fragments — never private Working Memory!
 		if publicOnly && (r.Level != 0 || !r.Public) {
 			continue
 		}
 		p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(r.Path)), "./")
-		if p == "" || strings.Contains(p, "#") {
-			continue
+		if p == "" {
+			p = fmt.Sprintf("fragments/%06d", r.Seq)
 		}
 		if delFlag, ok, _ := app.DB.GetKV(fmt.Sprintf("gitremote_del:%s:%s:%s", space, branch, p)); ok && delFlag == "1" {
 			continue

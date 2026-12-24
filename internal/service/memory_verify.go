@@ -39,7 +39,7 @@ func (a *App) checkPathlessWriteGovernance(ctx context.Context, in *memengine.Re
 	if space == "" {
 		space = memengine.PersonalSpace
 	}
-	if in.Class == "proof_card" || strings.HasPrefix(strings.ToLower(space), "proof-") || isQuarantinedNotePath(in.Path) {
+	if isTrustedHumanOrSystemWriter(in.Source) && (in.Class == "proof_card" || strings.HasPrefix(strings.ToLower(space), "proof-")) {
 		return nil
 	}
 

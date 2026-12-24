@@ -18,13 +18,12 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 
 	"github.com/kryptokrates/nektar-memory/internal/doors"
+	"github.com/kryptokrates/nektar-memory/internal/fraglaw"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/mdsync"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
-
-const handoffSeqFloorPrefix = "handoff_seq_floor_v1:"
 
 // ErrBrainProvenanceRejected is returned fail-closed when a write violates #1 Provenance, ::BOUNDARY,
 // monotonic handoff_seq anti-replay, or ::EXCLUDE refutation rules.
@@ -50,37 +49,29 @@ func normSpaceKey(space string) string {
 	return s
 }
 
-// GetHandoffSeqFloor returns the monotonic anti-replay floor for signed ::PROGRESS blocks in space.
+// GetHandoffSeqFloor replays the monotonic anti-replay floor for signed ::PROGRESS blocks from __policies__.
 func (a *App) GetHandoffSeqFloor(space string) uint64 {
-	if a == nil || a.DB == nil {
+	if a == nil {
 		return 0
 	}
-	raw, ok, err := a.DB.GetKV(handoffSeqFloorPrefix + normSpaceKey(space))
-	if err != nil || !ok || strings.TrimSpace(raw) == "" {
-		return 0
-	}
-	v, _ := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
-	return v
+	return fraglaw.ReadHandoffSeqFloor(a.DB, space)
 }
 
-// AdvanceHandoffSeqFloor monotonically advances the Space's active handoff_seq floor (burning all lower sequences)
-// and synchronizes the new floor to the connected Rules (`POST /v1/doors/handoff-seq/advance`).
+// AdvanceHandoffSeqFloor monotonically commits a signed handoff-seq-floor fragment to __policies__.
 func (a *App) AdvanceHandoffSeqFloor(ctx context.Context, space string, minSeq uint64) (uint64, error) {
 	if a == nil || a.DB == nil {
 		return minSeq, nil
 	}
-	key := handoffSeqFloorPrefix + normSpaceKey(space)
-	cur := a.GetHandoffSeqFloor(space)
-	next := max(minSeq, cur)
-	if err := a.DB.SetKV(key, strconv.FormatUint(next, 10)); err != nil {
-		return cur, err
+	sp, next := normSpaceKey(space), max(minSeq, a.GetHandoffSeqFloor(space))
+	if err := fraglaw.CommitHandoffSeqFloor(ctx, a.Engine, sp, next); err != nil {
+		return next, err
 	}
 	if a.Judge != nil && a.Judge.Configured() {
 		ownerPub := a.OwnerProvenancePubHex(ctx)
-		if jErr := a.Judge.AdvanceDoorHandoffSeq(ctx, normSpaceKey(space), next, ownerPub); jErr != nil {
-			_ = a.DB.SetKV("judge_handoff_seq_pending:"+normSpaceKey(space), strconv.FormatUint(next, 10))
+		if jErr := a.Judge.AdvanceDoorHandoffSeq(ctx, sp, next, ownerPub); jErr != nil {
+			_ = a.DB.SetKV("judge_handoff_seq_pending:"+sp, strconv.FormatUint(next, 10))
 		} else {
-			_ = a.DB.DeleteKV("judge_handoff_seq_pending:" + normSpaceKey(space))
+			_ = a.DB.DeleteKV("judge_handoff_seq_pending:" + sp)
 		}
 	}
 	return next, nil
@@ -120,7 +111,7 @@ func (a *App) loadSpaceContextForProvenance(ctx context.Context, space, branch, 
 	var latestExactSeq int64
 	for _, r := range recalled {
 		p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(r.Path)), "./")
-		if strings.EqualFold(p, targetNorm) && r.Seq >= latestExactSeq {
+		if targetNorm != "" && strings.EqualFold(p, targetNorm) && r.Seq >= latestExactSeq {
 			latestExactSeq = r.Seq
 			baseText = r.Text
 		}
@@ -132,7 +123,7 @@ func (a *App) loadSpaceContextForProvenance(ctx context.Context, space, branch, 
 	}
 
 	files, _ := reconstructSpaceFiles(recalled)
-	if baseText == "" && !strings.Contains(targetNorm, "#") {
+	if targetNorm != "" && baseText == "" && !strings.Contains(targetNorm, "#") {
 		if txt, ok := lookupCaseInsensitive(files, targetNorm); ok {
 			baseText = txt
 		}
@@ -173,15 +164,15 @@ func (a *App) checkAndNormalizeBrainWrite(ctx context.Context, in *memengine.Rem
 	if a == nil || in == nil || in.Level >= memengine.LockedNoteLevel {
 		return nil
 	}
-	if !ilang.IsProvenanceWatchedPath(in.Path) {
-		return a.checkPathlessWriteGovernance(ctx, in)
+	if err := a.checkPathlessWriteGovernance(ctx, in); err != nil {
+		return err
 	}
 	space := strings.TrimSpace(in.Shard)
 	if space == "" {
 		space = memengine.PersonalSpace
 	}
 	pLower := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(in.Path)), "./"))
-	needFullCtx := pLower == "handoff/current.md" || strings.Contains(strings.ToUpper(in.Text), "::EXCLUDE")
+	needFullCtx := strings.EqualFold(in.Class, "handoff") || pLower == "handoff/current.md" || strings.Contains(strings.ToUpper(in.Text), "::EXCLUDE")
 	var (
 		baseText   string
 		soulBounds []string
@@ -198,6 +189,7 @@ func (a *App) checkAndNormalizeBrainWrite(ctx context.Context, in *memengine.Rem
 	rev, err := ilang.ReviewBrainMutation(ilang.BrainMutationReviewOpts{
 		Space:              space,
 		RelPath:            in.Path,
+		Class:              in.Class,
 		OwnerPubHex:        a.OwnerProvenancePubHex(ctx),
 		BaseText:           baseText,
 		CandidateText:      in.Text,

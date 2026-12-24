@@ -18,7 +18,7 @@ func (a *App) ListClientSpaceGrants() map[string]ClientSpaceGrant {
 	return spacesync.ListClientSpaceGrants(a.DB)
 }
 func (a *App) SetClientSpaceGrant(clientID string, spaces []string) (ClientSpaceGrant, error) {
-	return spacesync.SetClientSpaceGrant(a.DB, clientID, spaces)
+	return spacesync.SetClientSpaceGrant(context.Background(), a.Engine, clientID, spaces)
 }
 func (a *App) filterClientSpaces(clientID string, ownerView bool, spaces []string) []string {
 	return spacesync.FilterClientAllowedSpaces(a.DB, clientID, ownerView, spaces)

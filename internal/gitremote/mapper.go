@@ -193,11 +193,10 @@ func IngestPushedTree(
 			}
 		}
 
+		// Explicit remote Hub URL (`nektar+http(s)://...`) publishes non-log files as Public (Zone 0)
+		// after [!LOCK] siphon + CheckPushSecretSafety; local-only `nektar://local/<space>` stays Working Memory (25).
 		noteLevel := memengine.DefaultPrivateNoteLevel
 		notePublic := false
-		// Only mark explicitly pushed non-log files Public when pushing directly to a remote Hub URL
-		// (after inline [!LOCK] blocks were siphoned to Locked Vault and CheckPushSecretSafety passed).
-		// Local-only pushes (`nektar://local/<space>`) remain private Working Memory (Level 25).
 		if strings.TrimSpace(target.HubURL) != "" {
 			noteLevel = 0
 			notePublic = true

@@ -99,9 +99,6 @@ func AttachAutoSupersessionEdges(
 	if in.Level >= memengine.LockedNoteLevel || in.Class == materialize.DocSpineClass || in.Class == "retraction" || len(in.Refines) > 0 {
 		return nil
 	}
-	if strings.TrimSpace(in.Path) != "" {
-		return nil
-	}
 	fileKey, symKey, ok := extractUniqueFileAndSymbolAnchor("", in.Text)
 	if !ok || !isVerifiedOrOwnerWriter(ctx, idx, clientID, *in, fileKey) {
 		return nil
@@ -138,7 +135,7 @@ func AttachAutoSupersessionEdges(
 			continue
 		}
 		oldRec, gErr := db.GetFragment(in.Shard, oldSeq)
-		if gErr != nil || oldRec.Seq == 0 || oldRec.Forgotten || oldRec.Level >= memengine.LockedNoteLevel || strings.TrimSpace(oldRec.Path) != "" {
+		if gErr != nil || oldRec.Seq == 0 || oldRec.Forgotten || oldRec.Level >= memengine.LockedNoteLevel {
 			continue
 		}
 		plain, opened := eng.OpenLocalFragmentPreview(ctx, oldRec)

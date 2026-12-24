@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -173,20 +174,21 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		app.stopAnchor = eng.StartBackgroundAnchoring(ctx, 20*time.Second)
 	}
 
-	const judgePolicyGateKVKey = "judge_policy_gate_v1"
 	reqGate := cfg.RequireJudgeGate
 	polShard := strings.TrimSpace(cfg.JudgePolicyShard)
 	if db != nil {
-		var saved struct {
-			Enabled     bool   `json:"enabled"`
-			PolicyShard string `json:"policyShard,omitempty"`
-		}
-		if ok, gErr := db.GetJSON(judgePolicyGateKVKey, &saved); gErr == nil && ok {
-			if !reqGate {
-				reqGate = saved.Enabled
-			}
-			if polShard == "" && strings.TrimSpace(saved.PolicyShard) != "" {
-				polShard = strings.TrimSpace(saved.PolicyShard)
+		if frags, fErr := db.ListFragments(memengine.PoliciesShard); fErr == nil {
+			for i := len(frags) - 1; i >= 0; i-- {
+				var env struct {
+					Kind        string `json:"kind"`
+					Enabled     bool   `json:"enabled"`
+					PolicyShard string `json:"policyShard,omitempty"`
+				}
+				if json.Unmarshal(frags[i].Data, &env) == nil && env.Kind == "judge-policy-gate" {
+					reqGate = reqGate || env.Enabled
+					polShard = firstNonEmptyStr(polShard, env.PolicyShard)
+					break
+				}
 			}
 		}
 	}
@@ -225,12 +227,11 @@ func (a *App) SetJudgePolicyGate(ctx context.Context, enabled bool, policyShard 
 		return a.Judge.Health(ctx), errors.New("service: policy gate is locked on by CLI/env -require-judge-gate and cannot be disabled over HTTP")
 	}
 	en, sh := a.Judge.SetPolicyGate(enabled, policyShard)
-	if a.DB != nil {
-		if err := a.DB.SetJSON("judge_policy_gate_v1", map[string]any{
-			"enabled":     en,
-			"policyShard": sh,
-		}); err != nil {
-			return judgebridge.HealthStatus{}, fmt.Errorf("service: persist judge policy gate: %w", err)
+	if a.Engine != nil {
+		if _, _, err := a.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "judge-policy-gate", map[string]any{
+			"kind": "judge-policy-gate", "enabled": en, "policyShard": sh,
+		}, false); err != nil {
+			return judgebridge.HealthStatus{}, fmt.Errorf("service: commit judge policy gate fragment: %w", err)
 		}
 	}
 	return a.Judge.Health(ctx), nil

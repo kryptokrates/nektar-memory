@@ -262,7 +262,7 @@ func TestHygieneAndSpaceCountsExcludeToolTraces(t *testing.T) {
 		Provenance:  otherProv,
 		Level:       80,
 		Class:       "general",
-		RecordClass: string(core.RecordClassNote),
+		RecordClass: core.RecordClassFragment,
 		BatchN:      -1,
 		LeafIndex:   -1,
 	}); err != nil {

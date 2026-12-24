@@ -186,8 +186,9 @@ func TestBrainPaste_OverlayExclude_AndOwnerConfirmExclude(t *testing.T) {
 	if strings.Contains(pastePkt.PasteText, doorSecretValue) || strings.Contains(pastePkt.PasteText, leakedKey) {
 		t.Fatalf("CRITICAL: paste packet leaked secret:\n%s", pastePkt.PasteText)
 	}
-	if pastePkt.DoorsCount != 1 || pastePkt.MaskedSecrets != 1 || !strings.Contains(pastePkt.PasteText, "{{UNHARVESTED ANTHROPIC_API_KEY") {
-		t.Fatalf("expected 1 secret-free door and 1 masked token, got %+v\n%s", pastePkt, pastePkt.PasteText)
+	// Since handoff/ no longer skips Secret Door harvesting, leakedKey is vaulted at write time (zero plaintext rest).
+	if pastePkt.DoorsCount != 2 || pastePkt.MaskedSecrets != 0 || !strings.Contains(pastePkt.PasteText, "{{ANTHROPIC_API_KEY}}") {
+		t.Fatalf("expected 2 secret-free doors with write-time vaulted {{ANTHROPIC_API_KEY}}, got %+v\n%s", pastePkt, pastePkt.PasteText)
 	}
 
 	// Simulate zero-tool web-chat returning fenced ::PROGRESS + ::EXCLUDE blocks, merged via --overlay!

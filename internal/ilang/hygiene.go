@@ -201,9 +201,6 @@ func ScanBrainHygiene(opts ScanHygieneOpts) *HygieneReport {
 		if sa := extractFrontmatterStaleAfter(content); sa != "" && sa < todayISO {
 			rep.StaleFiles = append(rep.StaleFiles, StaleFileFinding{File: rel, StaleAfter: sa})
 		}
-		if !IsProvenanceWatchedPath(rel) && !strings.EqualFold(rel, "soul/evidence.md") {
-			continue
-		}
 
 		blocks := ParseDocumentBlocks(content)
 		for _, db := range blocks {
@@ -243,9 +240,6 @@ func ScanBrainHygiene(opts ScanHygieneOpts) *HygieneReport {
 				}
 			}
 
-			if !IsProvenanceWatchedPath(rel) {
-				continue
-			}
 			by := strings.TrimSpace(kv["by"])
 			ownerBlock := isOwnerAuthored(by, db.Parsed.Raw)
 

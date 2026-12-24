@@ -1,49 +1,58 @@
-// Package todos keeps a shared, Memory-native todo list: your own checkbox lines in each Space's
-// todos.md plus the `next:` items agents write in signed ::PROGRESS handoffs (never edited in place).
+// Package todos stores shared, immutable fragment-native todos (Class: "todo").
+// Each todo is its own hash-addressed fragment; completing one appends a new
+// Supersedes fragment (done: true) instead of rewriting a mutable todos.md file.
+// Agent `next:` items from signed ::PROGRESS handoffs are surfaced alongside
+// user todos and closed by appending a todo-done fragment referencing the handoff item.
 package todos
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 )
 
-const (
-	// File is the per-Space checkbox list owned by the user.
-	File = "todos.md"
-	// HandoffFile holds the agents' ::PROGRESS handoff lines.
-	HandoffFile = "handoff/CURRENT.md"
+// FragmentClass is the immutable Memory Fragment class for todo items.
+const FragmentClass = "todo"
 
-	doneNextSuffix = " (done · was next)"
-	fileHeader     = "# Todos\n\n"
-)
-
-// Store is the minimal Memory file access the todo list needs.
-type Store interface {
-	Spaces(ctx context.Context) ([]string, error)
-	ReadFile(ctx context.Context, space, path string) (string, bool)
-	WriteFile(ctx context.Context, space, path, text string) error
+// FragmentRecord is the minimal fragment projection needed by package todos.
+type FragmentRecord struct {
+	Space      string
+	Seq        int64
+	Class      string
+	Text       string
+	Supersedes int64
 }
 
-// Item is one open (or done) todo.
+// Store is the fragment-native persistence interface for todos.
+type Store interface {
+	Spaces(ctx context.Context) ([]string, error)
+	ListFragments(ctx context.Context, space string) ([]FragmentRecord, error)
+	CommitTodo(ctx context.Context, space, text string, supersedes int64) (int64, error)
+}
+
+// Item is one open (or done) fragment-backed todo.
 type Item struct {
 	ID     string `json:"id"`
 	Space  string `json:"space"`
+	Seq    int64  `json:"seq,omitempty"`
 	Text   string `json:"text"`
 	Source string `json:"source"` // you | agent
-	Origin string `json:"origin"` // todos | handoff
+	Origin string `json:"origin"` // todo | handoff
 	Done   bool   `json:"done"`
 }
 
-type line struct {
-	text string
-	done bool
-	next bool // a "done" line that hides an agent `next:` item
-	idx  int
+type todoPayload struct {
+	Kind      string `json:"kind"` // "todo"
+	Text      string `json:"text"`
+	Done      bool   `json:"done"`
+	Origin    string `json:"origin"` // "todo" | "handoff"
+	RefItemID string `json:"refItemId,omitempty"`
 }
 
 func normalize(s string) string {
@@ -55,29 +64,22 @@ func itemID(space, origin, text string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-func parseTodoLines(md string) []line {
-	var out []line
-	for i, raw := range strings.Split(md, "\n") {
-		t := strings.TrimSpace(raw)
-		var done bool
-		switch {
-		case strings.HasPrefix(t, "- [ ] "), strings.HasPrefix(t, "* [ ] "):
-		case strings.HasPrefix(strings.ToLower(t), "- [x] "), strings.HasPrefix(strings.ToLower(t), "* [x] "):
-			done = true
-		default:
-			continue
-		}
-		body := strings.TrimSpace(t[6:])
-		l := line{text: body, done: done, idx: i}
-		if done && strings.HasSuffix(body, doneNextSuffix) {
-			l.text = strings.TrimSuffix(body, doneNextSuffix)
-			l.next = true
-		}
-		if l.text != "" {
-			out = append(out, l)
-		}
+func cleanText(s string) string {
+	return strings.TrimSpace(strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " ")), " "))
+}
+
+func encodeTodo(p todoPayload) string {
+	p.Kind = FragmentClass
+	b, _ := json.Marshal(p)
+	return string(b)
+}
+
+func decodeTodo(raw string) (todoPayload, bool) {
+	var p todoPayload
+	if json.Unmarshal([]byte(strings.TrimSpace(raw)), &p) != nil || p.Kind != FragmentClass || cleanText(p.Text) == "" {
+		return todoPayload{}, false
 	}
-	return out
+	return p, true
 }
 
 func nextItems(handoff string) []string {
@@ -97,37 +99,72 @@ func nextItems(handoff string) []string {
 	return out
 }
 
-// SpaceItems returns the todos of one Space: agent `next:` items first (hidden once ticked), then yours, newest first.
+// SpaceItems replays immutable todo fragments and the latest ::PROGRESS handoff fragment in space.
 func SpaceItems(ctx context.Context, st Store, space string, includeDone bool) []Item {
-	md, _ := st.ReadFile(ctx, space, File)
-	lines := parseTodoLines(md)
-	hidden := make(map[string]bool)
-	for _, l := range lines {
-		if l.next {
-			hidden[normalize(l.text)] = true
+	frags, err := st.ListFragments(ctx, space)
+	if err != nil {
+		return nil
+	}
+	superseded := make(map[int64]bool)
+	for _, f := range frags {
+		if f.Supersedes > 0 {
+			superseded[f.Supersedes] = true
 		}
 	}
+	closedHandoff := make(map[string]bool)
+	var own []Item
+	var latestHandoff string
+	for _, f := range frags {
+		if strings.EqualFold(f.Class, "handoff") || strings.Contains(f.Text, "::PROGRESS{") {
+			latestHandoff = f.Text
+		}
+		if !strings.EqualFold(f.Class, FragmentClass) {
+			continue
+		}
+		p, ok := decodeTodo(f.Text)
+		if !ok {
+			continue
+		}
+		if p.Origin == "handoff" && p.Done {
+			closedHandoff[normalize(p.Text)] = true
+			continue
+		}
+		if superseded[f.Seq] {
+			continue
+		}
+		if p.Done && !includeDone {
+			continue
+		}
+		own = append(own, Item{
+			ID:     itemID(space, "todo", p.Text),
+			Space:  space,
+			Seq:    f.Seq,
+			Text:   p.Text,
+			Source: "you",
+			Origin: "todo",
+			Done:   p.Done,
+		})
+	}
 	var out []Item
-	if handoff, ok := st.ReadFile(ctx, space, HandoffFile); ok {
-		for _, t := range nextItems(handoff) {
-			done := hidden[normalize(t)]
+	if latestHandoff != "" {
+		for _, t := range nextItems(latestHandoff) {
+			done := closedHandoff[normalize(t)]
 			if done && !includeDone {
 				continue
 			}
-			out = append(out, Item{ID: itemID(space, "handoff", t), Space: space, Text: t, Source: "agent", Origin: "handoff", Done: done})
+			out = append(out, Item{
+				ID: itemID(space, "handoff", t), Space: space, Text: t,
+				Source: "agent", Origin: "handoff", Done: done,
+			})
 		}
 	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := lines[i]
-		if l.next || (l.done && !includeDone) {
-			continue
-		}
-		out = append(out, Item{ID: itemID(space, "todos", l.text), Space: space, Text: l.text, Source: "you", Origin: "todos", Done: l.done})
+	for i := len(own) - 1; i >= 0; i-- {
+		out = append(out, own[i])
 	}
 	return out
 }
 
-// List returns open todos across all Spaces.
+// List returns todos across all Spaces.
 func List(ctx context.Context, st Store, includeDone bool) ([]Item, error) {
 	spaces, err := st.Spaces(ctx)
 	if err != nil {
@@ -143,53 +180,35 @@ func List(ctx context.Context, st Store, includeDone bool) ([]Item, error) {
 	return out, nil
 }
 
-func cleanText(s string) string {
-	return strings.TrimSpace(strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " ")), " "))
-}
-
-// Add appends `- [ ] text` to the Space's todos.md (creating it when missing).
+// Add commits one new immutable todo fragment (Class: "todo").
 func Add(ctx context.Context, st Store, space, text string) (Item, error) {
 	t := cleanText(text)
 	if strings.TrimSpace(space) == "" || t == "" {
 		return Item{}, errors.New("todos: space and text are required")
 	}
-	md, ok := st.ReadFile(ctx, space, File)
-	if !ok || strings.TrimSpace(md) == "" {
-		md = fileHeader
-	}
-	md = strings.TrimRight(md, "\n") + "\n- [ ] " + t + "\n"
-	if err := st.WriteFile(ctx, space, File, md); err != nil {
+	payload := encodeTodo(todoPayload{Text: t, Done: false, Origin: "todo"})
+	seq, err := st.CommitTodo(ctx, space, payload, 0)
+	if err != nil {
 		return Item{}, err
 	}
-	return Item{ID: itemID(space, "todos", t), Space: space, Text: t, Source: "you", Origin: "todos"}, nil
+	return Item{ID: itemID(space, "todo", t), Space: space, Seq: seq, Text: t, Source: "you", Origin: "todo"}, nil
 }
 
-// Complete ticks a todo. Your own items flip `- [ ]` to `- [x]`; agent `next:` items are never edited
-// inside the signed handoff — a `- [x] <item> (done · was next)` line is appended to todos.md instead.
+// Complete closes a todo by appending a new done fragment (Supersedes seq for own todos;
+// refItemId tombstone fragment for agent ::PROGRESS items so signed handoffs are never mutated).
 func Complete(ctx context.Context, st Store, space, id string) (Item, error) {
 	for _, it := range SpaceItems(ctx, st, space, false) {
 		if it.ID != id {
 			continue
 		}
-		md, ok := st.ReadFile(ctx, space, File)
-		if !ok || strings.TrimSpace(md) == "" {
-			md = fileHeader
+		payload := encodeTodo(todoPayload{
+			Text: it.Text, Done: true, Origin: it.Origin, RefItemID: it.ID,
+		})
+		seq, err := st.CommitTodo(ctx, space, payload, it.Seq)
+		if err != nil {
+			return Item{}, fmt.Errorf("todos: commit completion fragment: %w", err)
 		}
-		if it.Origin == "handoff" {
-			md = strings.TrimRight(md, "\n") + "\n- [x] " + it.Text + doneNextSuffix + "\n"
-		} else {
-			rows := strings.Split(md, "\n")
-			for _, l := range parseTodoLines(md) {
-				if !l.done && normalize(l.text) == normalize(it.Text) {
-					rows[l.idx] = strings.Replace(rows[l.idx], "[ ]", "[x]", 1)
-					break
-				}
-			}
-			md = strings.Join(rows, "\n")
-		}
-		if err := st.WriteFile(ctx, space, File, md); err != nil {
-			return Item{}, err
-		}
+		it.Seq = seq
 		it.Done = true
 		return it, nil
 	}

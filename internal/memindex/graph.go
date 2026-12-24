@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -80,6 +81,7 @@ var (
 	reWikiLink     = regexp.MustCompile(`(!?)\[\[([^\[\]\r\n]+)\]\]`)
 	reMDLink       = regexp.MustCompile(`(!?)\[([^\[\]\r\n]*)\]\(([^()\r\n]+)\)`)
 	reInlineTag    = regexp.MustCompile(`(?:^|[\s(])#([A-Za-z][A-Za-z0-9_/-]{1,48})\b`)
+	reFragRef      = regexp.MustCompile(`\b([a-zA-Z0-9][a-zA-Z0-9_/-]{0,63})#(\d+)\b`)
 	reEdgeTokens   = regexp.MustCompile(`[\s,;]+`)
 	reSlugNonAln   = regexp.MustCompile(`[^a-z0-9/]+`)
 	reHTMLLockSpan = regexp.MustCompile(`(?is)<!--\s*nektar:lock\b[^>]*-->.*?<!--\s*/nektar:lock\s*-->`)
@@ -336,19 +338,11 @@ func ExtractMarkdownGraph(relPath, raw string) ExtractedGraph {
 
 		// 2. Portable `[[WikiLinks]]` and `[[Target#Section|Alias]]`.
 		for _, m := range reWikiLink.FindAllStringSubmatch(line, -1) {
-			isEmbed := m[1] == "!"
 			inner := strings.TrimSpace(m[2])
 			targetPart, _, _ := strings.Cut(inner, "|")
 			targetPart, _, _ = strings.Cut(targetPart, "#")
 			targetPart = strings.TrimSpace(targetPart)
-			if targetPart == "" {
-				continue
-			}
-			ext := strings.ToLower(path.Ext(targetPart))
-			if isEmbed && binaryAssetExts[ext] {
-				continue
-			}
-			if binaryAssetExts[ext] {
+			if targetPart == "" || binaryAssetExts[strings.ToLower(path.Ext(targetPart))] {
 				continue
 			}
 			addEdge(NormalizeGraphTarget(targetPart), targetPart, "wikilink")
@@ -356,37 +350,35 @@ func ExtractMarkdownGraph(relPath, raw string) ExtractedGraph {
 
 		// 3. Standard relative Markdown links `[Label](path/to/doc.md)`.
 		for _, m := range reMDLink.FindAllStringSubmatch(line, -1) {
-			if m[1] == "!" {
-				continue
-			}
 			href := strings.TrimSpace(m[3])
-			lowHref := strings.ToLower(href)
-			if href == "" || strings.HasPrefix(href, "#") ||
-				strings.HasPrefix(lowHref, "http://") || strings.HasPrefix(lowHref, "https://") ||
-				strings.HasPrefix(lowHref, "mailto:") || strings.HasPrefix(lowHref, "nektar://") ||
-				strings.HasPrefix(lowHref, "file://") {
+			low := strings.ToLower(href)
+			if m[1] == "!" || href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(low, "http://") ||
+				strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "mailto:") || strings.HasPrefix(low, "nektar://") || strings.HasPrefix(low, "file://") {
 				continue
 			}
 			hrefPath, _, _ := strings.Cut(href, "#")
 			hrefPath = strings.TrimSpace(hrefPath)
-			if hrefPath == "" {
-				continue
-			}
 			ext := strings.ToLower(path.Ext(hrefPath))
-			if ext != "" && ext != ".md" && ext != ".markdown" {
+			if hrefPath == "" || (ext != "" && ext != ".md" && ext != ".markdown") {
 				continue
 			}
 			resolved := hrefPath
 			if baseDir != "" && !strings.HasPrefix(hrefPath, "/") {
 				resolved = path.Clean(path.Join(baseDir, hrefPath))
 			}
-			if strings.HasPrefix(resolved, "..") {
-				continue
+			if !strings.HasPrefix(resolved, "..") {
+				addEdge(NormalizeGraphTarget(resolved), hrefPath, "mdlink")
 			}
-			addEdge(NormalizeGraphTarget(resolved), hrefPath, "mdlink")
 		}
 
-		// 4. Inline `#tags` (skipping Markdown headings `# ...`).
+		// 4. Direct fragment references (`space#seq`) take priority over stem collisions.
+		for _, m := range reFragRef.FindAllStringSubmatch(line, -1) {
+			if seqNum, pErr := strconv.ParseInt(m[2], 10, 64); pErr == nil && seqNum > 0 {
+				addEdge("seq:"+m[2], m[1]+"#"+m[2], "fragment_ref")
+			}
+		}
+
+		// 5. Inline `#tags` (skipping Markdown headings `# ...`).
 		if !strings.HasPrefix(trimmed, "#") {
 			for _, m := range reInlineTag.FindAllStringSubmatch(line, -1) {
 				addTag(m[1])
@@ -497,15 +489,21 @@ func (idx *Index) loadShardNodeLookup(ctx context.Context, shard string) (byKey 
 	return byKey, bySeq, rows.Err()
 }
 
-func resolveTargetToNode(dstTarget string, byKey map[string]nodeMetaRow) (nodeMetaRow, bool) {
+// resolveTargetToNode resolves direct seq: targets first, falling back to normalized path/stem/alias.
+func resolveTargetToNode(dstTarget string, byKey map[string]nodeMetaRow, bySeq ...map[int64]nodeMetaRow) (nodeMetaRow, bool) {
+	if s, ok := strings.CutPrefix(dstTarget, "seq:"); ok && len(bySeq) > 0 && bySeq[0] != nil {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			if r, exists := bySeq[0][n]; exists {
+				return r, true
+			}
+		}
+	}
 	if r, ok := byKey[dstTarget]; ok {
 		return r, true
 	}
-	stem := NormalizeGraphStem(dstTarget)
-	if stem != "" {
-		if r, ok := byKey[stem]; ok {
-			return r, true
-		}
+	if stem := NormalizeGraphStem(dstTarget); stem != "" {
+		r, ok := byKey[stem]
+		return r, ok
 	}
 	return nodeMetaRow{}, false
 }
@@ -569,7 +567,7 @@ func (idx *Index) Neighbors1Hop(ctx context.Context, shard string, seedSeqs []in
 		}
 		// Outgoing from seed -> resolved target seq.
 		if seedSet[srcSeq] {
-			if dstNode, ok := resolveTargetToNode(dstTarget, byKey); ok {
+			if dstNode, ok := resolveTargetToNode(dstTarget, byKey, bySeq); ok {
 				addNeighbor(dstNode.seq)
 			}
 		}
@@ -649,7 +647,7 @@ func (idx *Index) NoteLinksAndBacklinks(ctx context.Context, shard string, seq i
 		if edgeRows.Scan(&e.SrcSeq, &e.SrcPath, &e.DstTarget, &e.RawTarget, &e.Kind) != nil {
 			continue
 		}
-		if dstNode, ok := resolveTargetToNode(e.DstTarget, byKey); ok {
+		if dstNode, ok := resolveTargetToNode(e.DstTarget, byKey, bySeq); ok {
 			e.DstSeq = dstNode.seq
 			e.DstPath = dstNode.path
 		}
@@ -686,6 +684,7 @@ func (idx *Index) BuildSpaceGraph(ctx context.Context, shard string, activeNotes
 	}
 	// Build lookup strictly over active head notes so superseded/deleted revisions do not attract edges.
 	activeByKey := make(map[string]nodeMetaRow, len(activeNotes)*2)
+	activeBySeq := make(map[int64]nodeMetaRow, len(activeNotes))
 	sortedActive := make([]GraphNodeInput, len(activeNotes))
 	copy(sortedActive, activeNotes)
 	sort.Slice(sortedActive, func(i, j int) bool { return sortedActive[i].Seq < sortedActive[j].Seq })
@@ -699,6 +698,7 @@ func (idx *Index) BuildSpaceGraph(ctx context.Context, shard string, activeNotes
 				normPath: NormalizeGraphTarget(n.Path),
 			}
 		}
+		activeBySeq[meta.seq] = meta
 		if meta.normPath != "" {
 			activeByKey[meta.normPath] = meta
 		}
@@ -753,7 +753,7 @@ func (idx *Index) BuildSpaceGraph(ctx context.Context, shard string, activeNotes
 			continue
 		}
 		outCount[e.SrcSeq]++
-		if dstNode, ok := resolveTargetToNode(e.DstTarget, activeByKey); ok && dstNode.seq != e.SrcSeq {
+		if dstNode, ok := resolveTargetToNode(e.DstTarget, activeByKey, activeBySeq); ok && dstNode.seq != e.SrcSeq {
 			e.DstSeq = dstNode.seq
 			e.DstPath = dstNode.path
 			inCount[dstNode.seq]++

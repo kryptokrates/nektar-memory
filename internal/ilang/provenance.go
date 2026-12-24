@@ -175,6 +175,7 @@ func OverlayDocumentBlocks(baseMD, candidateMD string) (merged string, replaced,
 type BrainMutationReviewOpts struct {
 	Space              string
 	RelPath            string
+	Class              string
 	OwnerPubHex        string
 	BaseText           string
 	CandidateText      string
@@ -197,18 +198,7 @@ type BrainMutationReview struct {
 	HandoffSeq        uint64   `json:"handoffSeq,omitempty"`
 }
 
-// IsProvenanceWatchedPath reports whether relPath is governed by Mem-Forever provenance & boundary rules.
-func IsProvenanceWatchedPath(relPath string) bool {
-	p := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./"))
-	p, _, _ = strings.Cut(p, "#")
-	if !strings.HasSuffix(p, ".md") {
-		return false
-	}
-	if p == "memory/memory.md" || strings.HasPrefix(p, "memory/imports/") || strings.HasPrefix(p, "handoff/archive/") {
-		return false
-	}
-	return strings.HasPrefix(p, "soul/") || strings.HasPrefix(p, "memory/") || p == "handoff/current.md"
-}
+// normText collapses whitespace for deterministic provenance comparison.
 
 func normText(s string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
@@ -264,9 +254,6 @@ func ReviewBrainMutation(opts BrainMutationReviewOpts) (*BrainMutationReview, er
 	rev := &BrainMutationReview{
 		Status:         "clean",
 		NormalizedText: opts.CandidateText,
-	}
-	if !IsProvenanceWatchedPath(opts.RelPath) {
-		return rev, nil
 	}
 	nowUnix := opts.NowUnix
 	if nowUnix <= 0 {
@@ -472,54 +459,20 @@ func ReviewBrainMutation(opts BrainMutationReviewOpts) (*BrainMutationReview, er
 		}
 	}
 
-	// 3. Special Handoff ::PROGRESS item-level & monotonic handoff_seq anti-replay review (`handoff/CURRENT.md`).
+	// 3. Enforce ::PROGRESS item-level & monotonic handoff_seq anti-replay on ANY fragment carrying
+	// ::PROGRESS or Class=="handoff" (never gated solely on RelPath == "handoff/current.md").
 	pLower := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(opts.RelPath)), "./"))
-	if pLower == "handoff/current.md" {
-		baseProgDoc, hasBaseProg := baseByID["PROGRESS"]
-		candProgDoc, hasCandProg := candByID["PROGRESS"]
-		if hasBaseProg && !hasCandProg {
-			rev.Rejects = append(rev.Rejects, "handoff/CURRENT.md cannot drop its ::PROGRESS block")
+	baseProgDoc, hasBaseProg := baseByID["PROGRESS"]
+	candProgDoc, hasCandProg := candByID["PROGRESS"]
+	if hasBaseProg || hasCandProg || strings.EqualFold(opts.Class, "handoff") || pLower == "handoff/current.md" {
+		var bp, cp *DocumentBlock
+		if hasBaseProg {
+			bp = &baseProgDoc
 		}
 		if hasCandProg {
-			candProg, pErr := core.ParseHandoffProgressBlock(candProgDoc.Parsed.Raw)
-			if pErr != nil {
-				rev.Rejects = append(rev.Rejects, pErr.Error())
-			} else {
-				rev.HandoffSeq = candProg.HandoffSeq
-				requiredFloor := opts.MinHandoffSeq
-				if hasBaseProg {
-					if baseProg, bErr := core.ParseHandoffProgressBlock(baseProgDoc.Parsed.Raw); bErr == nil {
-						if baseProg.HandoffSeq > requiredFloor {
-							requiredFloor = baseProg.HandoffSeq
-						}
-						verifyProgressItemTransitions(baseProg, candProg, activeBoundaries, rev)
-					}
-				} else {
-					for _, dIt := range candProg.DoneItems {
-						for _, nv := range activeBoundaries {
-							if itemTouchesBoundary(dIt, nv) {
-								rev.Rejects = append(rev.Rejects, fmt.Sprintf("done item %q violates ::BOUNDARY (%s)", dIt, nv))
-							}
-						}
-					}
-				}
-
-				if requiredFloor > 0 && candProg.HandoffSeq > 0 && candProg.HandoffSeq < requiredFloor {
-					rev.Rejects = append(rev.Rejects, fmt.Sprintf("%v: candidate handoff_seq=%d < active floor %d", core.ErrHandoffSeqReplay, candProg.HandoffSeq, requiredFloor))
-				}
-				if requiredFloor > 0 && candProg.HandoffSeq == 0 && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
-					rev.Rejects = append(rev.Rejects, fmt.Sprintf("%v: signed ::PROGRESS missing handoff_seq (floor %d)", core.ErrHandoffSeqReplay, requiredFloor))
-				}
-
-				if strings.TrimSpace(opts.OwnerPubHex) != "" && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
-					if _, vErr := core.VerifyFreshSignedHandoffProgress(opts.OwnerPubHex, opts.Space, candProgDoc.Parsed.Raw, requiredFloor, nowUnix); vErr != nil {
-						rev.Rejects = append(rev.Rejects, fmt.Sprintf("invalid or replayed signed ::PROGRESS: %v", vErr))
-					} else {
-						rev.HandoffOwnerValid = true
-					}
-				}
-			}
+			cp = &candProgDoc
 		}
+		reviewHandoffProgress(opts, bp, cp, activeBoundaries, nowUnix, rev)
 	}
 
 	if linesModified {
@@ -531,6 +484,55 @@ func ReviewBrainMutation(opts BrainMutationReviewOpts) (*BrainMutationReview, er
 		rev.Status = "for_owner"
 	}
 	return rev, nil
+}
+
+func reviewHandoffProgress(
+	opts BrainMutationReviewOpts,
+	baseProgDoc, candProgDoc *DocumentBlock,
+	activeBoundaries []string,
+	nowUnix int64,
+	rev *BrainMutationReview,
+) {
+	if baseProgDoc != nil && candProgDoc == nil {
+		rev.Rejects = append(rev.Rejects, "handoff/CURRENT.md cannot drop its ::PROGRESS block")
+	}
+	if candProgDoc == nil {
+		return
+	}
+	candProg, pErr := core.ParseHandoffProgressBlock(candProgDoc.Parsed.Raw)
+	if pErr != nil {
+		rev.Rejects = append(rev.Rejects, pErr.Error())
+		return
+	}
+	rev.HandoffSeq = candProg.HandoffSeq
+	requiredFloor := opts.MinHandoffSeq
+	if baseProgDoc != nil {
+		if baseProg, bErr := core.ParseHandoffProgressBlock(baseProgDoc.Parsed.Raw); bErr == nil {
+			requiredFloor = max(requiredFloor, baseProg.HandoffSeq)
+			verifyProgressItemTransitions(baseProg, candProg, activeBoundaries, rev)
+		}
+	} else {
+		for _, dIt := range candProg.DoneItems {
+			for _, nv := range activeBoundaries {
+				if itemTouchesBoundary(dIt, nv) {
+					rev.Rejects = append(rev.Rejects, fmt.Sprintf("done item %q violates ::BOUNDARY (%s)", dIt, nv))
+				}
+			}
+		}
+	}
+	if requiredFloor > 0 && candProg.HandoffSeq > 0 && candProg.HandoffSeq < requiredFloor {
+		rev.Rejects = append(rev.Rejects, fmt.Sprintf("%v: candidate handoff_seq=%d < active floor %d", core.ErrHandoffSeqReplay, candProg.HandoffSeq, requiredFloor))
+	}
+	if requiredFloor > 0 && candProg.HandoffSeq == 0 && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
+		rev.Rejects = append(rev.Rejects, fmt.Sprintf("%v: signed ::PROGRESS missing handoff_seq (floor %d)", core.ErrHandoffSeqReplay, requiredFloor))
+	}
+	if strings.TrimSpace(opts.OwnerPubHex) != "" && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
+		if _, vErr := core.VerifyFreshSignedHandoffProgress(opts.OwnerPubHex, opts.Space, candProgDoc.Parsed.Raw, requiredFloor, nowUnix); vErr != nil {
+			rev.Rejects = append(rev.Rejects, fmt.Sprintf("invalid or replayed signed ::PROGRESS: %v", vErr))
+		} else {
+			rev.HandoffOwnerValid = true
+		}
+	}
 }
 
 func verifyProgressItemTransitions(baseProg, candProg *core.ParsedHandoffProgress, boundaries []string, rev *BrainMutationReview) {

@@ -219,7 +219,7 @@ func (b *treeBuilder) mergeLockedVaultFiles(_ context.Context, sp string, byPath
 	for _, it := range b.lockedItems(sp) {
 		base := baseFilePath(it.Path)
 		if base == "" {
-			base = fmt.Sprintf("vault/secret-%d", it.Seq)
+			base = fmt.Sprintf("locked#%d", it.Seq)
 		}
 		f := byPath[base]
 		switch {

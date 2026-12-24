@@ -52,7 +52,8 @@ type gitRemoteSyncManifest struct {
 	Space     string            `json:"space"`
 	Branch    string            `json:"branch"`
 	Exported  int64             `json:"exportedAt"`
-	Files     map[string]string `json:"files"` // relative path -> lowercase SHA-256 hex
+	Files     map[string]string `json:"files"`           // relative key -> lowercase SHA-256 hex
+	Zones     map[string]int    `json:"zones,omitempty"` // relative key -> Access Zone wire tier (0 or 25)
 	SignerPub string            `json:"signerPub"`
 	Signature string            `json:"signature"`
 }
@@ -74,7 +75,7 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
-		if clean == "" || strings.Contains(clean, "#") || strings.HasPrefix(strings.ToLower(clean), "log/") {
+		if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
 			continue
 		}
 		if err := doors.CheckPushSecretSafety(clean, files[p]); err != nil {
@@ -85,9 +86,11 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 	sort.Strings(paths)
 
 	fileHashes := make(map[string]string, len(paths))
+	zones := make(map[string]int, len(paths))
 	for _, p := range paths {
 		sum := sha256.Sum256(files[p])
 		fileHashes[p] = hex.EncodeToString(sum[:])
+		zones[p] = 0 // buildSignedGitRemoteZip exports publicOnly=true fragments
 	}
 	pubHex := app.Port.IdentityPubHex()
 	manifest := gitRemoteSyncManifest{
@@ -96,6 +99,7 @@ func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branc
 		Branch:    branch,
 		Exported:  time.Now().Unix(),
 		Files:     fileHashes,
+		Zones:     zones,
 		SignerPub: pubHex,
 	}
 	canon, err := core.CanonicalJSON(manifest)
@@ -698,6 +702,7 @@ func importVerifiedArchiveIntoLocalSpace(
 	expectedOwnerPub string,
 ) error {
 	latestByPath := make(map[string]string)
+	zoneByPath := make(map[string]int)
 
 	// Path 1: Canonical signed `nektar-gitremote-sync/v1` archive (.nektar/gitremote-manifest.json).
 	if zr, zErr := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes))); zErr == nil {
@@ -738,7 +743,7 @@ func importVerifiedArchiveIntoLocalSpace(
 			}
 			for rel, wantHash := range m.Files {
 				clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
-				if clean == "" || strings.Contains(clean, "#") || strings.HasPrefix(strings.ToLower(clean), "log/") {
+				if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
 					continue
 				}
 				raw, exists := zipFiles["notes/"+clean]
@@ -750,6 +755,9 @@ func importVerifiedArchiveIntoLocalSpace(
 					return fmt.Errorf("gitremote: SHA-256 mismatch for %q in sync archive (tampered)", clean)
 				}
 				latestByPath[clean] = string(raw)
+				if z, hasZ := m.Zones[rel]; hasZ && z >= 0 && z < memengine.LockedNoteLevel {
+					zoneByPath[clean] = z
+				}
 			}
 		}
 	}
@@ -796,13 +804,17 @@ func importVerifiedArchiveIntoLocalSpace(
 		if err := doors.CheckPushSecretSafety(p, []byte(txt)); err != nil {
 			return fmt.Errorf("gitremote: refused unsafe remote file %s: %w", p, err)
 		}
+		lvl := memengine.DefaultPrivateNoteLevel
+		if z, ok := zoneByPath[p]; ok && z >= 0 && z < memengine.LockedNoteLevel {
+			lvl = z
+		}
 		if _, err := app.Remember(ctx, "git-remote-nektar:clone", memengine.RememberInput{
 			Shard:         space,
 			Branch:        branch,
 			Path:          p,
 			Text:          txt,
 			CommitMessage: "git-remote-nektar: sync from LightBSV Hub",
-			Level:         memengine.DefaultPrivateNoteLevel,
+			Level:         lvl,
 		}); err != nil {
 			return err
 		}

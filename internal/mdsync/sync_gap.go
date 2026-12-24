@@ -35,7 +35,7 @@ func runGitNoHooks(ctx context.Context, repoDir, emptyHooksDir string, args ...s
 }
 
 // CheckGitSyncGap performs a non-destructive v3.4 Local-First cross-check against a Git remote.
-// Local memory on disk is always kept authoritative; remote-only commits are surfaced as a sync-gap notice.
+// Local committed fragment chains are always kept authoritative; remote-only commits are surfaced as a sync-gap notice.
 func CheckGitSyncGap(ctx context.Context, repoDir, preferredRemote string, fetchRemote bool) (*SyncGapReport, error) {
 	absRoot, err := filepath.Abs(strings.TrimSpace(repoDir))
 	if err != nil {

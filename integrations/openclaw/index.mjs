@@ -100,27 +100,30 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_recall',
     path: '/v1/recall',
-    description: 'Recall verified Public and Working Memory notes from the local Nektar Memory (Locked Vault secrets stay hidden).',
+    description: 'Recall verified Public and Working Memory fragments from the local Nektar Memory (Locked Vault secrets stay hidden).',
     parameters: {
       type: 'object',
       properties: {
         space: { type: 'string', description: 'Optional Space name; omit to search all active Spaces.' },
         query: { type: 'string', description: 'Search query.' },
-        limit: { type: 'integer', description: 'Maximum notes to return.' }
+        limit: { type: 'integer', description: 'Maximum fragments to return.' },
+        includeGraph: { type: 'boolean', description: 'Include linked DAG edges (Refines, Supersedes, Contradicts).' },
+        excludeStale: { type: 'boolean', description: 'Hide superseded or drifted fragments.' }
       }
     }
   },
   {
     name: 'nektar_remember',
     path: '/v1/remember',
-    description: 'Save a verified Markdown note into the local Nektar Memory (private Working Memory by default).',
+    description: 'Commit an immutable Memory Fragment into the local Nektar Memory (Working Memory by default).',
     parameters: {
       type: 'object',
       properties: {
-        shard: { type: 'string', description: 'Target Space name (default: personal).' },
-        text: { type: 'string', description: 'Note content to save.' },
-        path: { type: 'string', description: 'Optional relative Markdown path.' },
-        public: { type: 'boolean', description: 'Set true only for Public notes safe to share.' }
+        space: { type: 'string', description: 'Target Space name (default: personal).' },
+        text: { type: 'string', description: 'Fragment content to commit.' },
+        zone: { type: 'string', enum: ['public', 'working', 'locked'], description: 'Access Zone (default: working).' },
+        domain: { type: 'string', description: 'Optional topic domain tag.' },
+        supersedes: { type: 'integer', description: 'Optional prior fragment #seq replaced by this commit.' }
       },
       required: ['text']
     }
@@ -157,7 +160,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
     parameters: {
       type: 'object',
       properties: {
-        shard: { type: 'string', description: 'Law Book shard name.' },
+        space: { type: 'string', description: 'Law Book Space name.' },
         queryAtom: { type: 'string', description: 'Mangle query atom.' },
         prohibitionQueryAtom: { type: 'string', description: 'Optional base Public prohibition atom.' },
         queryFacts: { type: 'array', items: { type: 'string' } }
@@ -179,8 +182,18 @@ export function register(api) {
         if (!target) {
           throw new Error('nektar local daemon not reachable on loopback (:18422 / :18420)')
         }
+        const payload = { ...(params ?? {}) }
+        if (def.name === 'nektar_remember' && payload.space && !payload.shard) {
+          payload.shard = payload.space
+        }
+        if (def.name === 'nektar_remember' && payload.zone) {
+          payload.level = payload.zone === 'public' ? 0 : payload.zone === 'locked' ? 80 : 25
+        }
+        if (def.name === 'nektar_adjudicate' && payload.space && !payload.shard) {
+          payload.shard = payload.space
+        }
         const endpoint = target.kind === 'judge' && def.name === 'nektar_adjudicate' ? '/v1/tools/adjudicate' : def.path
-        const result = await postJSON(target.url, target.token, endpoint, params ?? {})
+        const result = await postJSON(target.url, target.token, endpoint, payload)
         return { content: [{ type: 'text', text: JSON.stringify(result) }] }
       }
     })

@@ -19,6 +19,7 @@ func (s *Server) registerSpaceTreeRoutes() {
 	s.mux.HandleFunc("POST /v1/spaces/{space}/sync-public", s.handleSpaceSyncPublic)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/promote-public", s.handleSpacePromotePublic)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/public-recall", s.handleSpacePublicRecall)
+	s.mux.HandleFunc("POST /v1/spaces/{space}/fragments/{seq}/pause", s.handlePauseSpaceNote)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/notes/{seq}/pause", s.handlePauseSpaceNote)
 }
 
@@ -63,6 +64,11 @@ func (s *Server) handlePauseSpaceNote(w http.ResponseWriter, r *http.Request) {
 	if err := s.App.Index.SetNotePaused(r.Context(), space, seq, target); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	if s.App.Engine != nil {
+		_, _, _ = s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "fragment-pause", map[string]any{
+			"kind": "fragment-pause", "space": space, "seq": seq, "paused": target,
+		}, false)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,

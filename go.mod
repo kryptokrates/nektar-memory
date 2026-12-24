@@ -7,7 +7,7 @@ require (
 	github.com/bsv-blockchain/go-sdk v1.7.11
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/gofrs/flock v0.13.2
-	github.com/kryptokrates/nektar-core v1.3.0-rc.2.0.20261223140313-56c36b466f69
+	github.com/kryptokrates/nektar-core v1.3.0-rc.2.0.20261224121918-2a63c1fd97dd
 	github.com/lightwebinc/bcommon v0.40.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/modelcontextprotocol/go-sdk v1.8.0

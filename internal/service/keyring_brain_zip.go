@@ -100,9 +100,13 @@ func (a *App) ImportScopedBrainZip(ctx context.Context, zipBytes []byte, targetS
 	qDir := fraglaw.SafeImportQuarantineDir(man.Space)
 	imported := 0
 	for _, n := range man.Notes {
+		lvl := n.WireTier
+		if lvl < 0 || lvl >= memengine.LockedNoteLevel {
+			lvl = memengine.DefaultPrivateNoteLevel
+		}
 		rel := qDir + "/" + path.Base(n.ZipPath)
 		if _, rErr := a.Remember(ctx, "import:brain_pack", memengine.RememberInput{
-			Shard: dst, Path: rel, Text: string(files[n.ZipPath]), Level: memengine.DefaultPrivateNoteLevel, Source: "import:" + man.Space,
+			Shard: dst, Path: rel, Text: string(files[n.ZipPath]), Level: lvl, Source: "import:" + man.Space,
 		}); rErr != nil {
 			return nil, rErr
 		}

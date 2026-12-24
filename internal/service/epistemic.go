@@ -72,5 +72,12 @@ func (a *App) ConfirmNote(ctx context.Context, clientID, space string, seq int64
 	if rec, err := a.DB.GetFragment(sp, seq); err != nil || rec.Seq == 0 {
 		return fmt.Errorf("service: target note %s#%d not found", sp, seq)
 	}
+	if _, err := a.Remember(ctx, actor, memengine.RememberInput{
+		Shard: sp, Branch: "main", Level: memengine.DefaultPrivateNoteLevel, Class: "corroboration",
+		Text:    fmt.Sprintf("Corroborated %s#%d by %s", sp, seq, actor),
+		Refines: []core.RefinementEdge{{Kind: core.RefinementCorroborates, TargetShard: sp, TargetSeq: seq, Reason: "owner/agent corroboration"}},
+	}); err != nil {
+		return fmt.Errorf("service: commit corroboration fragment: %w", err)
+	}
 	return a.Index.ConfirmNote(ctx, sp, seq, actor)
 }

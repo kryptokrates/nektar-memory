@@ -43,8 +43,9 @@ func SanitizeLawBookShard(space string) string {
 	return low
 }
 
-// SyncPublicNotes syncs ONLY Public-zone (level 0) files of space into its Law Book shard.
-// Working Memory and Locked Vault files are strictly excluded and never read or transmitted.
+// SyncPublicNotes syncs ONLY committed Public-zone (level 0) fragments of space into its Law Book shard,
+// emitting real (space, seq, hdp) provenance atoms rather than virtual file paths or hardcoded seq=0.
+// Working Memory and Locked Vault fragments are strictly excluded and never read or transmitted.
 func SyncPublicNotes(
 	ctx context.Context,
 	deps SpaceTreeDeps,
@@ -55,40 +56,56 @@ func SyncPublicNotes(
 	if sp == "" {
 		return nil, errors.New("spacesync: space is required")
 	}
-	tree, err := BuildSpaceTree(ctx, deps, sp, "", 1)
+	if deps.DB == nil || deps.Engine == nil {
+		return nil, errors.New("spacesync: fragment store unavailable")
+	}
+	frags, err := deps.DB.ListFragments(sp)
 	if err != nil {
 		return nil, err
 	}
+	sup := deps.Engine.CollectSupersededSeqs(sp)
 	shard := SanitizeLawBookShard(sp)
 	res := &SyncPublicResult{Space: sp, Shard: shard}
 
-	var pubFiles []SpaceTreeFile
-	for _, f := range tree.Files {
-		if f.Level == 0 && f.LockedSeq == 0 {
-			pubFiles = append(pubFiles, f)
+	var pubRecs []store.FragmentRecord
+	for _, rec := range frags {
+		if rec.Forgotten || rec.Level != 0 || !rec.Public || sup[rec.Seq] > 0 {
+			continue
 		}
+		if deps.Index != nil && deps.Index.IsNotePaused(ctx, sp, rec.Seq) {
+			continue
+		}
+		pubRecs = append(pubRecs, rec)
 	}
-	res.PublicCount = len(pubFiles)
-	if len(pubFiles) == 0 {
+	res.PublicCount = len(pubRecs)
+	if len(pubRecs) == 0 {
 		return res, nil
 	}
-	if hooks.ReadPublicFile == nil || hooks.PushPublicNote == nil {
+	if hooks.PushPublicNote == nil {
 		return nil, errors.New("spacesync: sync hooks unavailable")
 	}
-	for _, f := range pubFiles {
+	for _, rec := range pubRecs {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		lvl, text, rErr := hooks.ReadPublicFile(ctx, sp, f.Path)
-		if rErr != nil || lvl != 0 {
+		text, ok := deps.Engine.OpenLocalFragmentPreview(ctx, rec)
+		if !ok {
 			continue
 		}
-		sum := sha256.Sum256([]byte(text))
-		atoms := []string{fmt.Sprintf("brain_note(%q, %q, 0)", f.Path, hex.EncodeToString(sum[:]))}
-		if summary := compactPublicSummary(text); summary != "" {
-			atoms = append(atoms, fmt.Sprintf("brain_note_summary(%q, %q)", f.Path, summary))
+		hdp := strings.ToLower(strings.TrimSpace(rec.HDP))
+		if hdp == "" {
+			sum := sha256.Sum256([]byte(text))
+			hdp = hex.EncodeToString(sum[:])
 		}
-		if pErr := hooks.PushPublicNote(ctx, shard, sp, f.Path, text, atoms); pErr != nil {
+		ref := fmt.Sprintf("%s#%d", sp, rec.Seq)
+		atoms := []string{
+			fmt.Sprintf("brain_note(%q, %q, %d)", ref, hdp, rec.Seq),
+			fmt.Sprintf("law_source_fragment(%q, %d, %q)", sp, rec.Seq, hdp),
+		}
+		if summary := compactPublicSummary(text); summary != "" {
+			atoms = append(atoms, fmt.Sprintf("brain_note_summary(%q, %q)", ref, summary))
+		}
+		if pErr := hooks.PushPublicNote(ctx, shard, sp, ref, text, atoms); pErr != nil {
 			return res, pErr
 		}
 		res.Synced++

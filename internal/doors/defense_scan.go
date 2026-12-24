@@ -89,28 +89,38 @@ type DefenseWebhookConfig struct {
 	HMACSecret string `json:"hmacSecret,omitempty"`
 }
 
-const defenseWebhookKVKey = "defense_webhook_v1"
+const defenseWebhookKind = "defense-webhook-config"
 
 func (m *Manager) GetDefenseWebhookConfig() DefenseWebhookConfig {
 	var cfg DefenseWebhookConfig
-	if m != nil && m.db != nil {
-		_, _ = m.db.GetJSON(defenseWebhookKVKey, &cfg)
+	if m == nil || m.db == nil {
+		return cfg
+	}
+	frags, err := m.db.ListFragments("__policies__")
+	if err != nil {
+		return cfg
+	}
+	for i := len(frags) - 1; i >= 0; i-- {
+		var env struct {
+			Kind   string               `json:"kind"`
+			Config DefenseWebhookConfig `json:"config"`
+		}
+		if json.Unmarshal(frags[i].Data, &env) == nil && env.Kind == defenseWebhookKind {
+			return env.Config
+		}
 	}
 	return cfg
 }
 
-func (m *Manager) SetDefenseWebhookConfig(cfg DefenseWebhookConfig) error {
-	if m == nil || m.db == nil {
-		return errors.New("doors: db unavailable")
-	}
+func (m *Manager) ValidateDefenseWebhookConfig(cfg DefenseWebhookConfig) (DefenseWebhookConfig, error) {
 	cfg.URL = strings.TrimSpace(cfg.URL)
 	if cfg.Enabled && cfg.URL == "" {
-		return errors.New("doors: webhook URL is required when enabled")
+		return cfg, errors.New("doors: webhook URL is required when enabled")
 	}
 	if cfg.URL != "" && !strings.HasPrefix(cfg.URL, "https://") && !strings.HasPrefix(cfg.URL, "http://127.0.0.1:") && !strings.HasPrefix(cfg.URL, "http://localhost:") {
-		return errors.New("doors: webhook URL must use https:// (or local loopback http://127.0.0.1)")
+		return cfg, errors.New("doors: webhook URL must use https:// (or local loopback http://127.0.0.1)")
 	}
-	return m.db.SetJSON(defenseWebhookKVKey, cfg)
+	return cfg, nil
 }
 
 // DispatchDefenseWebhook sends a secret-free security event to the owner's configured webhook with HMAC-SHA256 signing.

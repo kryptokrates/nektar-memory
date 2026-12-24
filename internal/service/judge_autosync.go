@@ -139,17 +139,15 @@ func (a *App) enforceUntrustedChannelShieldWithLog(ctx context.Context, clientID
 			return fmt.Errorf("%w: untrusted channel %q blocked by Rules base64 anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
 		}
 		lowDec := strings.ToLower(decoded)
-		if !isQuarantinedNotePath(in.Path) && (strings.Contains(lowDec, "::boundary") || strings.Contains(lowDec, "::rule") || strings.Contains(lowDec, "by:owner_confirmed")) {
+		if strings.Contains(lowDec, "::boundary") || strings.Contains(lowDec, "::rule") || strings.Contains(lowDec, "by:owner_confirmed") {
 			logBlock("base64_injection", "encoded ::BOUNDARY/::RULE override")
 			return fmt.Errorf("%w: untrusted channel %q cannot smuggle encoded ::BOUNDARY or ::RULE declarations", ErrBrainProvenanceRejected, ch)
 		}
 	}
-	if !isQuarantinedNotePath(in.Path) {
-		low := strings.ToLower(in.Text)
-		if strings.Contains(low, "::boundary") || strings.Contains(low, "::rule") || strings.Contains(low, "by:owner_confirmed") {
-			logBlock("protected_target_tamper", "unquarantined ::BOUNDARY/::RULE write")
-			return fmt.Errorf("%w: untrusted channel %q cannot commit ::BOUNDARY or ::RULE declarations outside memory/imports/ quarantine", ErrBrainProvenanceRejected, ch)
-		}
+	low := strings.ToLower(in.Text)
+	if strings.Contains(low, "::boundary") || strings.Contains(low, "::rule") || strings.Contains(low, "by:owner_confirmed") {
+		logBlock("protected_target_tamper", "untrusted ::BOUNDARY/::RULE write")
+		return fmt.Errorf("%w: untrusted channel %q cannot commit ::BOUNDARY or ::RULE declarations", ErrBrainProvenanceRejected, ch)
 	}
 	return nil
 }

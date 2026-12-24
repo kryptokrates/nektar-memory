@@ -45,6 +45,25 @@ var packageLayer = map[string]int{
 	"e2e": 4,
 }
 
+// TestArchNoSyntheticMDPaths forbids fake filename synthesis in production fragment write paths.
+func TestArchNoSyntheticMDPaths(t *testing.T) {
+	forbidden := []string{"facts/%04d.md", "note-%d.md", "memory/notes/inline-", "rules/ilang_", "vault/secret-"}
+	walkProdGoFiles(t, []string{"internal", "cmd"}, func(relPath string, f *ast.File) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			bl, ok := n.(*ast.BasicLit)
+			if !ok || bl.Kind != token.STRING {
+				return true
+			}
+			for _, bad := range forbidden {
+				if strings.Contains(bl.Value, bad) {
+					t.Errorf("%s: forbidden synthetic .md path literal %q — address Memory Fragments by (space, seq, hdp)", relPath, bad)
+				}
+			}
+			return true
+		})
+	})
+}
+
 func walkProdGoFiles(t *testing.T, roots []string, fn func(relPath string, f *ast.File)) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -330,4 +349,34 @@ func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestArchNoPathBasedSecurityBypass forbids path-prefix exemptions from creeping back into
+// governance, untrusted-channel shields, Secret Door harvesting, or epistemic classification.
+func TestArchNoPathBasedSecurityBypass(t *testing.T) {
+	guarded := []string{
+		"internal/service/judge_autosync.go",
+		"internal/service/memory_verify.go",
+		"internal/service/remember_lock_siphon.go",
+		"internal/memindex/epistemic.go",
+	}
+	for _, rel := range guarded {
+		raw, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		txt := string(raw)
+		if strings.Contains(txt, "isQuarantinedNotePath(") && !strings.Contains(rel, "memory_verify.go") {
+			t.Errorf("%s: forbidden isQuarantinedNotePath() governance bypass", rel)
+		}
+		if rel == "internal/service/memory_verify.go" && strings.Contains(txt, "|| isQuarantinedNotePath(in.Path)") {
+			t.Errorf("%s: checkPathlessWriteGovernance must never skip checks based on caller Path", rel)
+		}
+		if rel == "internal/memindex/epistemic.go" && strings.Contains(txt, `strings.HasPrefix(p, "soul/")`) {
+			t.Errorf("%s: must never grant EpistemicOwnerAsserted based on soul/ path prefix", rel)
+		}
+		if rel == "internal/service/remember_lock_siphon.go" && strings.Contains(txt, `lowPath == "soul/evidence.md"`) {
+			t.Errorf("%s: must never skip Secret Door harvesting based on caller Path", rel)
+		}
+	}
 }

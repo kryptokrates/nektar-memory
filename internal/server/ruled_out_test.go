@@ -92,7 +92,8 @@ func TestRuledOutHTTPUntrustedGateRejectAndMCPParity(t *testing.T) {
 		},
 	})
 	if err != nil || rOut.IsError {
-		t.Fatalf("MCP remember exclude failed: err=%v out=%+v", err, rOut)
+		rawR, _ := json.Marshal(rOut.Content)
+		t.Fatalf("MCP remember exclude failed: err=%v content=%s", err, string(rawR))
 	}
 	qOut, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "recall",

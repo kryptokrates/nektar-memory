@@ -182,5 +182,5 @@ func truncateRunes(s string, maxRunes int) string {
 	if len(r) <= maxRunes {
 		return s
 	}
-	return string(r[:maxRunes]) + "â€¦"
+	return string(r[:maxRunes]) + "…"
 }

@@ -231,11 +231,12 @@ func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, new
 
 	match := a.findDiskStubForItem(sp, seq)
 	res, err := a.Remember(ctx, "owner", memengine.RememberInput{
-		Shard:  sp,
-		Branch: "main",
-		Path:   oldRec.Path,
-		Text:   trimmedText,
-		Level:  memengine.LockedNoteLevel,
+		Shard:      sp,
+		Branch:     "main",
+		Path:       oldRec.Path,
+		Text:       trimmedText,
+		Level:      memengine.LockedNoteLevel,
+		Supersedes: seq,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("vault: encrypt updated item: %w", err)

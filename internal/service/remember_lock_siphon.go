@@ -103,7 +103,7 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 	mt := strings.TrimSpace(in.MediaType)
 	if virtPath == "" {
 		sum := sha256.Sum256([]byte(in.Text))
-		virtPath = "memory/notes/inline-" + hex.EncodeToString(sum[:6]) + ".md"
+		virtPath = "fragment-" + hex.EncodeToString(sum[:6])
 		if mt == "" {
 			mt = "text/markdown"
 		}
@@ -169,17 +169,8 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 	if in.Level >= memengine.LockedNoteLevel || in.Text == "" {
 		return nil
 	}
-	normPath := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(in.Path), "\\", "/"), "./")
-	lowPath := strings.ToLower(normPath)
-	if lowPath == "soul/evidence.md" || strings.HasPrefix(lowPath, "log/") || strings.HasPrefix(lowPath, "handoff/") || strings.HasPrefix(lowPath, ".git/") {
-		return nil
-	}
-	scanKey := "memory/remember.md"
-	if strings.HasSuffix(lowPath, ".md") && (strings.HasPrefix(lowPath, "memory/") || strings.HasPrefix(lowPath, "soul/") || lowPath == "brain.md") {
-		scanKey = normPath
-	} else if normPath != "" {
-		scanKey = "memory/" + strings.TrimLeft(normPath, "/") + ".md"
-	}
+	// Always scan fragment plaintext unconditionally (never let caller Path skip Secret Door harvesting).
+	scanKey := "memory/fragment.md"
 	dm := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
 	rewritten, rep, err := doors.HarvestMarkdownMapForDomain(ctx, dm, in.Shard, in.Domain, map[string]string{scanKey: in.Text}, false)
 	if err != nil {

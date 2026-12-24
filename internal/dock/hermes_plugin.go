@@ -189,18 +189,17 @@ def _collect_refs(notes: list[dict[str, Any]]) -> list[dict[str, str]]:
             continue
         seq = str(note.get("seq") or "").strip()
         raw_path = str(note.get("path") or "").strip()
-        base_path = raw_path.split("#", 1)[0] if raw_path else ""
         commit = str(note.get("commitHash") or "").strip()[:12]
         raw_text = str(note.get("text") or note.get("snippet") or "")
-        title = _extract_title(raw_text, base_path)
-        dedup_key = f"{space}:{base_path or seq}"
+        title = _extract_title(raw_text, raw_path.split("#", 1)[0] if raw_path else "")
+        dedup_key = f"{space}#{seq}" if seq else f"{space}:{raw_path}"
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
         refs.append({
             "space": space,
             "seq": seq,
-            "path": base_path,
+            "path": raw_path,
             "commit": commit,
             "title": title,
         })

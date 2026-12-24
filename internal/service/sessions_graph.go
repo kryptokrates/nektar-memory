@@ -480,7 +480,7 @@ func (a *App) ConsolidateSpace(ctx context.Context, space, branch string, thresh
 			continue
 		}
 		if strings.TrimSpace(item.Path) == "" {
-			files[fmt.Sprintf("notes/note-%d.md", item.Seq)] = item.Text
+			files[fmt.Sprintf("fragments/%d", item.Seq)] = item.Text
 		}
 	}
 	knownDoors := a.knownDoorMap(sp)

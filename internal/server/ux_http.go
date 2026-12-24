@@ -288,6 +288,11 @@ func (s *Server) handleAddDoorSkipRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if s.App != nil && s.App.Engine != nil {
+		_, _, _ = s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "door-skip-rule", map[string]any{
+			"kind": "door-skip-rule", "action": "add", "rule": sr,
+		}, false)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rule": sr})
 }
 
@@ -306,6 +311,12 @@ func (s *Server) handleDeleteDoorSkipRule(w http.ResponseWriter, r *http.Request
 	if err := s.doorsManager().RemoveSkipRule(r.Context(), space, in.Domain, in.MatchKind, in.MatchValue); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if s.App != nil && s.App.Engine != nil {
+		_, _, _ = s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "door-skip-rule", map[string]any{
+			"kind": "door-skip-rule", "action": "remove", "space": space, "domain": in.Domain,
+			"matchKind": in.MatchKind, "matchValue": in.MatchValue,
+		}, false)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "space": space})
 }
@@ -332,11 +343,22 @@ func (s *Server) handleSetDefenseWebhook(w http.ResponseWriter, r *http.Request)
 	if strings.TrimSpace(in.HMACSecret) == "" && cur.HMACSecret != "" && in.Enabled {
 		in.HMACSecret = cur.HMACSecret
 	}
-	if err := s.doorsManager().SetDefenseWebhookConfig(in); err != nil {
+	cfg, err := s.doorsManager().ValidateDefenseWebhookConfig(in)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": in.Enabled, "url": in.URL, "hmacConfigured": strings.TrimSpace(in.HMACSecret) != ""})
+	if s.App == nil || s.App.Engine == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("engine unavailable"))
+		return
+	}
+	if _, _, err := s.App.Engine.CommitSystemAuditRecord(r.Context(), memengine.PoliciesShard, "defense-webhook-config", map[string]any{
+		"kind": "defense-webhook-config", "config": cfg,
+	}, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": cfg.Enabled, "url": cfg.URL, "hmacConfigured": strings.TrimSpace(cfg.HMACSecret) != ""})
 }
 
 func (s *Server) pinIngestedAuthorityFragments(ctx context.Context, repo string, res *ingest.Result) int {

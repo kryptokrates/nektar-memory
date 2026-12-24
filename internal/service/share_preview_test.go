@@ -209,11 +209,11 @@ func TestAutoPromoteWritesZeroDirtyGitLatestProofCardWithFourQuestions(t *testin
 	if err != nil || !promoted || res == nil {
 		t.Fatalf("expected AutoPromoteWorkIfEligible to promote, got promoted=%v res=%+v err=%v", promoted, res, err)
 	}
-	wantGitCard := filepath.Join(repoDir, ".git", "nektar", "latest.proof.html")
-	if res.ProofCardPath != wantGitCard {
-		t.Fatalf("expected ProofCardPath %q inside .git/nektar, got %q", wantGitCard, res.ProofCardPath)
+	wantDir := filepath.Join(repoDir, ".git", "nektar")
+	if filepath.Dir(res.ProofCardPath) != wantDir || !strings.HasSuffix(res.ProofCardPath, ".proof.html") || strings.HasSuffix(res.ProofCardPath, "latest.proof.html") {
+		t.Fatalf("expected immutable <hash>.proof.html inside %q, got %q", wantDir, res.ProofCardPath)
 	}
-	rawCard, err := os.ReadFile(wantGitCard)
+	rawCard, err := os.ReadFile(res.ProofCardPath)
 	if err != nil {
 		t.Fatalf("read auto-generated latest.proof.html: %v", err)
 	}

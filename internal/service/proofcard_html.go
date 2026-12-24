@@ -344,39 +344,45 @@ func DefaultProofCardFilename(res *ShareResult) string {
 	return maskPreviewFilename(res.Title) + ".proof.html"
 }
 
-// ResolveLatestAutoProofCardPath returns an existing auto-generated `latest.proof.html` path
-// for cwd (checking `<gitRoot>/.git/nektar/latest.proof.html` first, then `<dataDir>/proofs/latest.proof.html`).
+func newestProofCardInDir(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var best string
+	var bestMod int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".proof.html") {
+			continue
+		}
+		if info, err := e.Info(); err == nil && (best == "" || info.ModTime().UnixNano() > bestMod) {
+			best, bestMod = filepath.Join(dir, e.Name()), info.ModTime().UnixNano()
+		}
+	}
+	return best
+}
+
+// ResolveLatestAutoProofCardPath returns the newest `<hash>.proof.html` card for cwd/dataDir.
 func ResolveLatestAutoProofCardPath(cwd, dataDir string) string {
 	if strings.TrimSpace(cwd) != "" {
 		if root := memengine.FindProjectRoot(cwd); root != "" {
-			cand := filepath.Join(root, ".git", "nektar", "latest.proof.html")
-			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-				return cand
+			if p := newestProofCardInDir(filepath.Join(root, ".git", "nektar")); p != "" {
+				return p
 			}
 		}
 	}
 	if strings.TrimSpace(dataDir) != "" {
-		cand := filepath.Join(dataDir, "proofs", "latest.proof.html")
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
+		return newestProofCardInDir(filepath.Join(dataDir, "proofs"))
 	}
 	return ""
 }
 
-// WriteLatestAutoProofCard automatically generates a secret-scrubbed `.proof.html` Proof Card
-// whenever an agent work session passes the quality gate, writing it inside `.git/nektar/latest.proof.html`
-// (so `git status` stays 100% clean) and `<dataDir>/proofs/latest.proof.html` for 1-click viewing.
+// WriteLatestAutoProofCard writes an immutable `<hash>.proof.html` card (never overwriting prior cards).
 func (a *App) WriteLatestAutoProofCard(ctx context.Context, space, sessionID, cwd string) string {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
-	res, err := a.Share(ctx, ShareRequest{
-		Space:          space,
-		SessionID:      sessionID,
-		CWD:            cwd,
-		HarvestSecrets: true,
-	})
+	res, err := a.Share(ctx, ShareRequest{Space: space, SessionID: sessionID, CWD: cwd, HarvestSecrets: true})
 	if err != nil || res == nil {
 		return ""
 	}
@@ -384,29 +390,29 @@ func (a *App) WriteLatestAutoProofCard(ctx context.Context, space, sessionID, cw
 	if len(cardHTML) == 0 {
 		return ""
 	}
-	var primaryPath string
+	sum := sha256.Sum256(cardHTML)
+	name, primary := hex.EncodeToString(sum[:8])+".proof.html", ""
+	writeCard := func(dir string) string {
+		if os.MkdirAll(dir, 0o700) != nil {
+			return ""
+		}
+		dst := filepath.Join(dir, name)
+		if os.WriteFile(dst, cardHTML, 0o600) == nil {
+			return dst
+		}
+		return ""
+	}
 	if strings.TrimSpace(cwd) != "" {
 		if root := memengine.FindProjectRoot(cwd); root != "" {
-			gitDir := filepath.Join(root, ".git")
-			if st, gErr := os.Stat(gitDir); gErr == nil && st.IsDir() {
-				dir := filepath.Join(gitDir, "nektar")
-				if os.MkdirAll(dir, 0o700) == nil {
-					dst := filepath.Join(dir, "latest.proof.html")
-					if os.WriteFile(dst, cardHTML, 0o600) == nil {
-						primaryPath = dst
-					}
-				}
+			if st, err := os.Stat(filepath.Join(root, ".git")); err == nil && st.IsDir() {
+				primary = writeCard(filepath.Join(root, ".git", "nektar"))
 			}
 		}
 	}
 	if strings.TrimSpace(a.DataDir) != "" {
-		dir := filepath.Join(a.DataDir, "proofs")
-		if os.MkdirAll(dir, 0o700) == nil {
-			dst := filepath.Join(dir, "latest.proof.html")
-			if os.WriteFile(dst, cardHTML, 0o600) == nil && primaryPath == "" {
-				primaryPath = dst
-			}
+		if dst := writeCard(filepath.Join(a.DataDir, "proofs")); primary == "" {
+			primary = dst
 		}
 	}
-	return primaryPath
+	return primary
 }

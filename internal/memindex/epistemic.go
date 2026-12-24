@@ -36,13 +36,9 @@ func (idx *Index) now() time.Time {
 	return time.Now()
 }
 
-func isOwnerOrSystemWriterClient(clientID, relPath, noteClass string) bool {
+func isOwnerOrSystemWriterClient(clientID, _, noteClass string) bool {
 	c := strings.ToLower(strings.TrimSpace(clientID))
 	if c == "" || c == "owner" || c == "cli" || c == "share" {
-		return true
-	}
-	p := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "./"))
-	if strings.HasPrefix(p, "soul/") {
 		return true
 	}
 	cl := strings.ToLower(strings.TrimSpace(noteClass))

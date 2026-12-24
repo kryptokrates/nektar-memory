@@ -1,15 +1,18 @@
 package spacesync
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-const kvDockClientSpaceGrants = "dock:client_space_grants:v1"
+const kindClientSpaceGrant = "client-space-grant"
 
 // ClientSpaceGrant restricts one docked AI client (e.g. "claude-code", "cursor", "hermes")
 // to an explicit allowlist of Memory Spaces. An absent or empty Spaces slice means all
@@ -48,27 +51,41 @@ func NormalizeGrantClientID(raw string) string {
 	}
 }
 
-// ListClientSpaceGrants returns all configured per-agent Space restrictions keyed by canonical clientId.
+// ListClientSpaceGrants replays per-agent Space restrictions from __policies__ fragments.
 func ListClientSpaceGrants(db *store.DB) map[string]ClientSpaceGrant {
 	out := make(map[string]ClientSpaceGrant)
 	if db == nil {
 		return out
 	}
-	var saved map[string]ClientSpaceGrant
-	if ok, err := db.GetJSON(kvDockClientSpaceGrants, &saved); err == nil && ok {
-		for k, v := range saved {
-			if len(v.Spaces) > 0 {
-				out[k] = v
-			}
+	frags, err := db.ListFragments(memengine.PoliciesShard)
+	if err != nil {
+		return out
+	}
+	for _, f := range frags {
+		if f.Forgotten || len(f.Data) == 0 {
+			continue
+		}
+		var env struct {
+			Kind  string           `json:"kind"`
+			Grant ClientSpaceGrant `json:"grant"`
+		}
+		if json.Unmarshal(f.Data, &env) != nil || env.Kind != kindClientSpaceGrant || env.Grant.ClientID == "" {
+			continue
+		}
+		if len(env.Grant.Spaces) == 0 {
+			delete(out, env.Grant.ClientID)
+		} else {
+			out[env.Grant.ClientID] = env.Grant
 		}
 	}
 	return out
 }
 
-// SetClientSpaceGrant persists or clears (when spaces is empty) the Space allowlist for clientID.
-func SetClientSpaceGrant(db *store.DB, clientID string, spaces []string) (ClientSpaceGrant, error) {
-	if db == nil {
-		return ClientSpaceGrant{}, errors.New("spacesync: db unavailable")
+// SetClientSpaceGrant appends a signed client-space-grant fragment to __policies__
+// (empty spaces clears the restriction for clientID).
+func SetClientSpaceGrant(ctx context.Context, eng *memengine.Service, clientID string, spaces []string) (ClientSpaceGrant, error) {
+	if eng == nil {
+		return ClientSpaceGrant{}, errors.New("spacesync: engine unavailable")
 	}
 	normID := NormalizeGrantClientID(clientID)
 	if normID == "" {
@@ -88,18 +105,10 @@ func SetClientSpaceGrant(db *store.DB, clientID string, spaces []string) (Client
 		}
 	}
 	sort.Strings(clean)
-	grants := ListClientSpaceGrants(db)
-	now := time.Now().Unix()
-	if len(clean) == 0 {
-		delete(grants, normID)
-		if err := db.SetJSON(kvDockClientSpaceGrants, grants); err != nil {
-			return ClientSpaceGrant{}, err
-		}
-		return ClientSpaceGrant{ClientID: normID, Spaces: []string{}, UpdatedAt: now}, nil
-	}
-	g := ClientSpaceGrant{ClientID: normID, Spaces: clean, UpdatedAt: now}
-	grants[normID] = g
-	if err := db.SetJSON(kvDockClientSpaceGrants, grants); err != nil {
+	g := ClientSpaceGrant{ClientID: normID, Spaces: clean, UpdatedAt: time.Now().Unix()}
+	if _, _, err := eng.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, kindClientSpaceGrant, map[string]any{
+		"kind": kindClientSpaceGrant, "grant": g,
+	}, false); err != nil {
 		return ClientSpaceGrant{}, err
 	}
 	return g, nil

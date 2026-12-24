@@ -91,6 +91,11 @@ func SetFragmentAuthority(ctx context.Context, env Env, callerClientID, space st
 	if err := fragstore.SetAuthorityFragment(ctx, env.DB, row, pinned); err != nil {
 		return nil, err
 	}
+	if env.Engine != nil {
+		_, _, _ = env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "authority-pin", map[string]any{
+			"kind": "authority-pin", "pinned": pinned, "row": row,
+		}, false)
+	}
 	if pinned && env.Judge != nil && env.Judge.Configured() {
 		_, _ = env.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{
 			Shard: SanitizeJudgeShard(sp),
@@ -536,6 +541,11 @@ func PromoteFragmentToActiveLaw(ctx context.Context, env Env, callerClientID str
 			RuleText: rText, TemplateKind: plan.TemplateKind, TargetPattern: plan.TargetPattern, ArmedUnix: now,
 		}
 		_ = fragstore.SaveActiveLawFragment(ctx, env.DB, row)
+		if env.Engine != nil {
+			_, _, _ = env.Engine.CommitSystemAuditRecord(ctx, memengine.PoliciesShard, "active-law-bind", map[string]any{
+				"kind": "active-law-bind", "row": row,
+			}, false)
+		}
 		saved = append(saved, row)
 	}
 	return &PromoteActiveLawResult{
