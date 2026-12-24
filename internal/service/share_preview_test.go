@@ -102,7 +102,7 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 	}
 
 	// 4. Execute Share: produces a 1-click `#archive=` Proof Card URL whose decoded `.zip`
-	//    verifies 100% offline via nektar-core/archive (same engine as browser verifycore.wasm)
+	//    verifies 100% offline via nektar-core/archive (same engine as internal/verifycore)
 	//    and contains ZERO bytes of private notes or secrets!
 	shared, err := app.Share(ctx, ShareRequest{
 		Space:          "project/payments",

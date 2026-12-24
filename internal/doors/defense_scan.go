@@ -117,14 +117,13 @@ func (m *Manager) GetDefenseWebhookConfig() DefenseWebhookConfig {
 			Config struct {
 				Enabled       bool   `json:"enabled"`
 				URL           string `json:"url"`
-				HMACSecret    string `json:"hmacSecret,omitempty"`
 				SealedHmacB64 string `json:"sealedHmacB64,omitempty"`
 			} `json:"config"`
 		}
 		if json.Unmarshal(f.Data, &env) != nil || env.Kind != defenseWebhookKind {
 			continue
 		}
-		cfg = DefenseWebhookConfig{Enabled: env.Config.Enabled, URL: env.Config.URL, HMACSecret: env.Config.HMACSecret}
+		cfg = DefenseWebhookConfig{Enabled: env.Config.Enabled, URL: env.Config.URL}
 		if env.Config.SealedHmacB64 != "" {
 			cfg.HMACSecret = m.unsealDefenseWebhookHMAC(env.Config.SealedHmacB64)
 		}

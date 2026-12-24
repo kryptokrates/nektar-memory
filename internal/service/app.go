@@ -453,9 +453,6 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	if in.Level >= memengine.LockedNoteLevel {
 		in.PreserveTree = true
 	}
-	if in.BorgGroup == "" && !in.Public && in.Level > 0 {
-		in.UseGGM = true
-	}
 	if err := a.enforceUntrustedChannelShield(clientID, &in); err != nil {
 		return nil, err
 	}

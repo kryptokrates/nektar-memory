@@ -38,9 +38,6 @@ func (b *InProcessBackend) rememberNote(ctx context.Context, clientID string, in
 	if b.RememberNote != nil {
 		return b.RememberNote(ctx, clientID, in)
 	}
-	if in.BorgGroup == "" && !in.Public && in.Level > 0 {
-		in.UseGGM = true
-	}
 	return b.Mem.Remember(ctx, in)
 }
 

@@ -320,7 +320,6 @@ func (s *Service) executeIngestPlan(
 					Class:         cls,
 					Public:        req.Public,
 					BorgGroup:     req.BorgGroup,
-					UseGGM:        !req.Public && req.BorgGroup == "",
 					Principal:     req.Principal,
 					AutoAnchor:    false,
 				}
