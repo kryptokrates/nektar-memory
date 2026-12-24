@@ -9,25 +9,20 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
-
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-// SharePreviewItem describes one concrete element in the "What is shared" or "What stays private" column.
 type SharePreviewItem struct {
 	Kind   string `json:"kind"`
 	Label  string `json:"label"`
 	Detail string `json:"detail,omitempty"`
 }
-
-// ShareRequest configures a secret-safe Share Preview or Proof Card export.
 type ShareRequest struct {
 	Space           string `json:"space,omitempty"`
 	Branch          string `json:"branch,omitempty"`

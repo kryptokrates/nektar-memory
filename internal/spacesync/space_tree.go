@@ -37,6 +37,8 @@ type SpaceTreeFile struct {
 	// reveal it via POST /v1/vault/items/read. LockedParts counts sealed inline blocks inside the file.
 	LockedSeq   int64 `json:"lockedSeq,omitempty"`
 	LockedParts int   `json:"lockedParts,omitempty"`
+	LatestSeq   int64 `json:"latestSeq,omitempty"`
+	Paused      bool  `json:"paused,omitempty"`
 }
 
 // SpaceTreeEdit is one human-level change (consecutive machine commits for the same file are merged).
@@ -144,8 +146,12 @@ func (b *treeBuilder) build(ctx context.Context, space, branch string, maxEdits 
 				f.LastAuthor = e.Author
 				f.LastMessage = e.Message
 			}
+			if f.LatestSeq == 0 && e.Seq > 0 {
+				f.LatestSeq = e.Seq
+			}
 		}
 	}
+	b.populateLatestSeqAndPaused(ctx, sp, byPath)
 	for _, f := range byPath {
 		view.Files = append(view.Files, *f)
 	}
@@ -406,5 +412,42 @@ func humanEditMessage(raw, action string, paths []string) string {
 		return fmt.Sprintf("%s %s (+%d)", verb, paths[0], len(paths)-1)
 	default:
 		return msg
+	}
+}
+
+func (b *treeBuilder) populateLatestSeqAndPaused(ctx context.Context, sp string, byPath map[string]*SpaceTreeFile) {
+	b.populateLatestSeqs(sp, byPath)
+	if b.idx == nil {
+		return
+	}
+	paused := b.idx.ListPausedSeqs(ctx, sp)
+	for _, f := range byPath {
+		seq := f.LatestSeq
+		if seq == 0 {
+			seq = f.LockedSeq
+		}
+		if seq > 0 && paused[seq] {
+			f.Paused = true
+		}
+	}
+}
+
+func (b *treeBuilder) populateLatestSeqs(sp string, byPath map[string]*SpaceTreeFile) {
+	if b.db == nil {
+		return
+	}
+	frags, err := b.db.ListFragments(sp)
+	if err != nil {
+		return
+	}
+	sup := b.eng.CollectSupersededSeqs(sp)
+	for i := len(frags) - 1; i >= 0; i-- {
+		rec := frags[i]
+		if rec.Forgotten || rec.Class == "retraction" || sup[rec.Seq] > 0 {
+			continue
+		}
+		if f := byPath[baseFilePath(rec.Path)]; f != nil && f.LatestSeq == 0 {
+			f.LatestSeq = rec.Seq
+		}
 	}
 }

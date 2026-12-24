@@ -8,8 +8,16 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/spacesync"
 )
 
-// SyncPublicResult reports how many Public-zone files were pushed to the Space's Law Book shard.
 type SyncPublicResult = spacesync.SyncPublicResult
+type PublicRecallSnippet = spacesync.PublicRecallSnippet
+
+// RecallPublicSpaceOnly returns ONLY active, unpaused Public-zone (level 0) snippets in space.
+func (a *App) RecallPublicSpaceOnly(ctx context.Context, space, query string, limit int) ([]PublicRecallSnippet, error) {
+	if a == nil || a.Engine == nil {
+		return nil, errors.New("service: unavailable")
+	}
+	return spacesync.RecallPublicOnly(ctx, spacesync.NewSpaceTreeDeps(a.Engine, a.DB, a.Index), space, query, limit)
+}
 
 // SyncPublicSpaceToJudge syncs ONLY Public-zone (level 0) files of space to its Law Book shard on :18420.
 func (a *App) SyncPublicSpaceToJudge(ctx context.Context, space string) (*SyncPublicResult, error) {

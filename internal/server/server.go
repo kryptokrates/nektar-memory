@@ -91,6 +91,7 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/dock/grants", s.handleDockGrants)
+	s.mux.HandleFunc("POST /v1/dock/grants", s.handleSetDockGrant)
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /v1/spaces", s.handleListSpaces)
@@ -217,7 +218,32 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 }
 
 func (s *Server) handleDockGrants(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": map[string]any{}})
+	grants := map[string]service.ClientSpaceGrant{}
+	if s.App != nil {
+		grants = s.App.ListClientSpaceGrants()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": grants})
+}
+
+func (s *Server) handleSetDockGrant(w http.ResponseWriter, r *http.Request) {
+	if s.App == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("index unavailable"))
+		return
+	}
+	var req struct {
+		ClientID string   `json:"clientId"`
+		Spaces   []string `json:"spaces"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	g, err := s.App.SetClientSpaceGrant(req.ClientID, req.Spaces)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grant": g, "grants": s.App.ListClientSpaceGrants()})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -355,7 +381,8 @@ func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		memengine.RememberInput
-		Space string `json:"space"`
+		Space    string `json:"space"`
+		ClientID string `json:"clientId"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -378,7 +405,11 @@ func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 			in.Blob = nil
 		}
 	}
-	res, err := s.App.Remember(r.Context(), "http", in)
+	actor := strings.TrimSpace(req.ClientID)
+	if actor == "" {
+		actor = "http"
+	}
+	res, err := s.App.Remember(r.Context(), actor, in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

@@ -40,3 +40,28 @@ func scanSeqClients(ctx context.Context, rdb *sql.DB, out map[int64]string, over
 	}
 	return rows.Err()
 }
+
+// ListPausedSeqs returns the set of paused fragment sequence numbers in shard.
+func (idx *Index) ListPausedSeqs(ctx context.Context, shard string) map[int64]bool {
+	out := make(map[int64]bool)
+	if idx == nil || idx.db == nil || strings.TrimSpace(shard) == "" {
+		return out
+	}
+	rdb, unlock := idx.db.ReadConn()
+	defer unlock()
+	rows, err := rdb.QueryContext(ctx, `SELECT seq FROM paused_notes WHERE shard = ?`, strings.TrimSpace(shard))
+	if err != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var seq int64
+		if rows.Scan(&seq) == nil && seq > 0 {
+			out[seq] = true
+		}
+	}
+	if rows.Err() != nil {
+		return out
+	}
+	return out
+}

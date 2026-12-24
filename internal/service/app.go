@@ -317,7 +317,7 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 			spaces = append(spaces, sh)
 		}
 	}
-
+	spaces = a.filterClientSpaces(opts.ClientID, opts.OwnerView, spaces)
 	// Fast path: SQLite FTS5 + 3-signal RRF locates candidate (shard, seq) hits in <1ms (excluding Locked L80).
 	allowedSpaces := make(map[string]bool, len(spaces))
 	for _, sh := range spaces {
@@ -377,13 +377,7 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 
 	if client := strings.TrimSpace(opts.ClientID); client != "" {
 		for _, r := range results {
-			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{
-				Client: client,
-				Op:     "read",
-				Shard:  r.Shard,
-				Seq:    r.Seq,
-				Tool:   "recall",
-			})
+			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: r.Shard, Seq: r.Seq, Tool: "recall"})
 		}
 	}
 	return a.applyRecallFreshnessPolicy(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results)), nil
@@ -393,6 +387,9 @@ func (a *App) Recall(ctx context.Context, opts RecallOptions) ([]memengine.Recal
 func (a *App) Remember(ctx context.Context, clientID string, in memengine.RememberInput) (*memengine.RememberResult, error) {
 	if strings.TrimSpace(in.Shard) == "" {
 		in.Shard = memengine.PersonalSpace
+	}
+	if !a.clientAllowsSpace(clientID, in.Shard, false) {
+		return nil, fmt.Errorf("service: agent %q is not permitted to access Space %q (update Space permissions in 6 Agents)", clientID, in.Shard)
 	}
 	if strings.TrimSpace(in.Class) == "" && !isTrustedHumanOrSystemWriter(clientID) && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(clientID)), "import:") {
 		in.Class = "agent_note"

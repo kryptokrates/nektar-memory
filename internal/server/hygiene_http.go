@@ -69,7 +69,13 @@ func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	resp := map[string]any{"space": space, "notes": items}
+	var pausedList []int64
+	if s.App.Index != nil {
+		for seq := range s.App.Index.ListPausedSeqs(r.Context(), space) {
+			pausedList = append(pausedList, seq)
+		}
+	}
+	resp := map[string]any{"space": space, "notes": items, "pausedSeqs": pausedList}
 	if q == "" {
 		resp["stats"] = s.App.SpaceNotesStats(r.Context(), space, items)
 	}
