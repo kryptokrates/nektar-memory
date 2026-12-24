@@ -182,13 +182,13 @@ func TestUntrustedShieldDryRunAndDomainSkipHashes(t *testing.T) {
 	const sp = "defense-space"
 
 	var webhookHits atomic.Int32
-	var gotSig string
+	var gotSig atomic.Value
 	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		mac := hmac.New(sha256.New, []byte("test-hmac-key"))
 		_, _ = mac.Write(raw)
 		if r.Header.Get("X-Nektar-Signature") == "sha256="+hex.EncodeToString(mac.Sum(nil)) {
-			gotSig = r.Header.Get("X-Nektar-Signature")
+			gotSig.Store(r.Header.Get("X-Nektar-Signature"))
 			webhookHits.Add(1)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -225,8 +225,9 @@ func TestUntrustedShieldDryRunAndDomainSkipHashes(t *testing.T) {
 	for time.Now().Before(deadline) && webhookHits.Load() < 1 {
 		time.Sleep(25 * time.Millisecond)
 	}
-	if webhookHits.Load() < 1 || gotSig == "" {
-		t.Fatalf("expected HMAC-verified defense webhook dispatch, hits=%d sig=%q", webhookHits.Load(), gotSig)
+	sigStr, _ := gotSig.Load().(string)
+	if webhookHits.Load() < 1 || sigStr == "" {
+		t.Fatalf("expected HMAC-verified defense webhook dispatch, hits=%d sig=%q", webhookHits.Load(), sigStr)
 	}
 
 	dig := callMCPToolJSON(t, ctx, cli, "hygiene", map[string]any{"action": "defense_digest", "space": sp})

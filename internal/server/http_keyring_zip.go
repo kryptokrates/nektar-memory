@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,14 +8,6 @@ import (
 
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
-
-func encodeBase64(b []byte) string {
-	return base64.StdEncoding.EncodeToString(b)
-}
-
-func decodeBase64(s string) ([]byte, error) {
-	return base64.StdEncoding.DecodeString(strings.TrimSpace(s))
-}
 
 func (s *Server) handleIssueSpaceKeyRing(w http.ResponseWriter, r *http.Request) {
 	space := strings.TrimSpace(r.PathValue("space"))
