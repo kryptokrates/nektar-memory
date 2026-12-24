@@ -11,6 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
+	"github.com/kryptokrates/nektar-memory/internal/shingle"
 )
 
 // Space visibility states. Absent row means SpaceActive.
@@ -37,12 +38,13 @@ type AccessLogRecord struct {
 
 // SearchHit represents one FTS5 or Hybrid RRF match in a Space.
 type SearchHit struct {
-	Shard   string         `json:"shard"`
-	Seq     int64          `json:"seq"`
-	Path    string         `json:"path,omitempty"`
-	Rank    float64        `json:"rank"`
-	Detail  string         `json:"detail,omitempty"`
-	Signals []HybridSignal `json:"signals,omitempty"`
+	Shard           string         `json:"shard"`
+	Seq             int64          `json:"seq"`
+	Path            string         `json:"path,omitempty"`
+	Rank            float64        `json:"rank"`
+	Detail          string         `json:"detail,omitempty"`
+	ManifoldVersion string         `json:"manifoldVersion,omitempty"`
+	Signals         []HybridSignal `json:"signals,omitempty"`
 }
 
 // Migration creates the pure-Go SQLite FTS5 keyword index, Space state, paused_notes, and access_log tables
@@ -161,12 +163,14 @@ CREATE TABLE IF NOT EXISTS memory_code_anchors (
 CREATE INDEX IF NOT EXISTS idx_memory_code_anchors_lookup ON memory_code_anchors(anchor_key, shard);
 
 CREATE TABLE IF NOT EXISTS memory_shingles (
-	shard TEXT NOT NULL,
-	seq   INTEGER NOT NULL,
-	path  TEXT NOT NULL DEFAULT '',
-	vec   BLOB NOT NULL,
+	shard            TEXT NOT NULL,
+	seq              INTEGER NOT NULL,
+	path             TEXT NOT NULL DEFAULT '',
+	vec              BLOB NOT NULL,
+	manifold_version TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (shard, seq)
 );
+CREATE INDEX IF NOT EXISTS idx_memory_shingles_shard_mv ON memory_shingles(shard, manifold_version, seq);
 
 CREATE TABLE IF NOT EXISTS memindex_meta (
 	key   TEXT PRIMARY KEY,
@@ -208,12 +212,16 @@ CREATE TABLE IF NOT EXISTS memory_epistemic_meta (
 		`ALTER TABLE memory_code_anchors ADD COLUMN file_sha256 TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE memory_code_anchors ADD COLUMN recorded_unix INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE memory_epistemic_meta ADD COLUMN authority_conflict_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE memory_shingles ADD COLUMN manifold_version TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := tx.ExecContext(context.Background(), alter); err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 				return fmt.Errorf("memindex: migrate session_capsules column: %w", err)
 			}
 		}
+	}
+	if _, err := tx.ExecContext(context.Background(), `CREATE INDEX IF NOT EXISTS idx_memory_shingles_shard_mv ON memory_shingles(shard, manifold_version, seq)`); err != nil {
+		return fmt.Errorf("memindex: create shingle manifold index: %w", err)
 	}
 	return migrateVaultAuditTx(tx)
 }
@@ -225,7 +233,7 @@ type Index struct {
 	NowFunc func() time.Time
 }
 
-// New attaches an Index to an already-migrated *store.DB (ensuring migrations and v2 hybrid backfill are applied).
+// New attaches an Index to an already-migrated *store.DB (ensuring migrations and shingle manifold version check).
 func New(db *store.DB) (*Index, error) {
 	if db == nil {
 		return nil, fmt.Errorf("memindex: db is required")
@@ -234,116 +242,13 @@ func New(db *store.DB) (*Index, error) {
 		return nil, err
 	}
 	idx := &Index{db: db}
-	_ = idx.ensureHybridBackfill(context.Background())
+	_ = idx.ensureManifoldVersion(context.Background())
 	return idx, nil
-}
-
-type backfillFTSDoc struct {
-	shard string
-	seq   int64
-	path  string
-	body  string
-}
-
-type backfillSessRow struct {
-	sid, space, goal, files, cmds, outcome string
-}
-
-func loadBackfillFTSDocsTx(ctx context.Context, tx *sql.Tx) ([]backfillFTSDoc, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT shard, seq, path, body FROM memory_docs_fts`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var docs []backfillFTSDoc
-	for rows.Next() {
-		var d backfillFTSDoc
-		if rows.Scan(&d.shard, &d.seq, &d.path, &d.body) == nil && d.seq > 0 && d.shard != "" {
-			docs = append(docs, d)
-		}
-	}
-	return docs, rows.Err()
-}
-
-func loadBackfillSessionsTx(ctx context.Context, tx *sql.Tx) ([]backfillSessRow, error) {
-	sRows, err := tx.QueryContext(ctx, `SELECT session_id, space, prompt_goal, files_touched, commands_run, outcome_summary FROM session_capsules_fts`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = sRows.Close() }()
-	var caps []backfillSessRow
-	for sRows.Next() {
-		var sr backfillSessRow
-		if sRows.Scan(&sr.sid, &sr.space, &sr.goal, &sr.files, &sr.cmds, &sr.outcome) == nil && sr.sid != "" {
-			caps = append(caps, sr)
-		}
-	}
-	return caps, sRows.Err()
 }
 
 func sqliteTableExistsTx(ctx context.Context, tx *sql.Tx, name string) bool {
 	var one int
 	return tx.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1`, name).Scan(&one) == nil
-}
-
-func runHybridBackfillTx(ctx context.Context, tx *sql.Tx) error {
-	if sqliteTableExistsTx(ctx, tx, "memory_docs_fts") {
-		if docs, err := loadBackfillFTSDocsTx(ctx, tx); err == nil {
-			for _, d := range docs {
-				safe := strings.TrimSpace(stripInlineLockedCallouts(d.body))
-				if safe == "" {
-					continue
-				}
-				_, _ = tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, d.shard, d.seq)
-				_, _ = tx.ExecContext(ctx, `INSERT INTO memory_docs_fts_v2(shard, seq, path, body) VALUES (?, ?, ?, ?)`, d.shard, d.seq, d.path, expandFTSv2BodyWithIdentifierSplits(safe))
-				_ = indexCodeAnchorsTx(ctx, tx, d.shard, d.seq, d.path, safe)
-				_ = indexShinglesTx(ctx, tx, d.shard, d.seq, d.path, safe)
-			}
-		}
-	}
-	if sqliteTableExistsTx(ctx, tx, "session_capsules_fts") {
-		if caps, sErr := loadBackfillSessionsTx(ctx, tx); sErr == nil {
-			for _, sr := range caps {
-				_, _ = tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sr.sid)
-				_, _ = tx.ExecContext(ctx,
-					`INSERT INTO session_capsules_fts_v2(session_id, space, prompt_goal, files_touched, commands_run, outcome_summary) VALUES (?, ?, ?, ?, ?, ?)`,
-					sr.sid, sr.space, sr.goal, sr.files, sr.cmds, sr.outcome)
-			}
-		}
-	}
-	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO memindex_meta(key, value) VALUES ('hybrid_v2_backfilled', '1')`)
-	return err
-}
-
-func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
-	if idx == nil || idx.db == nil {
-		return nil
-	}
-	rdb, unlock := idx.db.ReadConn()
-	var done string
-	var hasLegacyDocs, hasLegacySess int
-	_ = rdb.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&done)
-	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memory_docs_fts'`).Scan(&hasLegacyDocs)
-	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_capsules_fts'`).Scan(&hasLegacySess)
-	unlock()
-	if done == "1" && hasLegacyDocs == 0 && hasLegacySess == 0 {
-		return nil
-	}
-
-	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		var already string
-		_ = tx.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&already)
-		if already != "1" {
-			if err := runHybridBackfillTx(ctx, tx); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS memory_docs_fts`); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS session_capsules_fts`)
-		return err
-	})
 }
 
 // IndexFragment indexes an unencrypted or Private (Level < LockedNoteLevel) note into FTS5,
@@ -395,7 +300,6 @@ func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) e
 		for _, spec := range []struct{ tbl, delSQL string }{
 			{"memory_epistemic_meta", `DELETE FROM memory_epistemic_meta WHERE shard = ? AND seq = ?`},
 			{"paused_notes", `DELETE FROM paused_notes WHERE shard = ? AND seq = ?`},
-			{"authority_fragments", `DELETE FROM authority_fragments WHERE shard = ? AND seq = ?`},
 			{"active_law_fragments", `DELETE FROM active_law_fragments WHERE shard = ? AND seq = ?`},
 		} {
 			if sqliteTableExistsTx(ctx, tx, spec.tbl) {
@@ -404,21 +308,34 @@ func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) e
 				}
 			}
 		}
+		if sqliteTableExistsTx(ctx, tx, "authority_fragments") {
+			if err := fragstore.UnpinAuthorityFragmentTx(ctx, tx, shard, seq, time.Now().Unix()); err != nil {
+				return err
+			}
+		}
 		return deleteFragmentGraphTx(ctx, tx, shard, seq)
 	})
 }
 
 // buildFTSQuery sanitizes free-form user text into a safe FTS5 prefix/OR query so punctuation never throws syntax errors.
 func buildFTSQuery(raw string) string {
-	var tokens []string
+	return buildFTSQueryFiltered(raw, false)
+}
+
+func buildFTSQueryFiltered(raw string, dropStopWords bool) string {
+	var allTokens, contentTokens []string
 	var cur strings.Builder
 	flush := func() {
 		if cur.Len() > 0 {
 			tok := strings.ToLower(cur.String())
-			if len(tok) >= 2 {
-				tokens = append(tokens, `"`+tok+`"*`)
-			}
 			cur.Reset()
+			if len(tok) >= 2 {
+				q := `"` + tok + `"*`
+				allTokens = append(allTokens, q)
+				if !dropStopWords || !shingle.EnglishQueryStopWords[tok] {
+					contentTokens = append(contentTokens, q)
+				}
+			}
 		}
 	}
 	for _, r := range raw {
@@ -429,13 +346,17 @@ func buildFTSQuery(raw string) string {
 		}
 	}
 	flush()
-	if len(tokens) == 0 {
+	chosen := allTokens
+	if dropStopWords && len(contentTokens) > 0 {
+		chosen = contentTokens
+	}
+	if len(chosen) == 0 {
 		return ""
 	}
-	if len(tokens) > 12 {
-		tokens = tokens[:12]
+	if len(chosen) > 12 {
+		chosen = chosen[:12]
 	}
-	return strings.Join(tokens, " OR ")
+	return strings.Join(chosen, " OR ")
 }
 
 // SetSpaceState transitions a Space between active, paused, and archived.

@@ -3,6 +3,7 @@ package fragstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -23,6 +24,19 @@ CREATE TABLE IF NOT EXISTS authority_fragments (
 	pinned_unix INTEGER NOT NULL,
 	PRIMARY KEY (shard, seq)
 );
+
+-- Append-only ledger of Pinned Rule transitions (arXiv:2506.13246v1 §2 historical grounding).
+-- authority_fragments above is a rebuildable projection of the latest event per (shard, seq).
+CREATE TABLE IF NOT EXISTS authority_fragment_events (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	shard      TEXT NOT NULL,
+	seq        INTEGER NOT NULL,
+	hdp        TEXT NOT NULL DEFAULT '',
+	signer_pub TEXT NOT NULL DEFAULT '',
+	pinned     INTEGER NOT NULL,
+	event_unix INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_frag_events_lookup ON authority_fragment_events(shard, seq, id DESC);
 
 CREATE TABLE IF NOT EXISTS active_law_fragments (
 	shard          TEXT NOT NULL,
@@ -120,6 +134,19 @@ type AuthorityFragmentRow struct {
 	PinnedUnix int64  `json:"pinnedUnix"`
 }
 
+// AuthorityFragmentEvent is one immutable pin/unpin event in the append-only authority log.
+type AuthorityFragmentEvent struct {
+	ID        int64  `json:"id"`
+	Shard     string `json:"space"`
+	Seq       int64  `json:"seq"`
+	HDP       string `json:"hdp,omitempty"`
+	SignerPub string `json:"signerPub,omitempty"`
+	Pinned    bool   `json:"pinned"`
+	EventUnix int64  `json:"eventUnix"`
+}
+
+// SetAuthorityFragment appends an immutable pin/unpin event to authority_fragment_events and
+// updates the rebuildable authority_fragments projection atomically in the same transaction.
 func SetAuthorityFragment(ctx context.Context, db *store.DB, row AuthorityFragmentRow, pinned bool) error {
 	if db == nil || strings.TrimSpace(row.Shard) == "" || row.Seq <= 0 {
 		return nil
@@ -128,16 +155,99 @@ func SetAuthorityFragment(ctx context.Context, db *store.DB, row AuthorityFragme
 	if ts <= 0 {
 		ts = time.Now().Unix()
 	}
+	sh := strings.TrimSpace(row.Shard)
+	hdp := strings.ToLower(strings.TrimSpace(row.HDP))
+	signer := strings.TrimSpace(row.SignerPub)
+	pinInt := 0
+	if pinned {
+		pinInt = 1
+	}
 	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO authority_fragment_events(shard, seq, hdp, signer_pub, pinned, event_unix) VALUES (?, ?, ?, ?, ?, ?)`,
+			sh, row.Seq, hdp, signer, pinInt, ts); err != nil {
+			return err
+		}
 		if !pinned {
-			_, err := tx.ExecContext(ctx, `DELETE FROM authority_fragments WHERE shard = ? AND seq = ?`, row.Shard, row.Seq)
+			_, err := tx.ExecContext(ctx, `DELETE FROM authority_fragments WHERE shard = ? AND seq = ?`, sh, row.Seq)
 			return err
 		}
 		_, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO authority_fragments(shard, seq, hdp, signer_pub, pinned_unix) VALUES (?, ?, ?, ?, ?)`,
-			row.Shard, row.Seq, strings.ToLower(strings.TrimSpace(row.HDP)), strings.TrimSpace(row.SignerPub), ts)
+			sh, row.Seq, hdp, signer, ts)
 		return err
 	})
+}
+
+// UnpinAuthorityFragmentTx appends a pinned=0 tombstone event (preserving history) and removes the
+// note from the active authority_fragments projection inside an existing WriteTx.
+func UnpinAuthorityFragmentTx(ctx context.Context, tx *sql.Tx, shard string, seq, ts int64) error {
+	if tx == nil || strings.TrimSpace(shard) == "" || seq <= 0 {
+		return nil
+	}
+	sh := strings.TrimSpace(shard)
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM authority_fragments WHERE shard = ? AND seq = ?`, sh, seq).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if ts <= 0 {
+		ts = time.Now().Unix()
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO authority_fragment_events(shard, seq, hdp, signer_pub, pinned, event_unix) VALUES (?, ?, '', '', 0, ?)`,
+		sh, seq, ts); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM authority_fragments WHERE shard = ? AND seq = ?`, sh, seq)
+	return err
+}
+
+// IsAuthorityFragmentAt reports whether (shard, seq) was pinned at asOfUnix using the append-only event log.
+func IsAuthorityFragmentAt(ctx context.Context, db *store.DB, shard string, seq, asOfUnix int64) bool {
+	if db == nil || seq <= 0 {
+		return false
+	}
+	rdb, unlock := db.ReadConn()
+	defer unlock()
+	var pinned int
+	if err := rdb.QueryRowContext(ctx,
+		`SELECT pinned FROM authority_fragment_events WHERE shard = ? AND seq = ? AND event_unix <= ? ORDER BY id DESC LIMIT 1`,
+		strings.TrimSpace(shard), seq, asOfUnix).Scan(&pinned); err != nil {
+		return false
+	}
+	return pinned == 1
+}
+
+// ListAuthorityFragmentEvents returns the full immutable pin/unpin event history for shard.
+func ListAuthorityFragmentEvents(ctx context.Context, db *store.DB, shard string) []AuthorityFragmentEvent {
+	if db == nil {
+		return nil
+	}
+	rdb, unlock := db.ReadConn()
+	defer unlock()
+	rows, err := rdb.QueryContext(ctx,
+		`SELECT id, shard, seq, hdp, signer_pub, pinned, event_unix FROM authority_fragment_events WHERE shard = ? ORDER BY id ASC`,
+		strings.TrimSpace(shard))
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rows.Close() }()
+	var out []AuthorityFragmentEvent
+	for rows.Next() {
+		var ev AuthorityFragmentEvent
+		var pinInt int
+		if rows.Scan(&ev.ID, &ev.Shard, &ev.Seq, &ev.HDP, &ev.SignerPub, &pinInt, &ev.EventUnix) == nil {
+			ev.Pinned = pinInt == 1
+			out = append(out, ev)
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return out
 }
 
 func IsAuthorityFragment(ctx context.Context, db *store.DB, shard string, seq int64) bool {

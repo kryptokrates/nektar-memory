@@ -98,12 +98,13 @@ func (a *App) recallHybridFastPath(
 	sigMap map[string][]memindex.HybridSignal,
 ) ([]memengine.RecalledFragment, bool) {
 	hits, err := a.Index.SearchHybridRRF(ctx, memindex.HybridQuery{
-		Query:       opts.Query,
-		Shard:       strings.TrimSpace(opts.Space),
-		ActiveFiles: opts.ActiveFiles,
-		CWD:         opts.CWD,
-		Limit:       limit * 4,
-		Explain:     opts.Explain,
+		Query:             opts.Query,
+		Shard:             strings.TrimSpace(opts.Space),
+		ActiveFiles:       opts.ActiveFiles,
+		CWD:               opts.CWD,
+		DeterministicMode: opts.SkipDriftCheck || strings.TrimSpace(opts.AtCommit) != "",
+		Limit:             limit * 4,
+		Explain:           opts.Explain,
 	})
 	if err != nil || len(hits) == 0 {
 		return nil, false

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/kryptokrates/nektar-memory/internal/shingle"
 )
 
 // CodeAnchor represents one deterministic code-level link extracted from a note or workspace
@@ -57,11 +59,7 @@ var genericFileStems = map[string]bool{
 	"app": true, "doc": true, "readme": true, "errors": true, "const": true,
 }
 
-var stopSymbolTokens = map[string]bool{
-	"http": true, "https": true, "json": true, "true": true, "false": true, "null": true,
-	"none": true, "todo": true, "note": true, "lock": true, "locked": true, "file": true,
-	"string": true, "error": true, "context": true, "background": true,
-}
+var stopSymbolTokens = shingle.StopSymbolTokens
 
 func isSyntheticNotePath(clean string) bool {
 	low := strings.ToLower(strings.TrimPrefix(clean, "./"))
@@ -96,41 +94,9 @@ func isCamelOrPascalMultiHump(word string) bool {
 	return hasLower && upperTransitions >= 2
 }
 
-// SplitCodeIdentifier splits CamelCase, PascalCase, snake_case, kebab-case, and dotted identifiers
-// into lowercase semantic sub-tokens (e.g. "HandleWebhook" -> ["handle", "webhook"]).
+// SplitCodeIdentifier delegates to shingle.SplitCodeIdentifier.
 func SplitCodeIdentifier(ident string) []string {
-	var parts []string
-	var cur strings.Builder
-	runes := []rune(ident)
-	flush := func() {
-		if cur.Len() > 0 {
-			s := strings.ToLower(cur.String())
-			if len(s) >= 2 {
-				parts = append(parts, s)
-			}
-			cur.Reset()
-		}
-	}
-	for i, r := range runes {
-		if r == '_' || r == '-' || r == '.' || r == '/' || r == ':' {
-			flush()
-			continue
-		}
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
-			continue
-		}
-		if i > 0 && unicode.IsUpper(r) {
-			prev := runes[i-1]
-			nextLow := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLow) {
-				flush()
-			}
-		}
-		cur.WriteRune(r)
-	}
-	flush()
-	return parts
+	return shingle.SplitCodeIdentifier(ident)
 }
 
 func normalizeRepoCodePath(raw string) string {
@@ -423,6 +389,11 @@ func buildQueryAnchorWeights(query string, workspaceFiles []string) (map[string]
 // SearchByCodeAnchors ranks notes whose indexed code paths, modules, or symbols overlap with
 // the query's explicit code references or the developer's active workspace files.
 func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, workspaceFiles []string, limit int) ([]SearchHit, error) {
+	return idx.SearchByCodeAnchorsAt(ctx, shard, query, workspaceFiles, 0, limit)
+}
+
+// SearchByCodeAnchorsAt behaves like SearchByCodeAnchors while optionally pinning matches to seq <= maxSeq.
+func (idx *Index) SearchByCodeAnchorsAt(ctx context.Context, shard, query string, workspaceFiles []string, maxSeq int64, limit int) ([]SearchHit, error) {
 	if idx == nil || idx.db == nil {
 		return nil, nil
 	}
@@ -447,23 +418,20 @@ func (idx *Index) SearchByCodeAnchors(ctx context.Context, shard, query string, 
 	rdb, unlock := idx.db.ReadConn()
 	defer unlock()
 
-	const (
-		anchorQueryAll = `SELECT a.shard, a.seq, COALESCE(m.path, ''), a.anchor_key, a.weight
-		                  FROM memory_code_anchors a
-		                  LEFT JOIN memory_node_meta m ON m.shard = a.shard AND m.seq = a.seq
-		                  WHERE a.anchor_key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-		anchorQueryShard = anchorQueryAll + ` AND a.shard = ?`
-	)
-
-	var (
-		rows *sql.Rows
-		err  error
-	)
+	var sb strings.Builder
+	sb.WriteString(`SELECT a.shard, a.seq, COALESCE(m.path, ''), a.anchor_key, a.weight
+		FROM memory_code_anchors a
+		LEFT JOIN memory_node_meta m ON m.shard = a.shard AND m.seq = a.seq
+		WHERE a.anchor_key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if sp := strings.TrimSpace(shard); sp != "" {
-		rows, err = rdb.QueryContext(ctx, anchorQueryShard, append(args, sp)...)
-	} else {
-		rows, err = rdb.QueryContext(ctx, anchorQueryAll, args...)
+		sb.WriteString(` AND a.shard = ?`)
+		args = append(args, sp)
 	}
+	if maxSeq > 0 {
+		sb.WriteString(` AND a.seq <= ?`)
+		args = append(args, maxSeq)
+	}
+	rows, err := rdb.QueryContext(ctx, sb.String(), args...)
 	if err != nil {
 		return nil, err
 	}

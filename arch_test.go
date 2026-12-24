@@ -18,6 +18,7 @@ var packageLayer = map[string]int{
 	// Layer 0: leaf helpers, offline MIT iLang canon/validator, search index, extraction, importers, judge HTTP bridge.
 	"fragstore":   0,
 	"ilang":       0,
+	"shingle":     0,
 	"memindex":    0,
 	"extract":     0,
 	"importer":    0,
@@ -281,7 +282,8 @@ func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"fragstore":   {},
 		"ilang":       {},
-		"memindex":    {"fragstore": true},
+		"shingle":     {},
+		"memindex":    {"fragstore": true, "shingle": true},
 		"extract":     {},
 		"importer":    {"extract": true},
 		"judgebridge": {"ilang": true},
