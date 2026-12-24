@@ -28,14 +28,13 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 const (
 	gitRemoteShardPrefix    = "gitremote:"
-	gitRemoteSyncFormatJSON = "nektar-gitremote-sync/json"
-	gitRemoteManifestTag    = "nektar:gitremote-sync:v1|"
 	extKeyGitBranch         = uint64(101)
 	extKeyGitSourceHub      = uint64(103)
 	extKeyGitPushedAtUnix   = uint64(105)
@@ -43,35 +42,6 @@ const (
 )
 
 var errLiveCarrierUnfunded = errors.New("gitremote: unfunded wallet on live network")
-
-type gitRemoteFragmentMeta struct {
-	Key            string                `json:"key"`
-	Path           string                `json:"path,omitempty"`
-	Seq            int64                 `json:"seq"`
-	HDP            string                `json:"hdp,omitempty"`
-	Leaf           string                `json:"leaf,omitempty"`
-	Level          int                   `json:"level"`
-	Public         bool                  `json:"public,omitempty"`
-	Domain         string                `json:"domain,omitempty"`
-	Epoch          uint64                `json:"epoch,omitempty"`
-	Class          string                `json:"class,omitempty"`
-	Refines        []core.RefinementEdge `json:"refines,omitempty"`
-	CommitHash     string                `json:"commitHash,omitempty"`
-	TransitionHash string                `json:"transitionHash,omitempty"`
-	AnchorTxID     string                `json:"anchorTxid,omitempty"`
-}
-
-type gitRemoteSyncManifest struct {
-	Format    string                           `json:"format"`
-	Space     string                           `json:"space"`
-	Branch    string                           `json:"branch"`
-	Exported  int64                            `json:"exportedAt"`
-	Files     map[string]string                `json:"files"`               // relative key -> lowercase SHA-256 hex
-	Zones     map[string]int                   `json:"zones,omitempty"`     // relative key -> Access Zone wire tier (0 or 25)
-	Fragments map[string]gitRemoteFragmentMeta `json:"fragments,omitempty"` // canonical fragment identity & DAG edges
-	SignerPub string                           `json:"signerPub"`
-	Signature string                           `json:"signature"`
-}
 
 type remoteSpaceHead struct {
 	Branch       string
@@ -82,74 +52,36 @@ type remoteSpaceHead struct {
 	PushedAtUnix int64
 }
 
-type gitRemoteSyncBundle struct {
-	Manifest gitRemoteSyncManifest `json:"manifest"`
-	Notes    map[string]string     `json:"notes"`
-}
-
-func buildSignedGitRemoteZip(ctx context.Context, app *service.App, space, branch string) ([]byte, error) {
+func buildSignedGitRemotePacket(ctx context.Context, app *service.App, space, branch string) ([]byte, error) {
 	files, err := collectShareableFilesForBranch(ctx, app, space, branch, true)
 	if err != nil {
 		return nil, err
 	}
-	paths := make([]string, 0, len(files))
-	for p := range files {
+	for p, body := range files {
 		clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
 		if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
 			continue
 		}
-		if err := doors.CheckPushSecretSafety(clean, files[p]); err != nil {
+		if err := doors.CheckPushSecretSafety(clean, body); err != nil {
 			return nil, fmt.Errorf("gitremote: export refused unsafe file %s: %w", clean, err)
 		}
-		paths = append(paths, clean)
 	}
-	sort.Strings(paths)
-
-	fileHashes := make(map[string]string, len(paths))
-	zones := make(map[string]int, len(paths))
-	notes := make(map[string]string, len(paths))
-	fragMeta := make(map[string]gitRemoteFragmentMeta, len(paths))
-	fragIndex, _ := collectShareableFragmentMeta(ctx, app, space, branch, true)
-	for _, p := range paths {
-		sum := sha256.Sum256(files[p])
-		fileHashes[p] = hex.EncodeToString(sum[:])
-		zones[p] = 0 // exports publicOnly=true fragments
-		notes[p] = string(files[p])
-		if fm, ok := fragIndex[p]; ok {
-			fragMeta[p] = fm
-		}
-	}
-	pubHex := app.Port.IdentityPubHex()
-	manifest := gitRemoteSyncManifest{
-		Format:    gitRemoteSyncFormatJSON,
-		Space:     space,
-		Branch:    branch,
-		Exported:  time.Now().Unix(),
-		Files:     fileHashes,
-		Zones:     zones,
-		Fragments: fragMeta,
-		SignerPub: pubHex,
-	}
-	canon, err := core.CanonicalJSON(manifest)
-	if err != nil {
-		return nil, err
-	}
-	sigHex, err := bstack.SignArtifactRawWithWallet(ctx, app.Port.WalletInterface(), []byte(gitRemoteManifestTag), canon)
-	if err != nil {
-		return nil, fmt.Errorf("gitremote: sign sync manifest: %w", err)
-	}
-	manifest.Signature = sigHex
-	return json.Marshal(gitRemoteSyncBundle{Manifest: manifest, Notes: notes})
+	_, _, raw, err := app.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{
+		Repo:         space,
+		Branch:       branch,
+		DisallowBorg: true,
+	})
+	return raw, err
 }
 
-// replicateArchiveToHub uploads the signed, L80-stripped Git-sync archive (.zip) to the target LightBSV Hub
+// replicateArchiveToHub uploads the signed, Public-zone canonical MemoryPacket to the target LightBSV Hub
 // via BRC-104 + BRC-167 CHIRP (`/chirp/v1/uploads`), mirrors best-effort to any additional NEKTAR_HUB_URLS,
 // and publishes a signed KindLawBookRelease head pointer on `ls_nektar` for cross-hub GASP discovery.
 func replicateArchiveToHub(ctx context.Context, app *service.App, space, branch, hubURL string) (string, error) {
 	if app != nil && app.Network != "memory" && core.IsOfflineMode(app.DataDir) {
 		return "", core.ErrOfflineMode
 	}
-	zipBytes, err := buildSignedGitRemoteZip(ctx, app, space, branch)
+	zipBytes, err := buildSignedGitRemotePacket(ctx, app, space, branch)
 	if err != nil {
 		return "", err
 	}
@@ -372,7 +304,7 @@ func verifyHubSubmitSTEAK(topic string, raw []byte) error {
 
 // syncSpaceFromHub fetches the latest verified shareable archive(s) for target from LightBSV Hub(s)
 // via `ls_nektar` KindLawBookRelease discovery or explicit pinned CHIRP root (`nektar://<hub>/<space>@<root>`),
-// verifies every CHIRP block SHA-256 + Open Memory Archive signature, and imports shareable Markdown into local storage.
+// verifies every CHIRP block SHA-256 + MemoryPacket signature, and imports shareable fragments into local storage.
 func syncSpaceFromHub(ctx context.Context, app *service.App, target *RemoteTarget) error {
 	if app == nil || target == nil {
 		return nil
@@ -678,92 +610,23 @@ func importVerifiedArchiveIntoLocalSpace(
 	ctx context.Context,
 	app *service.App,
 	space, branch string,
-	rawJSON []byte,
+	rawPacket []byte,
 	expectedOwnerPub string,
 ) error {
-	var bundle gitRemoteSyncBundle
-	if err := json.Unmarshal(rawJSON, &bundle); err != nil {
-		return fmt.Errorf("gitremote: invalid sync JSON bundle: %w", err)
+	if !memrepo.IsArchiveBytes(rawPacket) {
+		return errors.New("gitremote: unsupported or legacy payload (only nektar-memory-packet is accepted)")
 	}
-	m := bundle.Manifest
-	if m.Format != gitRemoteSyncFormatJSON || len(m.SignerPub) != 66 || m.Signature == "" {
-		return errors.New("gitremote: invalid or unsigned sync JSON manifest")
-	}
-	if expectedOwnerPub != "" && !strings.EqualFold(m.SignerPub, expectedOwnerPub) {
-		return fmt.Errorf("gitremote: sync signer %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", m.SignerPub)
-	}
-	sigHex := m.Signature
-	m.Signature = ""
-	canon, err := core.CanonicalJSON(m)
-	if err != nil {
-		return err
-	}
-	if err := bstack.VerifyArtifactRaw(m.SignerPub, sigHex, []byte(gitRemoteManifestTag), canon); err != nil {
-		return fmt.Errorf("gitremote: sync signature verification failed: %w", err)
-	}
-
-	latestByPath := make(map[string]string, len(m.Files))
-	zoneByPath := make(map[string]int, len(m.Zones))
-	metaByPath := make(map[string]gitRemoteFragmentMeta, len(m.Fragments))
-	for rel, wantHash := range m.Files {
-		clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
-		if clean == "" || strings.HasPrefix(strings.ToLower(clean), "log/") {
-			continue
+	if strings.TrimSpace(expectedOwnerPub) != "" {
+		pkt, _, err := app.Engine.InspectMemoryPacket(ctx, rawPacket)
+		if err != nil || pkt == nil {
+			return fmt.Errorf("gitremote: inspect MemoryPacket failed: %w", err)
 		}
-		txt, exists := bundle.Notes[rel]
-		if !exists {
-			txt, exists = bundle.Notes[clean]
-		}
-		if !exists {
-			return fmt.Errorf("gitremote: missing signed note %q in sync JSON bundle", clean)
-		}
-		got := sha256.Sum256([]byte(txt))
-		if !strings.EqualFold(hex.EncodeToString(got[:]), strings.TrimSpace(wantHash)) {
-			return fmt.Errorf("gitremote: SHA-256 mismatch for %q in sync JSON bundle (tampered)", clean)
-		}
-		latestByPath[clean] = txt
-		if z, hasZ := m.Zones[rel]; hasZ && z >= 0 && z < memengine.LockedNoteLevel {
-			zoneByPath[clean] = z
-		}
-		if fm, hasM := m.Fragments[rel]; hasM {
-			metaByPath[clean] = fm
+		if !strings.EqualFold(strings.TrimSpace(pkt.OwnerPub), strings.TrimSpace(expectedOwnerPub)) {
+			return fmt.Errorf("gitremote: packet owner %s does not match pinned NEKTAR_REMOTE_OWNER_PUB", pkt.OwnerPub)
 		}
 	}
-
-	paths := make([]string, 0, len(latestByPath))
-	for p := range latestByPath {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		txt := latestByPath[p]
-		if err := doors.CheckPushSecretSafety(p, []byte(txt)); err != nil {
-			return fmt.Errorf("gitremote: refused unsafe remote file %s: %w", p, err)
-		}
-		lvl := memengine.DefaultPrivateNoteLevel
-		if z, ok := zoneByPath[p]; ok && z >= 0 && z < memengine.LockedNoteLevel {
-			lvl = z
-		}
-		in := memengine.RememberInput{
-			Shard:         space,
-			Branch:        branch,
-			Path:          p,
-			Text:          txt,
-			CommitMessage: "git-remote-nektar: sync from LightBSV Hub",
-			Level:         lvl,
-		}
-		if fm, ok := metaByPath[p]; ok {
-			if fm.Class != "" {
-				in.Class = fm.Class
-			}
-			in.Public = fm.Public || lvl == 0
-			if len(fm.Refines) > 0 {
-				in.Refines = fm.Refines
-			}
-		}
-		if _, err := app.Remember(ctx, "git-remote-nektar:clone", in); err != nil {
-			return err
-		}
+	if _, err := app.Engine.ImportMemoryPacket(ctx, rawPacket, space, branch, true, nil); err != nil {
+		return fmt.Errorf("gitremote: import MemoryPacket: %w", err)
 	}
 	return nil
 }

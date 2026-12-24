@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 
 	"github.com/kryptokrates/nektar-memory/internal/service"
@@ -230,43 +229,6 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 	out := make(map[string][]byte, len(latestByPath))
 	for p, frag := range latestByPath {
 		out[p] = []byte(frag.Text)
-	}
-	return out, nil
-}
-
-func collectShareableFragmentMeta(ctx context.Context, app *service.App, space, branch string, publicOnly bool) (map[string]gitRemoteFragmentMeta, error) {
-	recalled, err := app.Engine.Recall(ctx, memengine.RecallInput{
-		Shard: space, Branch: branch, Limit: 4096, AllowUnanchoredDraft: true, Principal: memengine.OwnerPrincipal(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]gitRemoteFragmentMeta, len(recalled))
-	for _, r := range recalled {
-		if r.Level >= memengine.LockedNoteLevel || (publicOnly && (r.Level != 0 || !r.Public)) {
-			continue
-		}
-		p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(r.Path)), "./")
-		if p == "" {
-			p = fmt.Sprintf("fragments/%06d", r.Seq)
-		}
-		if prev, ok := out[p]; ok && r.Seq <= prev.Seq {
-			continue
-		}
-		meta := gitRemoteFragmentMeta{
-			Key: p, Path: r.Path, Seq: r.Seq, HDP: r.HDP, Leaf: r.Leaf,
-			Level: r.Level, Public: r.Public, Class: r.Class,
-			CommitHash: r.CommitHash, TransitionHash: r.TransitionHash, AnchorTxID: r.AnchorTxID,
-			Epoch: r.LatticeEpoch,
-		}
-		if app.DB != nil {
-			if rec, gErr := app.DB.GetFragment(space, r.Seq); gErr == nil {
-				if prov, pErr := core.ParseProvenance(rec.Provenance); pErr == nil {
-					meta.Refines = prov.Refines
-				}
-			}
-		}
-		out[p] = meta
 	}
 	return out, nil
 }

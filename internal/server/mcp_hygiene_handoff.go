@@ -114,7 +114,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, offline Proof Cards, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `rotate_epoch` (space), `export_zip` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `import_zip` (zipBase64, space, expectedIssuerPubHex?).",
+		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -455,9 +455,9 @@ func compactHandoffToolSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch", "export_zip", "import_zip"}},
+			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch"}},
 			"space":                map[string]any{"type": "string", "description": "Space name"},
-			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key / .zip export"},
+			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key export"},
 			"branch":               map[string]any{"type": "string"},
 			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
 			"templateKind":         map[string]any{"type": "string", "description": "Rule template: auto|forbid_cmd|forbid_write|mangle"},
@@ -466,14 +466,12 @@ func compactHandoffToolSchema() map[string]any {
 			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
 			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
 			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},
-			"cardSource":           map[string]any{"type": "string", "description": "Proof Card file path or URL (for adopt)"},
-			"expectedIssuerPubHex": map[string]any{"type": "string", "description": "Optional pinned issuer pubkey hex (for import_zip)"},
+			"cardSource":           map[string]any{"type": "string", "description": "MemoryPacket file path or URL (for adopt)"},
 			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
 			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Rules (defaults to space, for promote_to_judge)"},
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
 			"minEpoch":             map[string]any{"type": "integer"},
 			"maxEpoch":             map[string]any{"type": "integer"},
-			"zipBase64":            map[string]any{"type": "string", "description": "Base64 Memory-Pack .zip (for import_zip)"},
 			"dryRun":               map[string]any{"type": "boolean"},
 		},
 	}

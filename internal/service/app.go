@@ -660,7 +660,8 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 	return summary, &extracted, nil
 }
 
-// ExportSpaceArchive exports a standard offline-verifiable .zip Open Memory Archive (nektar-archive/v2).
+// ExportSpaceArchive exports a Space branch as a canonical "nektar-memory-packet" (with full
+// per-fragment origins, parent refs, and signed TransferHop lineage), stored in CHIRP as well.
 func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor string, includePrivate bool) ([]byte, *memengine.CapsuleExportResult, error) {
 	principal := memengine.ShareableCapsulePrincipal()
 	if includePrivate {
@@ -674,11 +675,18 @@ func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor strin
 		}
 		principal = memengine.OwnerPrincipal()
 	}
-	res, _, zipBytes, err := a.Engine.ExportCapsuleAuthorized(ctx, space, branch, "", principal, !includePrivate)
+	res, _, rawBytes, err := a.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{
+		Repo:         space,
+		Branch:       branch,
+		Principal:    &principal,
+		DisallowBorg: !includePrivate,
+		OwnerSync:    includePrivate,
+		StoreInChirp: true,
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return zipBytes, res, nil
+	return rawBytes, res, nil
 }
 
 // ExportFlatMarkdown exports a Space branch as a single readable Markdown document (Public + Working Memory only; never Locked Vault).
@@ -689,7 +697,11 @@ func (a *App) ExportFlatMarkdown(ctx context.Context, space, branch string) ([]b
 		}
 	}
 	workingPrincipal := guard.Principal{Type: "Owner", ID: "flat-md-export", Level: memengine.LockedNoteLevel - 1}
-	_, capObj, _, err := a.Engine.ExportCapsuleAuthorized(ctx, space, branch, "", workingPrincipal, false)
+	_, capObj, _, err := a.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{
+		Repo:      space,
+		Branch:    branch,
+		Principal: &workingPrincipal,
+	})
 	if err != nil {
 		return nil, err
 	}

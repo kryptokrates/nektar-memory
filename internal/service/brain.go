@@ -128,7 +128,13 @@ func (a *App) ExportGitBrain(ctx context.Context, space, branch, targetDir, acto
 		}
 		principal = memengine.OwnerPrincipal()
 	}
-	_, capObj, _, err := a.Engine.ExportCapsuleAuthorized(ctx, space, branch, "", principal, !includePrivate)
+	_, capObj, _, err := a.Engine.ExportMemoryPacket(ctx, memengine.ForwardMemoryPacketOpts{
+		Repo:         space,
+		Branch:       branch,
+		Principal:    &principal,
+		DisallowBorg: !includePrivate,
+		OwnerSync:    includePrivate,
+	})
 	if err != nil {
 		return nil, err
 	}

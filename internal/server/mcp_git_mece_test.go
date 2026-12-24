@@ -369,12 +369,12 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 	if len(bootOut) == 0 {
 		t.Fatalf("expected non-empty boot_packet")
 	}
-	lockedExportRes, err := cliSess.CallTool(ctx, &mcp.CallToolParams{
+	lockedKeyringRes, err := cliSess.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "handoff",
-		Arguments: map[string]any{"action": "export_zip", "space": "mece-space", "zone": "locked_vault"},
+		Arguments: map[string]any{"action": "issue_keyring", "space": "mece-space", "zone": "locked_vault"},
 	})
-	if err != nil || !lockedExportRes.IsError {
-		t.Fatalf("expected handoff(export_zip, zone=locked_vault) to fail closed, got err=%v res=%+v", err, lockedExportRes)
+	if err != nil || !lockedKeyringRes.IsError {
+		t.Fatalf("expected handoff(issue_keyring, zone=locked_vault) to fail closed, got err=%v res=%+v", err, lockedKeyringRes)
 	}
 
 	// 5. Clean cutover: legacy "memory" monolith is completely removed from tools/call as well as tools/list!
