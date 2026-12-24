@@ -180,6 +180,40 @@ func HarvestMarkdownMap(
 	return HarvestMarkdownMapForDomain(ctx, mgr, vault, "", files, dryRun)
 }
 
+// FragmentHarvestInput describes one fragment plaintext to scan for unencrypted secrets.
+type FragmentHarvestInput struct {
+	Vault  string
+	Domain string
+	Label  string
+	Text   string
+	DryRun bool
+}
+
+// HarvestFragmentText scans a single fragment's plaintext unconditionally under domain scope
+// (ignoring caller-chosen paths and .md extensions) while preserving > [!LOCK] / > [!ONLY-ME]
+// callout blocks and owner-only SkipRules.
+func HarvestFragmentText(ctx context.Context, mgr *Manager, in FragmentHarvestInput) (string, *HarvestReport, error) {
+	hs := newHarvestStateForDomain(ctx, mgr, in.Vault, in.Domain, in.DryRun)
+	updated, changed, err := hs.harvestSingleText(strings.TrimSpace(in.Label), in.Text)
+	if err != nil {
+		return "", nil, err
+	}
+	modified := 0
+	if changed {
+		modified = 1
+	} else {
+		updated = in.Text
+	}
+	return updated, &HarvestReport{
+		Vault:          hs.vault,
+		DryRun:         in.DryRun,
+		FilesScanned:   1,
+		FilesModified:  modified,
+		SecretsVaulted: len(hs.findings),
+		Findings:       hs.findings,
+	}, nil
+}
+
 // HarvestMarkdownMapForDomain scans content under fragment/domain scope honoring owner-only SkipRules.
 func HarvestMarkdownMapForDomain(
 	ctx context.Context,

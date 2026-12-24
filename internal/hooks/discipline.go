@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/speakeasy-api/agenthooks"
 
@@ -19,8 +20,9 @@ import (
 )
 
 // DisciplineConfig controls deterministic zero-token workflow gates inspired by Superpowers & gstack
-// (`verification-before-completion` on Stop, smart `--tdd` on PreToolUse, and `--freeze` edit-scope lock)
-// stored at `~/.nektar/discipline.json` with environment variable overrides.
+// (`verification-before-completion` on Stop, smart `--tdd` on PreToolUse, and `--freeze` edit-scope lock),
+// sourced from the Rules daemon's signed `__policies__` fragment (`GET /v1/glass-wall/discipline`)
+// with environment variable overrides (zero local discipline.json sidecar).
 type DisciplineConfig struct {
 	RequireVerify bool     `json:"requireVerify"`
 	TDD           bool     `json:"tdd"`
@@ -35,27 +37,87 @@ type SessionStateBackend interface {
 	SearchDeadEndSessions(ctx context.Context, space, query string, limit int) ([]memindex.SessionCapsule, error)
 }
 
-// DisciplineConfigPath returns `<home>/.nektar/discipline.json`.
-func DisciplineConfigPath(home string) string {
-	h := strings.TrimSpace(home)
-	if h == "" {
-		h, _ = os.UserHomeDir()
+func resolveDisciplineEndpoint() (baseURL, token string) {
+	if explicit := strings.TrimSpace(os.Getenv("NEKTAR_SERVER_URL")); explicit != "" {
+		baseURL = strings.TrimRight(explicit, "/")
+		token = strings.TrimSpace(os.Getenv("NEKTAR_HTTP_TOKEN"))
+		return baseURL, token
 	}
-	if h == "" {
-		return ""
+	if os.Getenv("NEKTAR_ISOLATED_DAEMON") == "1" || os.Getenv("NEKTAR_NO_JUDGE_AUTODISCOVER") == "1" {
+		return "", ""
 	}
-	return filepath.Join(h, ".nektar", "discipline.json")
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", ""
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".nektar", "active-daemon.json")) //nolint:gosec // standard loopback daemon descriptor
+	if err != nil {
+		return "", ""
+	}
+	var desc struct {
+		URL     string `json:"url"`
+		Network string `json:"network"`
+	}
+	if json.Unmarshal(raw, &desc) != nil || desc.URL == "" {
+		return "", ""
+	}
+	sub := "main"
+	if strings.EqualFold(desc.Network, "testnet") {
+		sub = "test"
+	}
+	if tok, rErr := os.ReadFile(filepath.Join(home, ".nektar", sub, "http-token")); rErr == nil { //nolint:gosec // standard loopback token
+		token = strings.TrimSpace(string(tok))
+	}
+	return strings.TrimRight(desc.URL, "/"), token
 }
 
-// LoadDisciplineConfig reads `<home>/.nektar/discipline.json` and applies `NEKTAR_REQUIRE_VERIFY`
-// and `NEKTAR_TDD_MODE` overrides (`1`/`true` or `0`/`false`).
-func LoadDisciplineConfig() DisciplineConfig {
+func fetchDaemonDisciplineConfig() DisciplineConfig {
 	var cfg DisciplineConfig
-	if p := DisciplineConfigPath(""); p != "" {
-		if raw, err := os.ReadFile(filepath.Clean(p)); err == nil { //nolint:gosec // standard user ~/.nektar/discipline.json path
-			_ = json.Unmarshal(raw, &cfg)
-		}
+	baseURL, token := resolveDisciplineEndpoint()
+	if baseURL == "" {
+		return cfg
 	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return cfg
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return cfg
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/glass-wall/discipline", nil)
+	if err != nil {
+		return cfg
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	hc := &http.Client{Timeout: 200 * time.Millisecond}
+	resp, err := hc.Do(req) //nolint:gosec // loopback-verified URL above
+	if err != nil || resp == nil {
+		return cfg
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return cfg
+	}
+	var payload struct {
+		OK         bool             `json:"ok"`
+		Discipline DisciplineConfig `json:"discipline"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&payload) == nil && payload.OK {
+		return payload.Discipline
+	}
+	return cfg
+}
+
+// LoadDisciplineConfig reads live discipline policy from the Rules daemon's signed `__policies__`
+// fragment (`GET /v1/glass-wall/discipline`) and applies `NEKTAR_REQUIRE_VERIFY`, `NEKTAR_TDD_MODE`,
+// and `NEKTAR_FREEZE_PATHS` overrides (zero local discipline.json sidecar).
+func LoadDisciplineConfig() DisciplineConfig {
+	cfg := fetchDaemonDisciplineConfig()
 	if v, ok := parseEnvBool("NEKTAR_REQUIRE_VERIFY"); ok {
 		cfg.RequireVerify = v
 	}

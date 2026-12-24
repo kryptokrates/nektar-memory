@@ -673,9 +673,9 @@ func (a *App) IssueDoorOTP(ctx context.Context, space, vault, doorName string, t
 	return mgr.IssueOwnerOTPTicket(ctx, space, vault, doorName, ttl, hex.EncodeToString(nonce[:]))
 }
 
-// HarvestSpaceSecrets scans committed `memory/`, `soul/` (excluding `soul/evidence.md`), and `handoff/` notes
-// inside `space`, seals any unencrypted secrets into `bsecret://<space>/<DOOR_NAME>`, and atomically commits
-// the `{{DOOR_NAME}}`-replaced Markdown notes back to the Space.
+// HarvestSpaceSecrets scans active non-locked fragments in `space` unconditionally by fragment
+// Class/Level (never filtering by .md path prefixes), seals unencrypted secrets into
+// `bsecret://<space>/<DOOR_NAME>`, and supersedes affected fragments with `{{DOOR_NAME}}` tokens.
 func (a *App) HarvestSpaceSecrets(ctx context.Context, space, branch string, dryRun bool) (*doors.HarvestReport, error) {
 	targetSpace := strings.TrimSpace(space)
 	if targetSpace == "" {
@@ -694,32 +694,49 @@ func (a *App) HarvestSpaceSecrets(ctx context.Context, space, branch string, dry
 	if err != nil {
 		return nil, err
 	}
-	files, _ := reconstructSpaceFiles(recalled)
 	mgr := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
-	rewritten, rep, err := doors.HarvestMarkdownMap(ctx, mgr, targetSpace, files, dryRun)
-	if err != nil {
-		return nil, err
-	}
-	if !dryRun {
-		paths := make([]string, 0, len(rewritten))
-		for p := range rewritten {
-			paths = append(paths, p)
+	agg := &doors.HarvestReport{Vault: targetSpace, DryRun: dryRun}
+	for _, r := range recalled {
+		if r.Level >= memengine.LockedNoteLevel || r.Text == "" {
+			continue
 		}
-		sort.Strings(paths)
-		for _, relPath := range paths {
+		cls := strings.ToLower(strings.TrimSpace(r.Class))
+		if cls == "evidence" || cls == "log" || cls == "retraction" {
+			continue
+		}
+		label := fmt.Sprintf("%s#%d", targetSpace, r.Seq)
+		updated, rep, hErr := doors.HarvestFragmentText(ctx, mgr, doors.FragmentHarvestInput{
+			Vault:  targetSpace,
+			Label:  label,
+			Text:   r.Text,
+			DryRun: dryRun,
+		})
+		if hErr != nil {
+			return nil, hErr
+		}
+		agg.FilesScanned++
+		if rep == nil || rep.FilesModified == 0 {
+			continue
+		}
+		agg.FilesModified++
+		agg.SecretsVaulted += rep.SecretsVaulted
+		agg.Findings = append(agg.Findings, rep.Findings...)
+		if !dryRun && updated != r.Text {
 			if _, rErr := a.Remember(ctx, "owner", memengine.RememberInput{
 				Shard:         targetSpace,
 				Branch:        branch,
-				Path:          relPath,
-				Text:          rewritten[relPath],
-				CommitMessage: fmt.Sprintf("doors harvest: replace plaintext secret(s) in %s with {{DOOR}} tokens", relPath),
-				Level:         memengine.DefaultPrivateNoteLevel,
+				Path:          r.Path,
+				Class:         r.Class,
+				Text:          updated,
+				Refines:       []core.RefinementEdge{{TargetShard: targetSpace, TargetSeq: r.Seq, TargetHDP: r.HDP, TargetLeaf: r.Leaf, Kind: core.RefinementSupersedes}},
+				CommitMessage: fmt.Sprintf("doors harvest: replace plaintext secret(s) in %s with {{DOOR}} tokens", label),
+				Level:         r.Level,
 			}); rErr != nil {
 				return nil, rErr
 			}
 		}
 	}
-	return rep, nil
+	return agg, nil
 }
 
 // ConfirmExcludeResult reports BRC-100 Owner promotion of an `::EXCLUDE` block into a confirmed `::FACT`

@@ -47,7 +47,7 @@ func (a *App) checkPathlessWriteGovernance(ctx context.Context, in *memengine.Re
 	if strings.Contains(in.Text, "::") || len(soulBounds) > 0 {
 		rev, err := ilang.ReviewBrainMutation(ilang.BrainMutationReviewOpts{
 			Space:              space,
-			RelPath:            "memory/_inline_note.md",
+			Class:              in.Class,
 			OwnerPubHex:        a.OwnerProvenancePubHex(ctx),
 			BaseText:           "",
 			CandidateText:      in.Text,

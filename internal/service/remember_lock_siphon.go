@@ -169,10 +169,15 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 	if in.Level >= memengine.LockedNoteLevel || in.Text == "" {
 		return nil
 	}
-	// Always scan fragment plaintext unconditionally (never let caller Path skip Secret Door harvesting).
-	scanKey := "memory/fragment.md"
+	// Always scan fragment plaintext unconditionally (never gate Secret Door harvesting on caller Path).
+	scanLabel := fmt.Sprintf("%s#%s", in.Shard, firstNonEmptyStr(in.Class, "fragment"))
 	dm := doors.NewManager(a.DB, a.Port, bstack.NewGroupRegistry())
-	rewritten, rep, err := doors.HarvestMarkdownMapForDomain(ctx, dm, in.Shard, in.Domain, map[string]string{scanKey: in.Text}, false)
+	updated, rep, err := doors.HarvestFragmentText(ctx, dm, doors.FragmentHarvestInput{
+		Vault:  in.Shard,
+		Domain: in.Domain,
+		Label:  scanLabel,
+		Text:   in.Text,
+	})
 	if err != nil {
 		return err
 	}
@@ -180,8 +185,7 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 		return nil
 	}
 	a.logDefenseEvent(ctx, in.Shard, in.Source, "secret_door_harvest", fmt.Sprintf("swapped %d inline key(s) into Secret Doors", len(rep.Findings)), false)
-	updated, ok := rewritten[scanKey]
-	if !ok || updated == "" || updated == in.Text {
+	if updated == "" || updated == in.Text {
 		return nil
 	}
 	in.Text = updated
@@ -192,9 +196,15 @@ func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.Re
 		in.TreeFileBytes = []byte(updated)
 		return nil
 	}
-	treeMap, _, tErr := doors.HarvestMarkdownMap(ctx, dm, in.Shard, map[string]string{scanKey: string(in.TreeFileBytes)}, true)
-	if tErr == nil && treeMap[scanKey] != "" {
-		in.TreeFileBytes = []byte(treeMap[scanKey])
+	treeUpdated, _, tErr := doors.HarvestFragmentText(ctx, dm, doors.FragmentHarvestInput{
+		Vault:  in.Shard,
+		Domain: in.Domain,
+		Label:  scanLabel,
+		Text:   string(in.TreeFileBytes),
+		DryRun: true,
+	})
+	if tErr == nil && treeUpdated != "" {
+		in.TreeFileBytes = []byte(treeUpdated)
 	}
 	return nil
 }
