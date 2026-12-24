@@ -7,13 +7,59 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/ipc"
 	"github.com/kryptokrates/nektar-core/lattice"
+	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/signer"
+	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-memory/internal/extract"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
+
+func maybeOpenKeylessApp(ctx context.Context, cfg Config, dataDir, netName string, db *store.DB, idx *memindex.Index) (*App, bool, error) {
+	mode := strings.ToLower(strings.TrimSpace(cfg.CustodyMode))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(os.Getenv("NEKTAR_CUSTODY_MODE")))
+	}
+	if mode != string(memengine.CustodyKeylessBroker) {
+		return nil, false, nil
+	}
+	ep := strings.TrimSpace(cfg.SignerEndpoint)
+	if ep == "" {
+		ep = strings.TrimSpace(os.Getenv("NEKTAR_SIGNER_ENDPOINT"))
+	}
+	rs, err := dialRemoteSigner(ctx, ep)
+	if err != nil {
+		return nil, false, err
+	}
+	kr, err := rs.MintWorkingMemoryKeyRing(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	eng, err := memengine.NewKeyless(db, nil, kr, rs, memengine.Config{
+		VerifyBaseURL: strings.TrimSpace(cfg.VerifyBaseURL),
+		ModelID:       receipt.ModelIdentity{Kind: "local", Provider: "nektar-memory", Release: "v0.1"},
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("service: open keyless memengine: %w", err)
+	}
+	return &App{
+		DataDir: dataDir,
+		Network: netName,
+		DB:      db,
+		Engine:  eng,
+		Index:   idx,
+		Grace:   extract.NewGraceQueue(extract.AutoCaptureUndoGraceWindow),
+		Bus:     eventbus.New(),
+	}, true, nil
+}
 
 // remoteSignerClient implements memengine.RemoteSigner over peer-authenticated local IPC
 // (zero wallet private keys or Locked Vault access inside nektar-memory).
