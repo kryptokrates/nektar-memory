@@ -306,15 +306,12 @@ func cmdServe(args []string) error {
 func cmdMCP(args []string) error {
 	var g globalFlags
 	var clientID string
-	var enableMarket bool
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
 	fs.StringVar(&clientID, "client", "mcp", "Client identifier for access logging (e.g. claude, cursor, codex, hermes)")
-	fs.BoolVar(&enableMarket, "enable-market", false, "Deprecated no-op flag retained for backwards CLI compatibility")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_ = enableMarket
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if g.offline {

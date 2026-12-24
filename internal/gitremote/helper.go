@@ -201,6 +201,7 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 	if err != nil {
 		return nil, err
 	}
+	deletedPaths := loadGitRemoteDeletedPaths(app.DB, space, branch)
 	latestByPath := make(map[string]memengine.RecalledFragment)
 	for _, r := range recalled {
 		// Strictly withhold Locked Vault notes (Level >= 80, including log/** and siphoned [!LOCK] secrets).
@@ -215,7 +216,7 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 		if p == "" {
 			p = fmt.Sprintf("fragments/%06d", r.Seq)
 		}
-		if delFlag, ok, _ := app.DB.GetKV(fmt.Sprintf("gitremote_del:%s:%s:%s", space, branch, p)); ok && delFlag == "1" {
+		if deletedPaths[p] {
 			continue
 		}
 		if prev, ok := latestByPath[p]; !ok || r.Seq > prev.Seq {

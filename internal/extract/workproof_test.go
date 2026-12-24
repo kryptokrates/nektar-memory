@@ -29,20 +29,23 @@ func TestClassifyToolStepAndPathSanitization(t *testing.T) {
 
 func TestThreeLayerFlightRecorderAndLibraryRules(t *testing.T) {
 	// 1. Single raw search ("Ich suche nach Zwiebeln") stays in Flight Recorder / Working Summary (never promoted).
-	d0 := ShouldAutoPromoteWork([]string{"onions"}, nil, nil, "Looking up onions.", 1, false)
+	d0 := ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:  []string{"onions"},
+		OutcomeSummary: "Looking up onions.",
+		ToolCount:      1,
+	})
 	if d0.Promote || d0.MemoryLayer >= LayerVerifiedLibrary {
 		t.Fatalf("expected single raw search not to enter Library: %+v", d0)
 	}
 
 	// 2. Unresolved failing test MUST be marked `discarded` on Layer 2 and NEVER promoted, even with 4 research sources!
-	dFail := ShouldAutoPromoteWork(
-		[]string{"a.go", "b.go", "c.go", "d.go"},
-		[]string{"a.go"},
-		[]string{"go test ./... (fail)"},
-		"Tried changing timeout to 5ms, still failing.",
-		6,
-		false,
-	)
+	dFail := ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:    []string{"a.go", "b.go", "c.go", "d.go"},
+		FilesModified:    []string{"a.go"},
+		VerificationRuns: []string{"go test ./... (fail)"},
+		OutcomeSummary:   "Tried changing timeout to 5ms, still failing.",
+		ToolCount:        6,
+	})
 	if dFail.Promote || dFail.QualityTier != QualityDiscarded || dFail.MemoryLayer != LayerWorkingSummary {
 		t.Fatalf("expected unresolved failure to stay Layer 2 discarded, got %+v", dFail)
 	}
@@ -51,40 +54,35 @@ func TestThreeLayerFlightRecorderAndLibraryRules(t *testing.T) {
 	}
 
 	// 3. File edit + passing test promotes to Layer 3 `practical_verified`.
-	d1 := ShouldAutoPromoteWork(
-		[]string{"internal/auth/jwt.go", "internal/auth/jwt_test.go"},
-		[]string{"internal/auth/jwt.go"},
-		[]string{"go test ./internal/auth/... (pass)"},
-		"Fixed clock-skew off-by-one in token expiry check.",
-		6,
-		false,
-	)
+	d1 := ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:    []string{"internal/auth/jwt.go", "internal/auth/jwt_test.go"},
+		FilesModified:    []string{"internal/auth/jwt.go"},
+		VerificationRuns: []string{"go test ./internal/auth/... (pass)"},
+		OutcomeSummary:   "Fixed clock-skew off-by-one in token expiry check.",
+		ToolCount:        6,
+	})
 	if !d1.Promote || d1.MemoryLayer != LayerVerifiedLibrary || d1.QualityTier != QualityPracticalVerified {
 		t.Fatalf("expected Layer 3 practical_verified promotion, got %+v", d1)
 	}
 
 	// 4. Failing check -> passing check promotes to Layer 3 `practical_verified` AND keeps the failed attempt as discarded warning!
-	d2 := ShouldAutoPromoteWork(
-		[]string{"tests/test_sync.py"},
-		[]string{"sync.py"},
-		[]string{"pytest tests/test_sync.py (fail)", "pytest tests/test_sync.py (pass)"},
-		"Resolved race condition after discarding naive sleep.",
-		5,
-		false,
-	)
+	d2 := ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:    []string{"tests/test_sync.py"},
+		FilesModified:    []string{"sync.py"},
+		VerificationRuns: []string{"pytest tests/test_sync.py (fail)", "pytest tests/test_sync.py (pass)"},
+		OutcomeSummary:   "Resolved race condition after discarding naive sleep.",
+		ToolCount:        5,
+	})
 	if !d2.Promote || d2.QualityTier != QualityPracticalVerified || len(d2.DiscardedAttempts) != 1 {
 		t.Fatalf("expected practical_verified with 1 preserved discarded dead-end, got %+v", d2)
 	}
 
 	// 5. Two independent sources ("Utah State University Extension" + "Cornell University") + verified synthesis -> `source_backed`.
-	d3 := ShouldAutoPromoteWork(
-		[]string{"Utah State University Extension", "Cornell University"},
-		nil,
-		nil,
-		"Light triggers chlorophyll formation in outer onion layers; green sprouts are normal edible leaves.",
-		3,
-		false,
-	)
+	d3 := ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
+		ResearchSteps:  []string{"Utah State University Extension", "Cornell University"},
+		OutcomeSummary: "Light triggers chlorophyll formation in outer onion layers; green sprouts are normal edible leaves.",
+		ToolCount:      3,
+	})
 	if !d3.Promote || d3.MemoryLayer != LayerVerifiedLibrary || d3.QualityTier != QualitySourceBacked {
 		t.Fatalf("expected Layer 3 source_backed promotion for 2+ independent sources, got %+v", d3)
 	}

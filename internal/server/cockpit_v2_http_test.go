@@ -136,7 +136,7 @@ func TestCockpitV2PausePromotePublicRecallAndAgentGrants(t *testing.T) {
 	pubSeq := int64(firstSnip["seq"].(float64))
 
 	// 5. Pause note seq -> hidden from agent recall & public-recall, flagged paused in tree, then resume.
-	code, pauseOut := doJSONReq(t, h, http.MethodPost, fmt.Sprintf("/v1/spaces/tax-ch/notes/%d/pause", pubSeq), tok, map[string]any{
+	code, pauseOut := doJSONReq(t, h, http.MethodPost, fmt.Sprintf("/v1/spaces/tax-ch/fragments/%d/pause", pubSeq), tok, map[string]any{
 		"paused": true,
 	})
 	if code != http.StatusOK || pauseOut["paused"] != true {
@@ -164,7 +164,7 @@ func TestCockpitV2PausePromotePublicRecallAndAgentGrants(t *testing.T) {
 		t.Fatalf("expected notes/vat-2026.md paused=true in tree: %+v", treeOut["files"])
 	}
 	// Unpause.
-	code, pauseOut = doJSONReq(t, h, http.MethodPost, fmt.Sprintf("/v1/spaces/tax-ch/notes/%d/pause", pubSeq), tok, map[string]any{
+	code, pauseOut = doJSONReq(t, h, http.MethodPost, fmt.Sprintf("/v1/spaces/tax-ch/fragments/%d/pause", pubSeq), tok, map[string]any{
 		"paused": false,
 	})
 	if code != http.StatusOK || pauseOut["paused"] != false {

@@ -255,12 +255,18 @@ func renderPreviewLockAndDoors(ctx context.Context, env Env, cp memengine.Rememb
 	}
 	if cp.Level < memengine.LockedNoteLevel && env.DB != nil {
 		dm := doors.NewManager(env.DB, env.Port, bstack.NewGroupRegistry())
-		rewritten, rep, hErr := doors.HarvestMarkdownMapForDomain(ctx, dm, cp.Shard, dom, map[string]string{"memory/preview.md": previewText}, true)
+		rw, rep, hErr := doors.HarvestFragmentText(ctx, dm, doors.FragmentHarvestInput{
+			Vault:  cp.Shard,
+			Domain: dom,
+			Label:  "remember-preview",
+			Text:   previewText,
+			DryRun: true,
+		})
 		if hErr == nil && rep != nil {
 			for _, f := range rep.Findings {
 				out.SecretDoorPlaceholders = append(out.SecretDoorPlaceholders, f.Placeholder)
 			}
-			if rw := rewritten["memory/preview.md"]; rw != "" {
+			if rw != "" {
 				previewText = rw
 			}
 		}

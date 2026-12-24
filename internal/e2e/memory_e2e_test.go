@@ -141,7 +141,7 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("expected FTS5 recall hit, got len=%d err=%v", len(hits), err)
 	}
-	secretHits, _ := app.Index.SearchFTS(ctx, "DE89 SECRET VAULT", "", 10)
+	secretHits, _ := app.Index.SearchFTSV2(ctx, "DE89 SECRET VAULT", "", 10)
 	if len(secretHits) != 0 {
 		t.Fatalf("PRIVACY LEAK: locked block indexed in FTS5: %+v", secretHits)
 	}

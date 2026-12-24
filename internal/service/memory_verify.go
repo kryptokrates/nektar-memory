@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -19,13 +18,6 @@ import (
 func isTrustedHumanOrSystemWriter(clientID string) bool {
 	c := strings.ToLower(strings.TrimSpace(clientID))
 	return c == "" || c == "owner" || c == "cli" || c == "share"
-}
-
-func isQuarantinedNotePath(relPath string) bool {
-	pLower := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./"))
-	return strings.HasPrefix(pLower, "memory/imports/") ||
-		strings.HasPrefix(pLower, "memory/adopted/") ||
-		strings.HasPrefix(pLower, "handoff/archive/")
 }
 
 // checkPathlessWriteGovernance closes the pathless MCP `remember()` bypass:

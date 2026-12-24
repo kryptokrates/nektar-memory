@@ -2,8 +2,6 @@ package dock
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -244,34 +242,4 @@ func RenderCursorPluginHooksJSON() ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
-}
-
-// ClientHasHooksWired reports whether clientID currently has Nektar Tier-1 lifecycle hooks configured
-// on disk (so Tier-2 MCP handshake instructions avoid double context injection).
-func ClientHasHooksWired(home, clientID string) bool {
-	home = strings.TrimSpace(home)
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if home == "" {
-		return false
-	}
-	switch core.NormalizeDockClientID(clientID) {
-	case "claude", "claude-code":
-		return isClaudePluginInstalled(home) || claudeHooksEnabled(home)
-	case "cursor":
-		return cursorHooksEnabled(home)
-	case "codex":
-		return codexHooksEnabled(home)
-	case "gemini", "gemini-cli":
-		return geminiHooksEnabled(filepath.Join(home, ".gemini", "settings.json"))
-	case "antigravity", "agy":
-		return antigravityHooksEnabled(home)
-	case "copilot", "copilot-cli":
-		return fileContainsAnyHook(filepath.Join(home, ".copilot", "hooks.json"))
-	case "vscode", "vscode-copilot":
-		return fileContainsAnyHook(filepath.Join(home, ".vscode", "hooks.json"))
-	default:
-		return false
-	}
 }

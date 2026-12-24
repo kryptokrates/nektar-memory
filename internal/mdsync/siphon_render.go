@@ -232,23 +232,6 @@ func FormatLockedStub(memoryName string, seq int64, ehHex string) string {
 	)
 }
 
-// FormatUnsealedOnlyMeBlock restores an `[!ONLY-ME]` CommonMark alert block from decrypted vault text.
-func FormatUnsealedOnlyMeBlock(plaintext string) string {
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(plaintext, "\r\n", "\n")), "\n")
-	var sb strings.Builder
-	sb.WriteString("> [!ONLY-ME]\n")
-	for _, ln := range lines {
-		if strings.TrimSpace(ln) == "" {
-			sb.WriteString(">\n")
-		} else {
-			sb.WriteString("> ")
-			sb.WriteString(ln)
-			sb.WriteByte('\n')
-		}
-	}
-	return sb.String()
-}
-
 // ApplyStubReplacements applies non-overlapping byte-span replacements against normalized `\n` source bytes.
 func ApplyStubReplacements(src []byte, reps []StubReplacement) []byte {
 	normSrc := normalizeMarkdownBytes(src)

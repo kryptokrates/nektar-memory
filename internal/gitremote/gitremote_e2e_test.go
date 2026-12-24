@@ -2,7 +2,6 @@ package gitremote
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -293,7 +292,7 @@ func TestRealGitPushAndClone_CrossHubDiscoveryAndChirp(t *testing.T) {
 		lookupHits++
 		items := make([]map[string]any, 0, len(gossipedBEEFs))
 		for _, b := range gossipedBEEFs {
-			items = append(items, map[string]any{"beefBase64": base64.StdEncoding.EncodeToString(b)})
+			items = append(items, map[string]any{"beef": b})
 		}
 		gossipMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")

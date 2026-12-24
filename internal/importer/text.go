@@ -9,11 +9,6 @@ import (
 
 var reBulletPrefix = regexp.MustCompile(`^(?:[-*•]+|\d+[.)])\s+`)
 
-// ParsePlainTextNotes splits clipboard/plain-text lists or paragraphs into atomic CandidateNotes.
-func ParsePlainTextNotes(rawText, targetSpace string) []CandidateNote {
-	return ParsePlainTextNotesWithSource(rawText, targetSpace, "import:text")
-}
-
 // ParsePlainTextNotesWithSource splits plain-text lists or paragraphs with an explicit attribution source.
 func ParsePlainTextNotesWithSource(rawText, targetSpace, source string) []CandidateNote {
 	space := strings.TrimSpace(targetSpace)

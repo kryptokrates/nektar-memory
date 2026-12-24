@@ -448,7 +448,7 @@ func ReviewBrainMutation(opts BrainMutationReviewOpts) (*BrainMutationReview, er
 
 		// 3-Calendar-Day Rule: auto-downgrade non-owner `conf:confirmed` when `seen < 3`.
 		if (cb.Parsed.Kind == "FACT" || cb.Parsed.Kind == "LESSON" || cb.Parsed.Kind == "GENE" || cb.Parsed.Kind == "EXCLUDE") &&
-			strings.EqualFold(cb.Parsed.KV["conf"], "confirmed") && !isOwnerSigned(cb.Parsed.Raw) && !strings.EqualFold(by, "legacy") {
+			strings.EqualFold(cb.Parsed.KV["conf"], "confirmed") && !isOwnerSigned(cb.Parsed.Raw) {
 			seen, _ := strconv.Atoi(strings.TrimSpace(cb.Parsed.KV["seen"]))
 			if seen < 3 {
 				cb.Parsed.KV["conf"] = "tentative"

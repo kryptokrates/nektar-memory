@@ -362,21 +362,6 @@ func newestProofCardInDir(dir string) string {
 	return best
 }
 
-// ResolveLatestAutoProofCardPath returns the newest `<hash>.proof.html` card for cwd/dataDir.
-func ResolveLatestAutoProofCardPath(cwd, dataDir string) string {
-	if strings.TrimSpace(cwd) != "" {
-		if root := memengine.FindProjectRoot(cwd); root != "" {
-			if p := newestProofCardInDir(filepath.Join(root, ".git", "nektar")); p != "" {
-				return p
-			}
-		}
-	}
-	if strings.TrimSpace(dataDir) != "" {
-		return newestProofCardInDir(filepath.Join(dataDir, "proofs"))
-	}
-	return ""
-}
-
 // WriteLatestAutoProofCard writes an immutable `<hash>.proof.html` card (never overwriting prior cards).
 func (a *App) WriteLatestAutoProofCard(ctx context.Context, space, sessionID, cwd string) string {
 	if a == nil || strings.TrimSpace(sessionID) == "" {

@@ -289,13 +289,6 @@ func markdownClaimsPassingVerification(fullMD string) bool {
 	return false
 }
 
-// VerifyProofArchiveFaithfulness verifies that a signed Proof Card `.zip` archive carrying
-// `nektarTrajectoryV1` traces (`traces/*.jsonl`) is chronologically faithful and complete.
-func VerifyProofArchiveFaithfulness(zipBytes []byte, rep *archive.ArchiveVerifyReport) error {
-	_, err := VerifyProofArchiveFaithfulnessDetailed(zipBytes, rep, false)
-	return err
-}
-
 func validateTrajectorySessionEnd(parsed parsedTrajectoryZip, requireSealed bool) (TrajectoryCompletenessReport, error) {
 	comp := TrajectoryCompletenessReport{
 		Completeness: "unsealed_prefix",

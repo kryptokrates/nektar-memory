@@ -366,11 +366,8 @@ func TestArchNoPathBasedSecurityBypass(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		txt := string(raw)
-		if strings.Contains(txt, "isQuarantinedNotePath(") && !strings.Contains(rel, "memory_verify.go") {
+		if strings.Contains(txt, "isQuarantinedNotePath(") {
 			t.Errorf("%s: forbidden isQuarantinedNotePath() governance bypass", rel)
-		}
-		if rel == "internal/service/memory_verify.go" && strings.Contains(txt, "|| isQuarantinedNotePath(in.Path)") {
-			t.Errorf("%s: checkPathlessWriteGovernance must never skip checks based on caller Path", rel)
 		}
 		if rel == "internal/memindex/epistemic.go" && strings.Contains(txt, `strings.HasPrefix(p, "soul/")`) {
 			t.Errorf("%s: must never grant EpistemicOwnerAsserted based on soul/ path prefix", rel)

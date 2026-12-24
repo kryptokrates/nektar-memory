@@ -26,13 +26,6 @@ func (a *App) SyncPublicSpaceToJudge(ctx context.Context, space string) (*SyncPu
 	}
 	deps := spacesync.NewSpaceTreeDeps(a.Engine, a.DB, a.Index)
 	return spacesync.SyncPublicNotes(ctx, deps, spacesync.PublicSyncHooks{
-		ReadPublicFile: func(c context.Context, sp, p string) (int, string, error) {
-			v, err := a.ReadSpaceFile(c, sp, "", "", p, false)
-			if err != nil {
-				return -1, "", err
-			}
-			return v.Level, v.Text, nil
-		},
 		PushPublicNote: func(c context.Context, shard, sp, p, text string, atoms []string) error {
 			if a.Judge == nil || !a.Judge.Configured() {
 				return errors.New("service: Rules engine (:18420) is not configured")

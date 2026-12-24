@@ -1,6 +1,7 @@
 package doors
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -122,23 +123,33 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 	if _, err := anchor.Encode(); err != nil {
 		return nil, fmt.Errorf("doors: encode blogs anchor: %w", err)
 	}
+	// Seal raw CBOR batch (contains verbatim owner log lines) at rest in Ciphertext;
+	// keep only secret-free metadata in Data so plaintext logs never land in fragments.data.
+	ciphertext, err := port.EncryptAtRest(context.Background(), "blogs:"+streamName, cborBytes)
+	if err != nil {
+		return nil, fmt.Errorf("doors: seal blogs batch: %w", err)
+	}
+	metaRec := BlogsStreamRecord{
+		Stream: streamName, Seq: nextSeq, Path: relPath, LineCount: lineCount,
+		Commitment: commitHex, IntervalRoot: rootHex, TimestampMS: nowMS,
+	}
+	metaRaw, err := json.Marshal(&metaRec)
+	if err != nil {
+		return nil, err
+	}
 	rec := &BlogsStreamRecord{
 		Stream: streamName, Seq: nextSeq, Path: relPath, LineCount: lineCount,
 		Commitment: commitHex, IntervalRoot: rootHex, TimestampMS: nowMS,
 		BatchCBORB64: base64.StdEncoding.EncodeToString(cborBytes),
 	}
-	recRaw, err := json.Marshal(rec)
-	if err != nil {
-		return nil, err
-	}
 	nowUnix := time.Now().Unix()
 	prov := core.Provenance{Source: "doors:blogs", Time: nowUnix, SignerPub: pubHex}
 	provBytes := core.SerializeProvenance(prov)
-	hdp := core.ComputeHDPV2(recRaw, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: recRaw, Provenance: prov, HDP: hdp})
+	hdp := core.ComputeHDPV2(metaRaw, prov)
+	leaf := core.ComputeLeaf(core.Fragment{Data: metaRaw, Ciphertext: ciphertext, Provenance: prov, HDP: hdp})
 	if _, _, err := db.AppendFragment(store.FragmentRecord{
 		Shard: BlogsLogShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
-		Data: recRaw, Provenance: provBytes, Level: 80, Class: "blogs-batch",
+		Data: metaRaw, Ciphertext: ciphertext, Provenance: provBytes, Level: 80, Class: "blogs-batch",
 		RecordClass: core.RecordClassFragment, CreatedAt: nowUnix, BatchN: -1, LeafIndex: -1,
 	}); err != nil {
 		return nil, fmt.Errorf("doors: append blogs fragment: %w", err)

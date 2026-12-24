@@ -14,9 +14,6 @@ const (
 	StepVerifyNoOp WorkStepKind = "verify_noop"
 	// StepGateDenied marks a tool attempt blocked pre-execution by Nektar's safety or secret-exfil gate.
 	StepGateDenied WorkStepKind = "gate_denied"
-
-	// MaxTrajectorySteps bounds the persisted per-session chronological step ring.
-	MaxTrajectorySteps = 32
 )
 
 // TrajectoryStep records one chronological, secret-scrubbed, path-sanitized tool execution step.

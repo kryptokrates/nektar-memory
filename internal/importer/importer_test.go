@@ -4,15 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	memory "github.com/kryptokrates/nektar-core/memengine"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
@@ -58,88 +55,6 @@ func buildInMemoryZIP(t *testing.T, files map[string]string) *zip.Reader {
 		t.Fatal(err)
 	}
 	return zr
-}
-
-func TestScanLocalAgentConfigsMonorepoScopesLocksAndIdempotentDedup(t *testing.T) {
-	mem := newTestImportMemory(t)
-	ctx := context.Background()
-
-	homeDir := t.TempDir()
-	wsDir := filepath.Join(t.TempDir(), "titan-monorepo")
-
-	mustWrite := func(p, body string) {
-		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	mustWrite(filepath.Join(homeDir, ".claude", "CLAUDE.md"), "# Coding Preferences\nAlways use table-driven Go tests.\n")
-	mustWrite(filepath.Join(homeDir, ".claude", "rules", "style.md"), "## Formatting\nPrefer zero-CGO pure Go packages.\n")
-	mustWrite(filepath.Join(homeDir, ".claude", "projects", "-Users-dev-apollo-api", "memory", "MEMORY.md"),
-		"# Architecture\nApollo uses bcommon/cbor deterministic transitions.\n")
-
-	mustWrite(filepath.Join(wsDir, "AGENTS.md"), "# Build\nRun `go vet ./...` before committing.\n\n## Secrets\n> [!LOCK]\nInternal staging endpoint is https://staging-internal.titan.local\n")
-	mustWrite(filepath.Join(wsDir, "CLAUDE.local.md"), "Local developer override: use port 19420 for scratch runs.\n")
-	mustWrite(filepath.Join(wsDir, "services", "billing", "AGENTS.md"), "# Billing Rules\nAll ledger amounts use integer cents.\n")
-	mustWrite(filepath.Join(wsDir, ".cursor", "rules", "api.mdc"), "---\ndescription: API conventions\nglobs: internal/api/*.go\n---\nValidate request bodies with strict size limits.\n")
-
-	notes, sources, err := ScanLocalAgentConfigs(ScanOptions{HomeDir: homeDir, WorkspaceDir: wsDir})
-	if err != nil {
-		t.Fatalf("ScanLocalAgentConfigs: %v", err)
-	}
-	if len(notes) < 7 || len(sources) < 7 {
-		t.Fatalf("expected >=7 notes and sources, got notes=%d sources=%v", len(notes), sources)
-	}
-
-	hasBillingScope := false
-	lockedCount := 0
-	for _, n := range notes {
-		if strings.Contains(n.Text, "[scope:services/billing]") {
-			hasBillingScope = true
-		}
-		if n.Locked && n.Level >= memory.LockedNoteLevel {
-			lockedCount++
-		}
-	}
-	if !hasBillingScope {
-		t.Fatalf("expected nested monorepo AGENTS.md to receive [scope:services/billing], got %+v", notes)
-	}
-	if lockedCount < 2 {
-		t.Fatalf("expected CLAUDE.local.md and [!LOCK] section to route to Locked L80, got lockedCount=%d", lockedCount)
-	}
-
-	// 1. Dry-run commits 0 notes.
-	dryRep, err := CommitCandidates(ctx, mem, FormatScan, notes, sources, true)
-	if err != nil || !dryRep.DryRun || dryRep.ImportedCount == 0 {
-		t.Fatalf("unexpected dry-run report: %+v err=%v", dryRep, err)
-	}
-	recalledDry, _ := mem.Recall(ctx, memory.RecallInput{
-		Memory:               memory.PersonalSpace,
-		Principal:            policy.Principal{Type: "User", ID: "owner", Level: 100},
-		AllowUnanchoredDraft: true,
-		Limit:                50,
-	})
-	if len(recalledDry) != 0 {
-		t.Fatalf("dry-run must not persist notes, found %d", len(recalledDry))
-	}
-
-	// 2. Real commit imports all unique candidates.
-	rep1, err := CommitCandidates(ctx, mem, FormatScan, notes, sources, false)
-	if err != nil || rep1.ImportedCount != dryRep.ImportedCount {
-		t.Fatalf("CommitCandidates run 1 mismatch: %+v vs dry %+v (err=%v)", rep1, dryRep, err)
-	}
-
-	// 3. Repeat run MUST be 100% idempotent (0 new commits)!
-	rep2, err := CommitCandidates(ctx, mem, FormatScan, notes, sources, false)
-	if err != nil {
-		t.Fatalf("CommitCandidates run 2: %v", err)
-	}
-	if rep2.ImportedCount != 0 || rep2.SkippedDedupCount != rep1.ImportedCount {
-		t.Fatalf("expected repeat import to commit 0 duplicates, got imported=%d skipped=%d", rep2.ImportedCount, rep2.SkippedDedupCount)
-	}
 }
 
 func TestClaudeZIPSelectiveFastReadAndZIPSlipDefense(t *testing.T) {

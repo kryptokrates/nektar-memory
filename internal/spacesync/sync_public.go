@@ -24,9 +24,8 @@ type SyncPublicResult struct {
 	Synced      int    `json:"synced"`
 }
 
-// PublicSyncHooks bridges file reading and Rules uploads without adding layer dependencies.
+// PublicSyncHooks bridges Rules uploads without adding layer dependencies.
 type PublicSyncHooks struct {
-	ReadPublicFile func(ctx context.Context, space, relPath string) (level int, text string, err error)
 	PushPublicNote func(ctx context.Context, shard, space, relPath, text string, atoms []string) error
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -13,16 +14,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/hooks"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 const (
-	kvHandoffDispatches  = "handoff:dispatches:v1"
-	maxHandoffDispatches = 128
+	handoffDispatchShard = "__access__"
+	handoffDispatchClass = "handoff-dispatch"
 )
 
 type handoffDispatchRecord struct {
@@ -79,27 +82,56 @@ func normalizeAgentSlug(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-func recordHandoffDispatch(app *service.App, pkt *handoffPacketResult) {
-	if app == nil || app.DB == nil || pkt == nil || pkt.HandoffID == "" {
-		return
+func appendHandoffDispatchFrag(ctx context.Context, app *service.App, rec handoffDispatchRecord) error {
+	if app == nil || app.DB == nil || rec.HandoffID == "" {
+		return fmt.Errorf("handoff database unavailable")
 	}
-	var list []handoffDispatchRecord
-	_, _ = app.DB.GetJSON(kvHandoffDispatches, &list)
-	list = append(list, handoffDispatchRecord{
-		HandoffID:  pkt.HandoffID,
-		Space:      pkt.Space,
-		SessionID:  pkt.SessionID,
-		FromAgent:  pkt.FromAgent,
-		ToAgent:    pkt.ToAgent,
-		Branch:     pkt.Branch,
-		BaseHead:   pkt.BaseHead,
-		Status:     pkt.Status,
-		RecordedAt: pkt.RecordedAt,
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	now, pub := time.Now().Unix(), ""
+	if app.Port != nil {
+		pub, _ = app.Port.SigningPubKeyHex(ctx)
+	}
+	prov := core.Provenance{Source: "cli:handoff", Time: now, SignerPub: pub}
+	hdp := core.ComputeHDPV2(raw, prov)
+	leaf := core.ComputeLeaf(core.Fragment{Data: raw, Provenance: prov, HDP: hdp})
+	_, _, err = app.DB.AppendFragment(store.FragmentRecord{
+		Shard: handoffDispatchShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
+		Data: raw, Provenance: core.SerializeProvenance(prov), Level: memengine.DefaultPrivateNoteLevel,
+		Class: handoffDispatchClass, RecordClass: core.RecordClassFragment, CreatedAt: now, BatchN: -1, LeafIndex: -1,
 	})
-	if len(list) > maxHandoffDispatches {
-		list = list[len(list)-maxHandoffDispatches:]
+	return err
+}
+
+func loadHandoffDispatchByID(app *service.App, handoffID string) (handoffDispatchRecord, bool, error) {
+	frags, err := app.DB.ListFragments(handoffDispatchShard)
+	if err != nil {
+		return handoffDispatchRecord{}, false, err
 	}
-	_ = app.DB.SetJSON(kvHandoffDispatches, list)
+	var latest handoffDispatchRecord
+	found := false
+	for _, f := range frags {
+		if f.Forgotten || f.Class != handoffDispatchClass || len(f.Data) == 0 {
+			continue
+		}
+		var rec handoffDispatchRecord
+		if json.Unmarshal(f.Data, &rec) == nil && strings.EqualFold(rec.HandoffID, handoffID) {
+			latest, found = rec, true
+		}
+	}
+	return latest, found, nil
+}
+
+func recordHandoffDispatch(ctx context.Context, app *service.App, pkt *handoffPacketResult) {
+	if app != nil && app.DB != nil && pkt != nil && pkt.HandoffID != "" {
+		_ = appendHandoffDispatchFrag(ctx, app, handoffDispatchRecord{
+			HandoffID: pkt.HandoffID, Space: pkt.Space, SessionID: pkt.SessionID,
+			FromAgent: pkt.FromAgent, ToAgent: pkt.ToAgent, Branch: pkt.Branch,
+			BaseHead: pkt.BaseHead, Status: pkt.Status, RecordedAt: pkt.RecordedAt,
+		})
+	}
 }
 
 func acceptHandoffDispatch(ctx context.Context, app *service.App, handoffID, asAgent, cwd string, allowMovedHead bool) (*handoffDispatchRecord, error) {
@@ -114,21 +146,13 @@ func acceptHandoffDispatch(ctx context.Context, app *service.App, handoffID, asA
 	if app == nil || app.DB == nil {
 		return nil, fmt.Errorf("handoff database unavailable")
 	}
-	var list []handoffDispatchRecord
-	if _, err := app.DB.GetJSON(kvHandoffDispatches, &list); err != nil {
+	rec, found, err := loadHandoffDispatchByID(app, id)
+	if err != nil {
 		return nil, fmt.Errorf("read handoff ledger: %w", err)
 	}
-	idx := -1
-	for i := range list {
-		if strings.EqualFold(list[i].HandoffID, id) {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	if !found {
 		return nil, fmt.Errorf("REFUSED-UNKNOWN-HANDOFF: handoff %q was not found in this node's ledger", id)
 	}
-	rec := list[idx]
 	if rec.Status == "accepted" {
 		return &rec, fmt.Errorf("REFUSED-DUPLICATE-HANDOFF: handoff %s was already accepted by %s at %s", rec.HandoffID, rec.AcceptedBy, rec.AcceptedAt)
 	}
@@ -144,8 +168,7 @@ func acceptHandoffDispatch(ctx context.Context, app *service.App, handoffID, asA
 	rec.Status = "accepted"
 	rec.AcceptedBy = agent
 	rec.AcceptedAt = time.Now().UTC().Format(time.RFC3339)
-	list[idx] = rec
-	if err := app.DB.SetJSON(kvHandoffDispatches, list); err != nil {
+	if err := appendHandoffDispatchFrag(ctx, app, rec); err != nil {
 		return nil, fmt.Errorf("persist handoff acceptance: %w", err)
 	}
 	return &rec, nil
@@ -225,7 +248,7 @@ Flags:
 		nextAction: nextAction,
 		noteLimit:  limit,
 	})
-	recordHandoffDispatch(app, pkt)
+	recordHandoffDispatch(ctx, app, pkt)
 
 	if strings.TrimSpace(outFile) != "" {
 		cleanOut := filepath.Clean(strings.TrimSpace(outFile))

@@ -14,7 +14,6 @@ import (
 type Format string
 
 const (
-	FormatScan        Format = "scan"
 	FormatNektarZIP   Format = "nektar_zip"
 	FormatClaudeZIP   Format = "claude_zip"
 	FormatChatGPTZIP  Format = "chatgpt_zip"

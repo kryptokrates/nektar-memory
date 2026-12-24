@@ -118,9 +118,9 @@ func TestChaos01_ConcurrentMultiSessionSQLiteAndSyncStorm(t *testing.T) {
 	}
 
 	// Verify FTS5 index caught writes cleanly under contention.
-	hits, err := app.Index.SearchFTS(ctx, "postgres17", "storm", 100)
+	hits, err := app.Index.SearchFTSV2(ctx, "postgres17", "storm", 100)
 	if err != nil {
-		t.Fatalf("SearchFTS post-storm: %v", err)
+		t.Fatalf("SearchFTSV2 post-storm: %v", err)
 	}
 	if len(hits) < 20 {
 		t.Fatalf("expected >=20 FTS5 hits after storm, got %d", len(hits))
@@ -373,12 +373,12 @@ func TestLogic01_StrictL80PrivacyBoundaryAcrossAllSurfaces(t *testing.T) {
 
 	// 2. SQLite FTS5 index must NEVER index L80 secrets.
 	for _, needle := range []string{"ALPHA99", "OMEGA88", vaultSecret, logSecret} {
-		hits, err := app.Index.SearchFTS(ctx, needle, "privspace", 20)
+		hits, err := app.Index.SearchFTSV2(ctx, needle, "privspace", 20)
 		if err != nil {
-			t.Fatalf("SearchFTS: %v", err)
+			t.Fatalf("SearchFTSV2: %v", err)
 		}
 		if len(hits) > 0 {
-			t.Fatalf("LEAK 2 (FTS5): L80 secret %q indexed in memory_docs_fts: %+v", needle, hits)
+			t.Fatalf("LEAK 2 (FTS5): L80 secret %q indexed in memory_docs_fts_v2: %+v", needle, hits)
 		}
 	}
 

@@ -1,7 +1,6 @@
 package mdsync
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,16 +32,6 @@ type BrainInitReport struct {
 	RootDir   string   `json:"rootDir"`
 	Created   []string `json:"created,omitempty"`
 	Preserved []string `json:"preserved,omitempty"`
-}
-
-// IsBrainDir reports whether rootDir follows the Mem-Forever brain layout (BRAIN.md + handoff/CURRENT.md).
-func IsBrainDir(rootDir string) bool {
-	if strings.TrimSpace(rootDir) == "" {
-		return false
-	}
-	_, err1 := os.Stat(filepath.Join(rootDir, BrainEntryPath))
-	_, err2 := os.Stat(filepath.Join(rootDir, filepath.FromSlash(BrainHandoffPath)))
-	return err1 == nil && err2 == nil
 }
 
 // InitBrainDir creates a Mem-Forever compatible folder layout without overwriting existing user files.
@@ -245,12 +234,6 @@ type HandoffReviewOpts struct {
 	Overlay            bool
 }
 
-// ReviewHandoffCandidate performs deterministic block-by-block review of a candidate handoff/CURRENT.md
-// against the currently committed handoff (preventing cross-model context loss or dropped unverified items).
-func ReviewHandoffCandidate(currentMD, candidateMD string) (*HandoffReviewResult, error) {
-	return ReviewHandoffCandidateExt(currentMD, candidateMD, HandoffReviewOpts{})
-}
-
 // ReviewHandoffCandidateExt performs deterministic block-by-block review with optional `--overlay` partial-block
 // merging, BRC-100 Owner provenance verification, ::BOUNDARY enforcement, and monotonic handoff_seq replay protection.
 func ReviewHandoffCandidateExt(currentMD, candidateMD string, opts HandoffReviewOpts) (*HandoffReviewResult, error) {
@@ -369,6 +352,3 @@ func extractMarkdownHeadings(md string) map[string]bool {
 	}
 	return out
 }
-
-// ErrHandoffNeedsOwner signals that ReviewHandoffCandidate classified a candidate as for_owner or rejected.
-var ErrHandoffNeedsOwner = errors.New("mdsync: handoff candidate requires owner confirmation or was rejected")

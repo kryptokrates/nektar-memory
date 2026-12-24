@@ -116,17 +116,16 @@ func scrubAndHarvestShareMarkdown(
 	if harvestToVault && app != nil && app.DB != nil && app.Port != nil {
 		dm = doors.NewManager(app.DB, app.Port, bstack.NewGroupRegistry())
 	}
-	rewritten, rep, err := doors.HarvestMarkdownMap(
-		ctx,
-		dm,
-		vaultSpace,
-		map[string]string{"memory/share.md": sanitized},
-		!harvestToVault || dm == nil,
-	)
+	updated, rep, err := doors.HarvestFragmentText(ctx, dm, doors.FragmentHarvestInput{
+		Vault:  vaultSpace,
+		Label:  "share-preview",
+		Text:   sanitized,
+		DryRun: !harvestToVault || dm == nil,
+	})
 	work := sanitized
 	if err == nil && rep != nil && len(rep.Findings) > 0 {
 		secretFindings = rep.Findings
-		if updated, ok := rewritten["memory/share.md"]; ok {
+		if updated != "" {
 			work = updated
 		}
 	}

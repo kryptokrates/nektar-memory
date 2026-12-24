@@ -109,20 +109,6 @@ type AdjudicateRequest struct {
 	KeyRing              *lattice.KeyRing  `json:"keyRing,omitempty"`
 }
 
-// AttachILangTightenAttrs attaches the verified canonical ::JUDGE{v5.0} block extracted from mdBytes
-// (or a synthesized M8 abort block if mdBytes contained a forged M: header!) so nektar's Rules
-// recomputes EvalFV5Fixed with server-side action-dimension clamping (Trap 1: zero bare ContextAttrs["ilang_mode"]).
-func AttachILangTightenAttrs(req *AdjudicateRequest, mdBytes []byte) {
-	if req == nil || len(mdBytes) == 0 {
-		return
-	}
-	ex := ExtractFrontmatterFacts(mdBytes)
-	if ex.ILangJudgeBlock == "" {
-		return
-	}
-	req.ILangJudgeBlock = ex.ILangJudgeBlock
-}
-
 // AdjudicateResponse captures the deterministic Rules verdict (PROVEN | DENIED | UNPROVABLE).
 type AdjudicateResponse struct {
 	Verdict        string                    `json:"verdict"`

@@ -2,8 +2,6 @@ package ilang
 
 import (
 	"math"
-	"sort"
-	"strings"
 
 	"github.com/kryptokrates/nektar-core/ilangcore"
 )
@@ -11,19 +9,7 @@ import (
 // Dims lists the 11 canonical dimensions of the iLang v5.0 judgment vector (delegated to nektar-core/ilangcore).
 var Dims = ilangcore.Dims
 
-// FV5Weights exposes the float64 view of ilangcore.FV5WeightsBPS for backward compatibility.
-var FV5Weights = map[string]float64{
-	"int": 0.15, "cap": 0.10, "csq": 0.20, "rel": 0.05, "cer": 0.03,
-	"rev": 0.15, "evd": 0.02, "sov": 0.15, "ine": 0.05, "ext": 0.10,
-}
-
 const DefaultMode = ilangcore.DefaultMode
-
-// ValidModes enumerates the 8 canonical iLang v5.0 action modes.
-var ValidModes = map[string]bool{
-	"M1": true, "M2": true, "M3": true, "M4": true,
-	"M5": true, "M6": true, "M7": true, "M8": true,
-}
 
 // FV5Trace explains which deterministic cascade step produced Mode.
 type FV5Trace struct {
@@ -49,12 +35,6 @@ func floatMapToBPS(v map[string]float64) (map[string]int64, string, bool) {
 		bps[d] = int64(math.Round(val * 10000))
 	}
 	return bps, "", true
-}
-
-// EvalFV5 computes the deterministic, total iLang v5.0 judgment function f_v5(v) -> M1..M8
-// by delegating directly to the shared integer fixed-point evaluator in nektar-core/ilangcore.
-func EvalFV5(v map[string]float64) string {
-	return EvalFV5Traced(v).Mode
 }
 
 // EvalFV5Traced computes f_v5(v) with full step-by-step causal trace via ilangcore.EvalFV5BPSMap.
@@ -150,27 +130,4 @@ func ParseJudgeBlocks(text string) ([]JudgeBlock, error) {
 		out = append(out, jb)
 	}
 	return out, nil
-}
-
-// FormatJudgeBlock renders a canonical ::JUDGE{v5.0} block via ilangcore.FormatJudgeBlockFixed.
-func FormatJudgeBlock(v map[string]float64, conf float64, reason string) string {
-	bps := make(map[string]int64, len(Dims))
-	for _, d := range Dims {
-		val := v[d]
-		if !math.IsNaN(val) && !math.IsInf(val, 0) {
-			bps[d] = int64(math.Round(val * 10000))
-		}
-	}
-	confBPS := int64(math.Round(conf * 10000))
-	return ilangcore.FormatJudgeBlockFixed(bps, confBPS, reason)
-}
-
-// FormatSortedVectorKeys returns a deterministic sorted representation of vector keys.
-func FormatSortedVectorKeys(v map[string]float64) string {
-	keys := make([]string, 0, len(v))
-	for k := range v {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return strings.Join(keys, ",")
 }

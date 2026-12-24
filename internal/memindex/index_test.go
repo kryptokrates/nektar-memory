@@ -30,11 +30,11 @@ func TestMemIndexFTS5PrivacyAndSpaceState(t *testing.T) {
 		t.Fatalf("IndexFragment L80: %v", err)
 	}
 
-	hits, err := idx.SearchFTS(ctx, "PostgreSQL failover RTO", "project/alpha", 10)
+	hits, err := idx.SearchFTSV2(ctx, "PostgreSQL failover RTO", "project/alpha", 10)
 	if err != nil || len(hits) != 1 || hits[0].Seq != 1 {
 		t.Fatalf("expected 1 FTS5 hit on seq 1, got hits=%+v err=%v", hits, err)
 	}
-	secretHits, err := idx.SearchFTS(ctx, "valuation million secret", "", 10)
+	secretHits, err := idx.SearchFTSV2(ctx, "valuation million secret", "", 10)
 	if err != nil || len(secretHits) != 0 {
 		t.Fatalf("PRIVACY VIOLATION: Locked L80 note appeared in FTS5 search: %+v", secretHits)
 	}

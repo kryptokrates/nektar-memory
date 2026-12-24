@@ -495,18 +495,8 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			return err
 		}
 
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts WHERE session_id = ?`, sid); err != nil {
-			return err
-		}
 		ftsFiles := strings.TrimSpace(strings.Join(cap.FilesTouched, " ") + " " + strings.Join(cap.FilesModified, " ") + " " + strings.Join(cap.ResearchSteps, " "))
 		ftsCmds := strings.TrimSpace(strings.Join(cap.CommandsRun, " ") + " " + strings.Join(cap.VerificationRuns, " ") + " " + strings.Join(cap.DiscardedAttempts, " "))
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO session_capsules_fts(session_id, space, prompt_goal, files_touched, commands_run, outcome_summary)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			sid, space, strings.TrimSpace(cap.PromptGoal), ftsFiles, ftsCmds, strings.TrimSpace(cap.OutcomeSummary),
-		); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sid); err != nil {
 			return err
 		}
@@ -532,11 +522,6 @@ func (idx *Index) UpsertSessionCapsule(ctx context.Context, cap SessionCapsule) 
 			`DELETE FROM session_capsules WHERE session_id NOT IN (
 				SELECT session_id FROM session_capsules ORDER BY promoted_seq > 0 DESC, updated_unix DESC LIMIT ?
 			)`, SessionCapsuleCap)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx,
-			`DELETE FROM session_capsules_fts WHERE session_id NOT IN (SELECT session_id FROM session_capsules)`)
 		if err != nil {
 			return err
 		}
@@ -724,16 +709,13 @@ func (idx *Index) IncrementPromotedSessionReuse(ctx context.Context, space strin
 	})
 }
 
-// DeleteSessionCapsule deletes a session capsule from both session_capsules and session_capsules_fts.
+// DeleteSessionCapsule deletes a session capsule from both session_capsules and session_capsules_fts_v2.
 func (idx *Index) DeleteSessionCapsule(ctx context.Context, sessionID string) error {
 	if idx == nil || idx.db == nil {
 		return nil
 	}
 	sid := strings.TrimSpace(sessionID)
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts WHERE session_id = ?`, sid); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sid); err != nil {
 			return err
 		}

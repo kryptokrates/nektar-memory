@@ -20,7 +20,6 @@ func (s *Server) registerSpaceTreeRoutes() {
 	s.mux.HandleFunc("POST /v1/spaces/{space}/promote-public", s.handleSpacePromotePublic)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/public-recall", s.handleSpacePublicRecall)
 	s.mux.HandleFunc("POST /v1/spaces/{space}/fragments/{seq}/pause", s.handlePauseSpaceNote)
-	s.mux.HandleFunc("POST /v1/spaces/{space}/notes/{seq}/pause", s.handlePauseSpaceNote)
 }
 
 // handleSpaceSyncPublic pushes ONLY Public-zone (level 0) files of a Space to its Rules shard.

@@ -49,14 +49,6 @@ type SearchHit struct {
 // on the shared nektar-core/store.DB WAL pool without duplicating database connection management.
 func Migration(tx *sql.Tx) error {
 	const ddl = `
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_docs_fts USING fts5(
-	shard UNINDEXED,
-	seq UNINDEXED,
-	path,
-	body,
-	tokenize='unicode61'
-);
-
 CREATE TABLE IF NOT EXISTS space_state (
 	name         TEXT PRIMARY KEY,
 	state        TEXT NOT NULL,
@@ -109,16 +101,6 @@ CREATE TABLE IF NOT EXISTS session_capsules (
 	updated_unix       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_session_capsules_space_ts ON session_capsules(space, updated_unix DESC);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS session_capsules_fts USING fts5(
-	session_id UNINDEXED,
-	space UNINDEXED,
-	prompt_goal,
-	files_touched,
-	commands_run,
-	outcome_summary,
-	tokenize='unicode61'
-);
 
 CREATE TABLE IF NOT EXISTS memory_edges (
 	shard      TEXT NOT NULL,
@@ -299,23 +281,13 @@ func loadBackfillSessionsTx(ctx context.Context, tx *sql.Tx) ([]backfillSessRow,
 	return caps, sRows.Err()
 }
 
-func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
-	if idx == nil || idx.db == nil {
-		return nil
-	}
-	rdb, unlock := idx.db.ReadConn()
-	var done string
-	_ = rdb.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&done)
-	unlock()
-	if done == "1" {
-		return nil
-	}
+func sqliteTableExistsTx(ctx context.Context, tx *sql.Tx, name string) bool {
+	var one int
+	return tx.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1`, name).Scan(&one) == nil
+}
 
-	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		var already string
-		if tx.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&already) == nil && already == "1" {
-			return nil
-		}
+func runHybridBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	if sqliteTableExistsTx(ctx, tx, "memory_docs_fts") {
 		if docs, err := loadBackfillFTSDocsTx(ctx, tx); err == nil {
 			for _, d := range docs {
 				safe := strings.TrimSpace(stripInlineLockedCallouts(d.body))
@@ -328,6 +300,8 @@ func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
 				_ = indexShinglesTx(ctx, tx, d.shard, d.seq, d.path, safe)
 			}
 		}
+	}
+	if sqliteTableExistsTx(ctx, tx, "session_capsules_fts") {
 		if caps, sErr := loadBackfillSessionsTx(ctx, tx); sErr == nil {
 			for _, sr := range caps {
 				_, _ = tx.ExecContext(ctx, `DELETE FROM session_capsules_fts_v2 WHERE session_id = ?`, sr.sid)
@@ -336,7 +310,38 @@ func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
 					sr.sid, sr.space, sr.goal, sr.files, sr.cmds, sr.outcome)
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO memindex_meta(key, value) VALUES ('hybrid_v2_backfilled', '1')`)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO memindex_meta(key, value) VALUES ('hybrid_v2_backfilled', '1')`)
+	return err
+}
+
+func (idx *Index) ensureHybridBackfill(ctx context.Context) error {
+	if idx == nil || idx.db == nil {
+		return nil
+	}
+	rdb, unlock := idx.db.ReadConn()
+	var done string
+	var hasLegacyDocs, hasLegacySess int
+	_ = rdb.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&done)
+	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memory_docs_fts'`).Scan(&hasLegacyDocs)
+	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_capsules_fts'`).Scan(&hasLegacySess)
+	unlock()
+	if done == "1" && hasLegacyDocs == 0 && hasLegacySess == 0 {
+		return nil
+	}
+
+	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		var already string
+		_ = tx.QueryRowContext(ctx, `SELECT value FROM memindex_meta WHERE key = 'hybrid_v2_backfilled'`).Scan(&already)
+		if already != "1" {
+			if err := runHybridBackfillTx(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS memory_docs_fts`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS session_capsules_fts`)
 		return err
 	})
 }
@@ -356,12 +361,6 @@ func (idx *Index) IndexFragment(ctx context.Context, shard string, seq int64, le
 		return idx.DeleteFragment(ctx, shard, seq)
 	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO memory_docs_fts(shard, seq, path, body) VALUES (?, ?, ?, ?)`, shard, seq, relPath, safe); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
@@ -384,9 +383,6 @@ func (idx *Index) DeleteFragment(ctx context.Context, shard string, seq int64) e
 		return nil
 	}
 	return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_docs_fts_v2 WHERE shard = ? AND seq = ?`, shard, seq); err != nil {
 			return err
 		}
@@ -428,52 +424,6 @@ func buildFTSQuery(raw string) string {
 		tokens = tokens[:12]
 	}
 	return strings.Join(tokens, " OR ")
-}
-
-// SearchFTS runs a BM25-ranked full-text keyword search across one Space (or all Spaces when shard == "").
-func (idx *Index) SearchFTS(ctx context.Context, query, shard string, limit int) ([]SearchHit, error) {
-	if idx == nil || idx.db == nil {
-		return nil, nil
-	}
-	ftsQ := buildFTSQuery(query)
-	if ftsQ == "" {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	rdb, unlock := idx.db.ReadConn()
-	defer unlock()
-
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if strings.TrimSpace(shard) != "" {
-		rows, err = rdb.QueryContext(ctx,
-			`SELECT shard, seq, path, bm25(memory_docs_fts) AS r FROM memory_docs_fts WHERE memory_docs_fts MATCH ? AND shard = ? ORDER BY r ASC LIMIT ?`,
-			ftsQ, strings.TrimSpace(shard), limit)
-	} else {
-		rows, err = rdb.QueryContext(ctx,
-			`SELECT shard, seq, path, bm25(memory_docs_fts) AS r FROM memory_docs_fts WHERE memory_docs_fts MATCH ? ORDER BY r ASC LIMIT ?`,
-			ftsQ, limit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []SearchHit
-	for rows.Next() {
-		var h SearchHit
-		if scanErr := rows.Scan(&h.Shard, &h.Seq, &h.Path, &h.Rank); scanErr == nil {
-			out = append(out, h)
-		}
-	}
-	return out, rows.Err()
 }
 
 // SetSpaceState transitions a Space between active, paused, and archived.

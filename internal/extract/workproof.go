@@ -412,27 +412,3 @@ func FormatExecutedChain(researchSteps, filesModified, verificationRuns, discard
 	stages = append(stages, "Result sealed")
 	return strings.Join(stages, " -> ")
 }
-
-// ShouldAutoPromoteWork evaluates deterministic 3-Layer Flight-Recorder -> Library quality gates:
-//   - Hard Anti-Poisoning Block: if the latest verification run failed without a subsequent pass,
-//     the session is marked Layer 2 `discarded` and NEVER promoted to Layer 3!
-//   - Layer 3 `practical_verified` (strongest): modified >= 1 file + passing test, OR resolved a failing check (`fail -> pass`).
-//   - Layer 3 `source_backed`: >= 2 distinct research sources/files + substantive >= 40-char outcome summary.
-//   - Otherwise stays in Layer 1 (`FlightRecorder`) or Layer 2 (`WorkingSummary`).
-func ShouldAutoPromoteWork(
-	researchSteps []string,
-	filesModified []string,
-	verificationRuns []string,
-	outcomeSummary string,
-	toolCount int,
-	alreadyPromoted bool,
-) AutoPromoteDecision {
-	return ShouldAutoPromoteTrajectory(TrajectoryPromotionInput{
-		ResearchSteps:    researchSteps,
-		FilesModified:    filesModified,
-		VerificationRuns: verificationRuns,
-		OutcomeSummary:   outcomeSummary,
-		ToolCount:        toolCount,
-		AlreadyPromoted:  alreadyPromoted,
-	})
-}

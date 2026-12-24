@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -520,9 +519,6 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 			Vout    uint32               `json:"vout"`
 			BEEF    []byte               `json:"beef"`
 			Payload bstack.MarketPayload `json:"payload"`
-			// Legacy / test-mock compatibility fields:
-			BeefBase64 string `json:"beefBase64"`
-			BodyB64    string `json:"bodyB64"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -629,16 +625,6 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 		}
 		if len(out) == before && len(item.Payload.Body) > 0 {
 			tryPayload(item.Payload)
-		}
-		if len(out) == before && item.BeefBase64 != "" {
-			if beef, err := base64.StdEncoding.DecodeString(item.BeefBase64); err == nil {
-				extractFromBEEF(beef, -1)
-			}
-		}
-		if len(out) == before && item.BodyB64 != "" {
-			if body, err := base64.StdEncoding.DecodeString(item.BodyB64); err == nil {
-				tryPayload(bstack.MarketPayload{Kind: bstack.KindLawBookRelease, Body: body})
-			}
 		}
 	}
 	return out

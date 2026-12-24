@@ -441,13 +441,6 @@ func ensureTrailingLF(s string) string {
 	return s
 }
 
-func ensureTrailingLFBytes(b []byte) []byte {
-	if len(b) == 0 || b[len(b)-1] == '\n' {
-		return b
-	}
-	return append(append([]byte(nil), b...), '\n')
-}
-
 func sortArtifacts(a []renderedArtifact) {
 	sort.Slice(a, func(i, j int) bool { return a[i].relPath < a[j].relPath })
 }

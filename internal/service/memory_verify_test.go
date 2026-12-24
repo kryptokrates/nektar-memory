@@ -169,8 +169,8 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 
 	// 4. Faithfulness Tamper Check: a ZIP claiming an unedited file `internal/auth/backdoor.go` not in signed traces MUST fail!
 	tamperedZip := rewriteNoteInZipForTest(t, shared.ArchiveBytes, "internal/auth/token.go", "internal/auth/backdoor.go")
-	if fErr := VerifyProofArchiveFaithfulness(tamperedZip, nil); fErr == nil {
-		t.Fatalf("expected VerifyProofArchiveFaithfulness to reject unbacked file-edit claim")
+	if _, fErr := VerifyProofArchiveFaithfulnessDetailed(tamperedZip, nil, false); fErr == nil {
+		t.Fatalf("expected VerifyProofArchiveFaithfulnessDetailed to reject unbacked file-edit claim")
 	}
 
 	// 5. Workspace Memory Audit (`VerifyWorkspaceMemory`) detects fresh -> drifted after removing `ValidateToken`!

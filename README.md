@@ -11,7 +11,6 @@ No cloud database. No account. No wallet required.
 <p align="center">
   <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
   <a href="https://nektar.run/docs#brain"><strong>Memory Docs</strong></a> &middot;
-  <a href="integrations/hermes/README.md"><strong>Hermes Plugin</strong></a> &middot;
   <a href="https://github.com/kryptokrates/nektar"><strong>nektar (Full Bundle)</strong></a> &middot;
   <a href="https://github.com/kryptokrates/nektar-core"><strong>nektar-core</strong></a>
 </p>

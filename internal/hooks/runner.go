@@ -26,8 +26,6 @@ import (
 )
 
 const (
-	// DefaultPreHookTimeout guarantees pre-hooks fail open within < 150 ms so IDE/CLI latency stays invisible.
-	DefaultPreHookTimeout = 140 * time.Millisecond
 	// DefaultPostHookTimeout bounds post-tool trace capture and stop directive extraction.
 	DefaultPostHookTimeout = 1500 * time.Millisecond
 	// MaxInjectedContextBytes caps pre-hook context injection so agent prompts stay lean.
