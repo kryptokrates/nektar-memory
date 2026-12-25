@@ -68,14 +68,32 @@ func TestAdoptMemoryPacketOnlyAndRejectsReceiptAndLegacy(t *testing.T) {
 		t.Fatalf("unexpected adopt result: %+v", res)
 	}
 
-	// 4. Online freshness check returning SUPERSEDED MUST reject with ErrAdoptOutdated!
+	// 4. Online without configured/reachable Judge MUST fail closed with ErrAdoptFreshnessUnavailable!
+	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: pktPath, Space: "buyer/inbox-unavail", Offline: false}); !errors.Is(err, ErrAdoptFreshnessUnavailable) {
+		t.Fatalf("expected unconfigured online adopt to fail closed with ErrAdoptFreshnessUnavailable, got %v", err)
+	}
+
+	// 5. Online freshness check carries Bearer auth + cross-machine fields and rejects SUPERSEDED with ErrAdoptOutdated!
+	const bearerTok = "test-judge-bearer-991"
+	var gotAuth string
+	var gotPayload map[string]any
 	freshSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+		if gotAuth != "Bearer "+bearerTok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "SUPERSEDED", "summary": "replaced by newer fragment"})
 	}))
 	defer freshSrv.Close()
 	t.Setenv("NEKTAR_JUDGE_URL", freshSrv.URL)
+	t.Setenv("NEKTAR_HTTP_TOKEN", bearerTok)
 	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{Source: pktPath, Space: "buyer/inbox2", Offline: false}); !errors.Is(err, ErrAdoptOutdated) {
 		t.Fatalf("expected SUPERSEDED MemoryPacket rejected with ErrAdoptOutdated, got %v", err)
+	}
+	if gotPayload["oldLeafHex"] == "" {
+		t.Fatalf("expected freshness request to include oldLeafHex, got %+v", gotPayload)
 	}
 }

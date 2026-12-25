@@ -2,6 +2,7 @@ package doors
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"path/filepath"
@@ -89,8 +90,16 @@ func TestDoorsImportUnlockRevokeAndBlogsStream(t *testing.T) {
 	if st2.Epoch <= st1.Epoch || st2.RevocationSMTRoot == st1.RevocationSMTRoot {
 		t.Fatalf("expected epoch bump and revocation SMT root change: before=%+v after=%+v", st1, st2)
 	}
+	dBefore := st1.Doors["GITHUB_DOOR"]
+	dAfter := st2.Doors["GITHUB_DOOR"]
+	if dAfter.Version <= dBefore.Version || dAfter.ContentID == dBefore.ContentID || dAfter.Epoch != st2.Epoch {
+		t.Fatalf("expected RevokeDevice to rotate bsecret ciphertext & version: before=%+v after=%+v", dBefore, dAfter)
+	}
 	if _, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", laptopPub); err == nil {
 		t.Fatal("CRITICAL: revoked laptop still unlocked door!")
+	}
+	if ownerVal, _, err := mgr.UnlockDoor(ctx, "my-brain", "GITHUB_DOOR", ""); err != nil || string(ownerVal) != "super-secret-door-val" {
+		t.Fatalf("expected owner to unlock rotated epoch-%d door, got %q err=%v", st2.Epoch, string(ownerVal), err)
 	}
 
 	// 5. Append verbatim log/** into RFC 6962 blogs stream (`blb\x01` + `bla\x01`) and decode back!
@@ -109,6 +118,22 @@ func TestDoorsImportUnlockRevokeAndBlogsStream(t *testing.T) {
 	decoded, err := bstack.DecodeBlogsBatch(rawCBOR)
 	if err != nil || decoded.Seq != 2 || hex.EncodeToString(decoded.Prev[:]) != rec1.Commitment {
 		t.Fatalf("DecodeBlogsBatch hash-chain check failed: decoded=%+v err=%v", decoded, err)
+	}
+	rawAnc1, err := base64.StdEncoding.DecodeString(rec1.AnchorCBORB64)
+	if err != nil || len(rawAnc1) == 0 {
+		t.Fatalf("expected persisted AnchorCBORB64 on rec1, got %q err=%v", rec1.AnchorCBORB64, err)
+	}
+	anc1, err := bstack.DecodeBlogsAnchor(rawAnc1)
+	if err != nil || anc1.Interval != 1 || anc1.Prev != ([32]byte{}) {
+		t.Fatalf("DecodeBlogsAnchor #1 failed: anc1=%+v err=%v", anc1, err)
+	}
+	rawAnc2, err := base64.StdEncoding.DecodeString(rec2.AnchorCBORB64)
+	if err != nil || len(rawAnc2) == 0 {
+		t.Fatalf("expected persisted AnchorCBORB64 on rec2, got %q err=%v", rec2.AnchorCBORB64, err)
+	}
+	anc2, err := bstack.DecodeBlogsAnchor(rawAnc2)
+	if err != nil || anc2.Interval != 2 || anc2.Prev != sha256.Sum256(rawAnc1) {
+		t.Fatalf("DecodeBlogsAnchor #2 hash-chain failed: anc2=%+v err=%v", anc2, err)
 	}
 }
 

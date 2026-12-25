@@ -21,10 +21,10 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/store"
-	"github.com/kryptokrates/nektar-memory/internal/memindex"
-
 	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-core/sysutil"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
 const (
@@ -48,6 +48,7 @@ type DoorEntry struct {
 	Vault          string   `json:"vault"`
 	URI            string   `json:"uri"`
 	Version        uint64   `json:"version"`
+	Epoch          uint64   `json:"epoch,omitempty"`
 	ContentID      string   `json:"contentId"`
 	Door           string   `json:"door,omitempty"`
 	Kind           string   `json:"kind,omitempty"`
@@ -372,10 +373,14 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 	sort.Strings(keys)
 
 	now := time.Now().Unix()
+	effEpoch := max(st.Epoch, uint64(1))
 	imported := make([]DoorEntry, 0, len(keys))
 	for _, k := range keys {
 		val := entries[k]
-		rec, sErr := bstack.PutBsecretVaultSecret(ctx, m.db, w, orgPub, st.Vault, k, val)
+		rec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
+			KV: m.db, OwnerWallet: w, OrgPub: orgPub,
+			VaultName: st.Vault, SecretName: k, Epoch: effEpoch, Value: val,
+		})
 		core.ZeroBytes(val)
 		if sErr != nil {
 			return nil, fmt.Errorf("doors: seal %q into bsecret://%s/%s: %w", k, st.Vault, k, sErr)
@@ -386,6 +391,7 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 			Vault:     st.Vault,
 			URI:       fmt.Sprintf("bsecret://%s/%s", st.Vault, k),
 			Version:   rec.Version,
+			Epoch:     effEpoch,
 			ContentID: hex.EncodeToString(cid[:]),
 			Kind:      "token",
 			GrantMode: "standing",
@@ -456,6 +462,9 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	rec.Epoch = st.Epoch
 	rec.UpdatedAt = time.Now().Unix()
 	st.Devices[pub] = rec
+	if err := m.rotateHallDoorsToEpochLocked(context.Background(), st); err != nil {
+		return nil, err
+	}
 	if err := m.saveHall(st); err != nil {
 		return nil, err
 	}
@@ -469,10 +478,50 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	return st, nil
 }
 
+func (m *Manager) rotateHallDoorsToEpochLocked(ctx context.Context, st *HallState) error {
+	if m == nil || m.db == nil || m.port == nil || st == nil || len(st.Doors) == 0 {
+		return nil
+	}
+	w := m.port.WalletInterface()
+	orgPub, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex())))
+	if w == nil || err != nil || len(orgPub) != 33 {
+		return errors.New("doors: owner BRC-100 wallet required to rotate door ciphertext on device revocation")
+	}
+	names := make([]string, 0, len(st.Doors))
+	for k := range st.Doors {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	hc := sysutil.SafeHTTPClientForNetwork("", 5*time.Second)
+	now := time.Now().Unix()
+	for _, k := range names {
+		de := st.Doors[k]
+		plain, uErr := bstack.ResolveBsecretURIAtEpoch(ctx, m.db, w, hc, de.URI, 0)
+		if uErr != nil {
+			return fmt.Errorf("doors: unseal %q for epoch %d rotation: %w", k, st.Epoch, uErr)
+		}
+		newRec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
+			KV: m.db, OwnerWallet: w, OrgPub: orgPub,
+			VaultName: st.Vault, SecretName: k, Epoch: st.Epoch, Value: plain,
+		})
+		core.ZeroBytes(plain)
+		if sErr != nil {
+			return fmt.Errorf("doors: re-seal %q at epoch %d: %w", k, st.Epoch, sErr)
+		}
+		cid, _ := newRec.ContentID()
+		de.Version = newRec.Version
+		de.Epoch = st.Epoch
+		de.ContentID = hex.EncodeToString(cid[:])
+		de.UpdatedAt = now
+		st.Doors[k] = de
+	}
+	return nil
+}
+
 // UnlockDoor resolves a bsecret:// door strictly in RAM after verifying callerPubHex is an active,
 // non-revoked member of the personal borg doors hall.
 func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex string) ([]byte, *DoorEntry, error) {
-	de, _, _, err := m.VerifyMemberAndLookup(vault, doorName, callerPubHex)
+	de, st, _, err := m.VerifyMemberAndLookup(vault, doorName, callerPubHex)
 	if err != nil {
 		_ = memindex.RecordVaultAuditDB(ctx, m.db, memindex.VaultAuditEntry{
 			Event:   "door_unlock",
@@ -483,7 +532,12 @@ func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex 
 		})
 		return nil, nil, err
 	}
-	val, err := bstack.ResolveBsecretURI(ctx, m.db, m.port.WalletInterface(), nil, de.URI)
+	minEpoch := uint64(1)
+	if st != nil && st.Epoch > 1 {
+		minEpoch = st.Epoch
+	}
+	hc := sysutil.SafeHTTPClientForNetwork("", 5*time.Second)
+	val, err := bstack.ResolveBsecretURIAtEpoch(ctx, m.db, m.port.WalletInterface(), hc, de.URI, minEpoch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -527,8 +581,12 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()
 	st := m.loadHall(in.Vault)
+	effEpoch := max(st.Epoch, uint64(1))
 	valCopy := append([]byte(nil), in.Value...)
-	rec, sErr := bstack.PutBsecretVaultSecret(ctx, m.db, w, orgPub, st.Vault, name, valCopy)
+	rec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
+		KV: m.db, OwnerWallet: w, OrgPub: orgPub,
+		VaultName: st.Vault, SecretName: name, Epoch: effEpoch, Value: valCopy,
+	})
 	core.ZeroBytes(valCopy)
 	if sErr != nil {
 		return nil, fmt.Errorf("doors: seal %q into bsecret://%s/%s: %w", name, st.Vault, name, sErr)
@@ -552,6 +610,7 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 		Vault:       st.Vault,
 		URI:         fmt.Sprintf("bsecret://%s/%s", st.Vault, name),
 		Version:     rec.Version,
+		Epoch:       effEpoch,
 		ContentID:   hex.EncodeToString(cid[:]),
 		Door:        strings.TrimSpace(in.Door),
 		Kind:        kind,

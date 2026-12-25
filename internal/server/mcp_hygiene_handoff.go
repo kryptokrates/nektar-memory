@@ -114,7 +114,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, dryRun?), `adopt` (cardSource, space?, branch?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
+		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -137,18 +137,21 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 	switch act {
 	case "share", "share_preview":
 		return app.Share(ctx, service.ShareRequest{
-			Space:     sp,
-			Branch:    args.Branch,
-			SessionID: args.SessionID,
-			Seq:       args.Seq,
-			Text:      firstNonEmptyMCP(args.Text, args.Message),
-			DryRun:    args.DryRun || act == "share_preview",
+			Space:             sp,
+			Branch:            args.Branch,
+			SessionID:         args.SessionID,
+			Seq:               args.Seq,
+			Text:              firstNonEmptyMCP(args.Text, args.Message),
+			DryRun:            args.DryRun || act == "share_preview",
+			RecipientPubHex:   strings.TrimSpace(firstNonEmptyMCP(args.RecipientPubHex, args.To)),
+			PaymentCommitment: strings.TrimSpace(args.PaymentCommitment),
 		})
 	case "adopt":
 		return app.AdoptMemoryPacket(ctx, service.AdoptRequest{
-			Source: args.CardSource,
-			Space:  sp,
-			Branch: args.Branch,
+			Source:  args.CardSource,
+			Space:   sp,
+			Branch:  args.Branch,
+			Offline: args.Offline,
 		})
 	case "boot_packet":
 		return app.BuildSessionBootPacket(ctx, sp, 1800)
@@ -466,7 +469,10 @@ func compactHandoffToolSchema() map[string]any {
 			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
 			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
 			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},
-			"cardSource":           map[string]any{"type": "string", "description": "MemoryPacket file path or URL (for adopt)"},
+			"cardSource":        map[string]any{"type": "string", "description": "MemoryPacket file path (for adopt)"},
+			"recipientPubHex":   map[string]any{"type": "string", "description": "Optional recipient compressed 66-hex BRC-100 pubkey for signed TransferHop (for share)"},
+			"paymentCommitment": map[string]any{"type": "string", "description": "Optional sha256:<64-hex> blinded payment commitment for signed TransferHop (for share)"},
+			"offline":           map[string]any{"type": "boolean", "description": "Skip online Overlay/SPV freshness check and import into quarantine (for adopt)"},
 			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
 			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Rules (defaults to space, for promote_to_judge)"},
 			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},

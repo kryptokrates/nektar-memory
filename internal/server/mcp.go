@@ -364,6 +364,9 @@ type brainActionArgs struct {
 	Format               string            `json:"format,omitempty"`
 	AtCommit             string            `json:"atCommit,omitempty"`
 	CardSource           string            `json:"cardSource,omitempty"`
+	RecipientPubHex      string            `json:"recipientPubHex,omitempty"`
+	PaymentCommitment    string            `json:"paymentCommitment,omitempty"`
+	Offline              bool              `json:"offline,omitempty"`
 	ExpectedIssuerPubHex string            `json:"expectedIssuerPubHex,omitempty"`
 	SessionID            string            `json:"sessionId,omitempty"`
 	CaptureID            string            `json:"captureId,omitempty"`

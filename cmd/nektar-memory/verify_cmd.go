@@ -115,7 +115,7 @@ func runVerifyTargetCLI(ctx context.Context, g globalFlags, target string) error
 func verifyLoadedFileBytes(ctx context.Context, app *service.App, target string, raw []byte) (*service.VerifyResult, error) {
 	switch strings.ToLower(filepath.Ext(target)) {
 	case ".json":
-		return app.VerifyArchiveBytes(ctx, raw)
+		return app.VerifyJSONBytes(ctx, raw)
 	case ".md", ".markdown":
 		return app.VerifyMarkdownFile(ctx, raw)
 	default:

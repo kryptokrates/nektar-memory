@@ -3,19 +3,21 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/receipt"
+
+	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 )
 
 var (
@@ -30,6 +32,9 @@ var (
 
 	// ErrAdoptOutdated rejects incoming MemoryPackets whose origin fragments were superseded, contradicted, forgotten, or forked.
 	ErrAdoptOutdated = errors.New("adopt: incoming MemoryPacket is outdated (superseded, contradicted, forgotten, or forked)")
+
+	// ErrAdoptFreshnessUnavailable fails closed when online freshness verification cannot reach nektar Rules (:18420).
+	ErrAdoptFreshnessUnavailable = errors.New("adopt: online freshness check unavailable — start 'nektar up' or pass --offline to import unchecked into quarantine")
 )
 
 // AdoptRequest configures verified import of a canonical MemoryPacket ("nektar-memory-packet").
@@ -164,7 +169,7 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 	if branch == "" {
 		branch = "main"
 	}
-	freshStatus, freshWarn, fErr := checkPacketFreshness(ctx, pkt, req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1")
+	freshStatus, freshWarn, fErr := a.checkPacketFreshness(ctx, pkt, req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1")
 	if fErr != nil {
 		return nil, fErr
 	}
@@ -191,39 +196,42 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 	return res, nil
 }
 
-func checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offline bool) (status, warning string, err error) {
+func (a *App) checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offline bool) (status, warning string, err error) {
 	if offline {
 		return "UNCHECKED_OFFLINE", "Freshness check skipped (--offline); verify online before relying on this packet.", nil
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("NEKTAR_JUDGE_URL")), "/")
-	if baseURL == "" {
-		baseURL = "http://127.0.0.1:18420"
+	jc := a.resolveJudgeOrEnv()
+	if jc == nil {
+		return "", "", ErrAdoptFreshnessUnavailable
 	}
-	hc := &http.Client{Timeout: 3 * time.Second}
 	checked := false
 	for _, orig := range pkt.Origins {
 		leaf := strings.ToLower(strings.TrimSpace(orig.OriginLeaf))
 		if len(leaf) != 64 {
 			continue
 		}
-		body, _ := json.Marshal(map[string]any{"shard": orig.OriginShard, "oldLeafHex": leaf})
-		req, rErr := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/freshness/check", bytes.NewReader(body)) //nolint:gosec // configured local Judge daemon URL
-		if rErr != nil {
-			continue
+		shardTag := strings.ToLower(strings.TrimSpace(orig.OriginShardTag))
+		if shardTag == "" && orig.OriginBatchN == 0 && len(strings.TrimSpace(orig.OriginAnchorTxID)) == 64 {
+			if rawTx, dErr := hex.DecodeString(strings.TrimSpace(orig.OriginAnchorTxID)); dErr == nil && len(rawTx) == 32 {
+				shardTag = core.ComputeAnchorShardTag(rawTx)
+			}
 		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, doErr := hc.Do(req) //nolint:gosec // configured local Judge daemon URL
-		if doErr != nil {
-			continue
+		fallbackShard := ""
+		if shardTag == "" && strings.TrimSpace(orig.OriginAnchorTxID) == "" {
+			fallbackShard = orig.OriginShard
 		}
-		var v struct {
-			Status  string `json:"status"`
-			Summary string `json:"summary"`
+		v, cErr := jc.CheckFreshness(ctx, judgebridge.FreshnessCheckRequest{
+			Shard:      fallbackShard,
+			ShardTag:   shardTag,
+			OldBatchN:  orig.OriginBatchN,
+			OldLeafHex: leaf,
+			AnchorTxID: strings.TrimSpace(orig.OriginAnchorTxID),
+		})
+		if cErr != nil {
+			return "", "", fmt.Errorf("%w: %w", ErrAdoptFreshnessUnavailable, cErr)
 		}
-		decErr := json.NewDecoder(resp.Body).Decode(&v)
-		_ = resp.Body.Close()
-		if decErr != nil || resp.StatusCode != http.StatusOK || v.Status == "" {
-			continue
+		if v == nil || strings.TrimSpace(v.Status) == "" {
+			return "", "", ErrAdoptFreshnessUnavailable
 		}
 		checked = true
 		switch v.Status {
@@ -234,7 +242,7 @@ func checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offlin
 		}
 	}
 	if !checked {
-		return "UNCHECKED_NO_DAEMON", "Local Rules freshness endpoint unreachable; re-run online when :18420 is up.", nil
+		return "", "", ErrAdoptFreshnessUnavailable
 	}
 	return status, "", nil
 }

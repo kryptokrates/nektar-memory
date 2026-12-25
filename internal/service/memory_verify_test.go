@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,5 +185,33 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 	ftsLeak, err := app.Recall(ctx, RecallOptions{Space: "imported-ops", Query: secretLiteral})
 	if err != nil || len(ftsLeak) != 0 {
 		t.Fatalf("expected zero FTS5/Working Memory hits for siphoned secret, got %+v (err=%v)", ftsLeak, err)
+	}
+
+	// 3. Forged TraceRoot or invalid step IOSHA256 on a promoted capsule MUST fail VerifyWorkspaceMemory!
+	if err := app.Index.MarkSessionPromoted(ctx, sid, promo.Seq, promo.ReceiptToken, strings.Repeat("f", 64), "practical_verified"); err != nil {
+		t.Fatalf("MarkSessionPromoted: %v", err)
+	}
+	wsForged, err := app.VerifyWorkspaceMemory(ctx, repoDir, space)
+	if err != nil || wsForged.OK || wsForged.TrajectoryOK || wsForged.Verdict != "red" {
+		t.Fatalf("expected forged TraceRoot to fail trajectory verification fail-closed, got %+v (err=%v)", wsForged, err)
+	}
+
+	// 4. VerifyJSONBytes delegates standalone `.receipt.json` AuditBundle payloads to Judge POST /v1/verify/bundle!
+	var gotBundleCall bool
+	judgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/verify/bundle" {
+			gotBundleCall = true
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "verdict": "PROVEN"})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer judgeSrv.Close()
+	t.Setenv("NEKTAR_JUDGE_URL", judgeSrv.URL)
+	rcptJSON := []byte(`{"receiptToken":"nektarr1.demo","receipt":{"verdict":"PROVEN"},"truthNote":"selective disclosure"}`)
+	vBundleRes, err := app.VerifyJSONBytes(ctx, rcptJSON)
+	if err != nil || vBundleRes == nil || !vBundleRes.OK || !gotBundleCall || vBundleRes.Verdict != "PROVEN" {
+		t.Fatalf("expected VerifyJSONBytes to delegate standalone AuditBundle to Judge /v1/verify/bundle: got=%+v called=%v err=%v", vBundleRes, gotBundleCall, err)
 	}
 }

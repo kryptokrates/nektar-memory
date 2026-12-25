@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -321,6 +322,59 @@ func (a *App) recordWorkspaceItemFreshness(ctx context.Context, checkCWD string,
 	}
 }
 
+func isValidNonZeroHexDigest(raw string, minHexLen, maxHexLen int) bool {
+	s := strings.TrimSpace(raw)
+	if len(s) < minHexLen || len(s) > maxHexLen || len(s)%2 != 0 {
+		return false
+	}
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) == 0 {
+		return false
+	}
+	for _, v := range b {
+		if v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) collectKnownSpaceTraceHashes(space string) map[string]bool {
+	known := make(map[string]bool)
+	if a == nil || a.DB == nil {
+		return known
+	}
+	if frags, err := a.DB.ListFragments(space); err == nil {
+		for _, f := range frags {
+			if th := strings.ToLower(strings.TrimSpace(f.TransitionHash)); len(th) == 64 {
+				known[th] = true
+			}
+		}
+	}
+	if trs, err := a.DB.ListAllTransitions(space); err == nil {
+		for _, tr := range trs {
+			if th := strings.ToLower(strings.TrimSpace(tr.Hash)); len(th) == 64 {
+				known[th] = true
+			}
+		}
+	}
+	return known
+}
+
+func validateCapsuleTraceRoot(c memindex.SessionCapsule, hasDB bool, knownTraces map[string]bool) string {
+	tr := strings.ToLower(strings.TrimSpace(c.TraceRoot))
+	if tr == "" {
+		return ""
+	}
+	if !isValidNonZeroHexDigest(tr, 64, 64) {
+		return fmt.Sprintf("session %s (#%d): malformed traceRoot %q", c.SessionID, c.PromotedSeq, c.TraceRoot)
+	}
+	if hasDB && !knownTraces[tr] {
+		return fmt.Sprintf("session %s (#%d): traceRoot %s not found in Space transition chain", c.SessionID, c.PromotedSeq, tr[:16])
+	}
+	return ""
+}
+
 func (a *App) auditPromotedCapsuleTrajectories(ctx context.Context, space string) []string {
 	if a.Index == nil {
 		return nil
@@ -328,6 +382,10 @@ func (a *App) auditPromotedCapsuleTrajectories(ctx context.Context, space string
 	caps, err := a.Index.SearchSessions(ctx, "", space, 200)
 	if err != nil {
 		return nil
+	}
+	var knownTraces map[string]bool
+	if a.DB != nil {
+		knownTraces = a.collectKnownSpaceTraceHashes(space)
 	}
 	var bad []string
 	for _, c := range caps {
@@ -337,6 +395,16 @@ func (a *App) auditPromotedCapsuleTrajectories(ctx context.Context, space string
 		if c.LastEditStep > 0 && c.LastVerifyPassStep <= c.LastEditStep {
 			bad = append(bad, fmt.Sprintf("session %s (#%d): file edited at step %d after last passing test at step %d",
 				c.SessionID, c.PromotedSeq, c.LastEditStep, c.LastVerifyPassStep))
+		}
+		for i, st := range c.Trajectory {
+			if !isValidNonZeroHexDigest(st.IOSHA256, 16, 64) {
+				bad = append(bad, fmt.Sprintf("session %s (#%d): step %d (%s) has missing or invalid ioSha256 digest",
+					c.SessionID, c.PromotedSeq, i+1, st.Kind))
+				break
+			}
+		}
+		if msg := validateCapsuleTraceRoot(c, a.DB != nil, knownTraces); msg != "" {
+			bad = append(bad, msg)
 		}
 	}
 	return bad

@@ -511,10 +511,16 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 		})
 	}
 	extractFromBEEF := func(beef []byte, outIdx int) {
-		_, tx, err := bstack.ParseCarrierBEEF(beef)
-		if err != nil || tx == nil {
+		parsedBeef, tx, err := bstack.ParseCarrierBEEF(beef)
+		if err != nil || parsedBeef == nil || tx == nil {
 			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: parse carrier BEEF: %v\n", err)
 			return
+		}
+		if tx.MerklePath != nil {
+			if _, mErr := tx.MerklePath.ComputeRoot(tx.TxID()); mErr != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: invalid BEEF MerklePath (BUMP): %v\n", mErr)
+				return
+			}
 		}
 		if c, cErr := carrier.Decode(tx, bstack.ClassifyNkt1); cErr == nil && c != nil {
 			if p, pErr := bstack.DecodePayload(c.Payload); pErr == nil {

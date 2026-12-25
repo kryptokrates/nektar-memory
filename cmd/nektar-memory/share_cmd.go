@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -10,17 +13,19 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"github.com/kryptokrates/nektar-core/memrepo"
+
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
 // cmdProof previews the Shared vs. Private boundary and exports the latest verified work session
-// as a signed offline `.zip` bundle (verified in the local Nektar app or `nektar verify`).
+// as a signed offline MemoryPacket `.json` file (verified in the local Nektar app or `nektar verify`).
 func cmdProof(args []string) error {
 	for _, a := range args {
 		if a == "-h" || a == "--help" || a == "help" {
-			fmt.Println(`Usage: nektar proof [-out bundle.zip] [-preview]
+			fmt.Println(`Usage: nektar proof [-out packet.json] [-preview] [-to <recipientPubHex>] [-payment-commitment <sha256:...>]
 
-Preview Shared vs. Private boundaries and export a signed offline .zip proof bundle (verify in the local Nektar app or with 'nektar verify').`)
+Preview Shared vs. Private boundaries and export a signed MemoryPacket (.json) (verify in the local Nektar app or with 'nektar verify').`)
 			return nil
 		}
 	}
@@ -30,6 +35,7 @@ Preview Shared vs. Private boundaries and export a signed offline .zip proof bun
 func cmdShare(args []string) error {
 	var g globalFlags
 	var space, branch, sessionID, title, text, outFile, portalURL string
+	var recipientPubHex, paymentCommitment, paymentTxID string
 	var seq int64
 	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, openCard, copyMD, noFile, asJSON bool
 
@@ -41,8 +47,11 @@ func cmdShare(args []string) error {
 	fs.Int64Var(&seq, "seq", 0, "Specific note #seq to share")
 	fs.StringVar(&title, "title", "", "Optional Proof Card title override")
 	fs.StringVar(&text, "text", "", "Optional Markdown text to preview and share")
-	fs.StringVar(&outFile, "out", "", "Output path for signed offline proof archive (.zip)")
+	fs.StringVar(&outFile, "out", "", "Output path for signed MemoryPacket (.json)")
 	fs.StringVar(&portalURL, "portal", "", "Optional custom self-hosted verify portal URL")
+	fs.StringVar(&recipientPubHex, "to", "", "Optional recipient compressed 66-hex BRC-100 pubkey for signed TransferHop provenance")
+	fs.StringVar(&paymentCommitment, "payment-commitment", "", "Optional precomputed sha256:<64-hex> blinded payment commitment for TransferHop")
+	fs.StringVar(&paymentTxID, "payment-txid", "", "Optional 64-hex BSV payment txid (automatically blinded with a 32-byte random salt so raw txid never leaks)")
 	fs.BoolVar(&previewOnly, "preview", false, "Preview 'Shared vs. Private' without writing a file")
 	fs.BoolVar(&previewOnly, "dry-run", false, "Alias for -preview")
 	fs.BoolVar(&openCard, "open", false, "Deprecated no-op (proofs are now verified in the local Nektar app)")
@@ -68,6 +77,22 @@ func cmdShare(args []string) error {
 		}
 	}
 
+	effCommitment := strings.TrimSpace(paymentCommitment)
+	if rawTx := strings.TrimSpace(paymentTxID); rawTx != "" {
+		if effCommitment != "" {
+			return errors.New("share: pass at most one of -payment-commitment or -payment-txid")
+		}
+		rawBytes, dErr := hex.DecodeString(rawTx)
+		if dErr != nil || len(rawBytes) != 32 {
+			return errors.New("share: -payment-txid must be a 64-hex BSV transaction ID")
+		}
+		var salt [32]byte
+		if _, rErr := rand.Read(salt[:]); rErr != nil {
+			return fmt.Errorf("share: generate payment commitment salt: %w", rErr)
+		}
+		effCommitment = memrepo.EncodePaymentCommitment(rawTx, salt[:])
+	}
+
 	cwd, _ := os.Getwd()
 	ctx := context.Background()
 	app, err := openApp(ctx, g)
@@ -77,19 +102,21 @@ func cmdShare(args []string) error {
 	defer func() { _ = app.Close() }()
 
 	res, err := app.Share(ctx, service.ShareRequest{
-		Space:           space,
-		Branch:          branch,
-		SessionID:       sessionID,
-		Seq:             seq,
-		Title:           title,
-		Text:            text,
-		CWD:             cwd,
-		DryRun:          previewOnly,
-		HarvestSecrets:  harvestSecrets,
-		WholeSpace:      wholeSpace,
-		AllowDraft:      allowDraft,
-		AutoAnchor:      anchor,
-		VerifyPortalURL: portalURL,
+		Space:             space,
+		Branch:            branch,
+		SessionID:         sessionID,
+		Seq:               seq,
+		Title:             title,
+		Text:              text,
+		CWD:               cwd,
+		DryRun:            previewOnly,
+		HarvestSecrets:    harvestSecrets,
+		WholeSpace:        wholeSpace,
+		AllowDraft:        allowDraft,
+		AutoAnchor:        anchor,
+		VerifyPortalURL:   portalURL,
+		RecipientPubHex:   strings.TrimSpace(recipientPubHex),
+		PaymentCommitment: effCommitment,
 	})
 	if err != nil {
 		return err
@@ -143,7 +170,7 @@ func printHumanSharePreview(res *service.ShareResult, writtenFile string, opened
 	fmt.Println()
 
 	if res.DryRun {
-		fmt.Println("  Run without -preview and pass -out bundle.zip to write the signed proof bundle (verify in the local Nektar app or with `nektar verify`).")
+		fmt.Println("  Run without -preview and pass -out packet.json to write the signed MemoryPacket (verify in the local Nektar app or with `nektar verify`).")
 		return
 	}
 	if writtenFile != "" {

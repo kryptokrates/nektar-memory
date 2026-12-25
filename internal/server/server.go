@@ -536,7 +536,7 @@ func (s *Server) handleVerifyArchive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.App.VerifyArchiveBytes(r.Context(), raw)
+	res, err := s.App.VerifyJSONBytes(r.Context(), raw)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

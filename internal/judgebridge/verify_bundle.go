@@ -54,3 +54,30 @@ func (c *Client) VerifyAuditBundle(
 	}
 	return &out, nil
 }
+
+// FreshnessCheckRequest queries nektar Rules' POST /v1/freshness/check for SPV/Overlay anchor freshness.
+type FreshnessCheckRequest struct {
+	Shard      string `json:"shard,omitempty"`
+	ShardTag   string `json:"shardTag,omitempty"`
+	OldBatchN  int64  `json:"oldBatchN"`
+	OldLeafHex string `json:"oldLeafHex"`
+	AnchorTxID string `json:"anchorTxid,omitempty"`
+}
+
+// FreshnessCheckResult captures the verdict returned by POST /v1/freshness/check.
+type FreshnessCheckResult struct {
+	Status  string `json:"status"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// CheckFreshness queries nektar Rules (:18420) POST /v1/freshness/check over the authenticated Judge client.
+func (c *Client) CheckFreshness(ctx context.Context, req FreshnessCheckRequest) (*FreshnessCheckResult, error) {
+	if c == nil || !c.Configured() {
+		return nil, errors.New("judgebridge: nektar Rules (:18420) freshness verifier is not configured")
+	}
+	var out FreshnessCheckResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/freshness/check", req, &out); err != nil {
+		return nil, fmt.Errorf("judgebridge: POST /v1/freshness/check failed: %w", err)
+	}
+	return &out, nil
+}

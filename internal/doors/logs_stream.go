@@ -23,23 +23,24 @@ const BlogsLogShard = "__access__"
 // BlogsStreamRecord tracks an appended RFC 6962 `blogs` batch (`blb\x01`) and interval anchor (`bla\x01`)
 // for verbatim owner log files (`log/**`) committed as Locked Vault fragments.
 type BlogsStreamRecord struct {
-	Stream       string `json:"stream"`
-	Seq          uint64 `json:"seq"`
-	Path         string `json:"path"`
-	LineCount    uint64 `json:"lineCount"`
-	Commitment   string `json:"commitment"`
-	IntervalRoot string `json:"intervalRoot"`
-	TimestampMS  uint64 `json:"timestampMs"`
-	BatchCBORB64 string `json:"batchCborB64,omitempty"`
+	Stream        string `json:"stream"`
+	Seq           uint64 `json:"seq"`
+	Path          string `json:"path"`
+	LineCount     uint64 `json:"lineCount"`
+	Commitment    string `json:"commitment"`
+	IntervalRoot  string `json:"intervalRoot"`
+	TimestampMS   uint64 `json:"timestampMs"`
+	BatchCBORB64  string `json:"batchCborB64,omitempty"`
+	AnchorCBORB64 string `json:"anchorCborB64,omitempty"`
 }
 
-func replayStreamCommitments(db *store.DB, streamName string) (lastSeq uint64, lastCommit string, commitments []string) {
+func replayStreamCommitments(db *store.DB, streamName string) (lastSeq uint64, lastCommit string, lastAnchorPrev [32]byte, commitments []string) {
 	if db == nil {
-		return 0, "", nil
+		return 0, "", [32]byte{}, nil
 	}
 	frags, err := db.ListFragments(BlogsLogShard)
 	if err != nil {
-		return 0, "", nil
+		return 0, "", [32]byte{}, nil
 	}
 	for _, f := range frags {
 		if f.Forgotten || f.Class != "blogs-batch" || len(f.Data) == 0 {
@@ -56,9 +57,14 @@ func replayStreamCommitments(db *store.DB, streamName string) (lastSeq uint64, l
 		}
 		lastSeq = rec.Seq
 		lastCommit = rec.Commitment
+		if rawAnc, aErr := base64.StdEncoding.DecodeString(rec.AnchorCBORB64); aErr == nil && len(rawAnc) > 0 {
+			lastAnchorPrev = sha256.Sum256(rawAnc)
+		} else {
+			lastAnchorPrev = sha256.Sum256([]byte(rec.Commitment))
+		}
 		commitments = append(commitments, rec.Commitment)
 	}
-	return lastSeq, lastCommit, commitments
+	return lastSeq, lastCommit, lastAnchorPrev, commitments
 }
 
 func computeBlogsIntervalRoot(commitments []string) ([][32]byte, [32]byte, string) {
@@ -86,7 +92,7 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 		return nil, errors.New("doors: invalid producer identity pubkey")
 	}
 	streamName := bstack.NormalizeBlogsStream("nektar_" + space)
-	lastSeq, lastCommit, commitments := replayStreamCommitments(db, streamName)
+	lastSeq, lastCommit, lastAnchorPrev, commitments := replayStreamCommitments(db, streamName)
 
 	norm := strings.ReplaceAll(string(content), "\r\n", "\n")
 	if norm == "" {
@@ -121,22 +127,29 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 	commitments = append(commitments, commitHex)
 	commits32, root, rootHex := computeBlogsIntervalRoot(commitments)
 
+	var anchorPrev [32]byte
+	if nextSeq > 1 {
+		anchorPrev = lastAnchorPrev
+	}
 	anchor := &bstack.BlogsAnchor{
-		Producer: pubBytes, Stream: streamName, Interval: 1, First: 1,
+		Producer: pubBytes, Stream: streamName, Interval: nextSeq, Prev: anchorPrev, First: 1,
 		Count: uint64(len(commits32)), Root: root, Timestamp: nowMS,
 	}
-	if _, err := anchor.Encode(); err != nil {
+	anchorBytes, err := anchor.Encode()
+	if err != nil {
 		return nil, fmt.Errorf("doors: encode blogs anchor: %w", err)
 	}
-	// Seal raw CBOR batch (contains verbatim owner log lines) at rest in Ciphertext;
+	anchorB64 := base64.StdEncoding.EncodeToString(anchorBytes)
+	// Seal raw CBOR batch (contains verbatim owner log lines) at rest in Ciphertext under a per-batch context;
 	// keep only secret-free metadata in Data so plaintext logs never land in fragments.data.
-	ciphertext, err := port.EncryptAtRest(context.Background(), "blogs:"+streamName, cborBytes)
+	ciphertext, err := port.EncryptAtRest(context.Background(), fmt.Sprintf("blogs:%s:%d", streamName, nextSeq), cborBytes)
 	if err != nil {
 		return nil, fmt.Errorf("doors: seal blogs batch: %w", err)
 	}
 	metaRec := BlogsStreamRecord{
 		Stream: streamName, Seq: nextSeq, Path: relPath, LineCount: lineCount,
 		Commitment: commitHex, IntervalRoot: rootHex, TimestampMS: nowMS,
+		AnchorCBORB64: anchorB64,
 	}
 	metaRaw, err := json.Marshal(&metaRec)
 	if err != nil {
@@ -145,7 +158,8 @@ func AppendOwnerLogStream(db *store.DB, port *chain.Port, space, relPath string,
 	rec := &BlogsStreamRecord{
 		Stream: streamName, Seq: nextSeq, Path: relPath, LineCount: lineCount,
 		Commitment: commitHex, IntervalRoot: rootHex, TimestampMS: nowMS,
-		BatchCBORB64: base64.StdEncoding.EncodeToString(cborBytes),
+		BatchCBORB64:  base64.StdEncoding.EncodeToString(cborBytes),
+		AnchorCBORB64: anchorB64,
 	}
 	nowUnix := time.Now().Unix()
 	signPubHex, pkErr := port.SigningPubKeyHex(context.Background())
@@ -182,11 +196,11 @@ type BlogsStreamSummary struct {
 	IntervalRoot string `json:"intervalRoot,omitempty"`
 }
 
-// GetOwnerLogStreamSummary replays secret-free metadata for a space's RFC 6962 `blogs` stream from __logs__.
+// GetOwnerLogStreamSummary replays secret-free metadata for a space's RFC 6962 `blogs` stream from __access__.
 func GetOwnerLogStreamSummary(db *store.DB, space string) *BlogsStreamSummary {
 	streamName := bstack.NormalizeBlogsStream("nektar_" + space)
 	out := &BlogsStreamSummary{Stream: streamName}
-	lastSeq, lastCommit, commitments := replayStreamCommitments(db, streamName)
+	lastSeq, lastCommit, _, commitments := replayStreamCommitments(db, streamName)
 	out.BatchCount = lastSeq
 	out.LastCommit = lastCommit
 	if len(commitments) > 0 {
