@@ -224,7 +224,7 @@ func renderDemoOutput(sum Summary, asJSON bool) error {
 	fmt.Printf("1. Flight Recorder -> Library (Agent A investigates & fixes webhook duplicate charges):\n")
 	fmt.Printf("   • %d tool steps captured automatically (%d dead-end marked 'discarded', never confused with the fix)\n", sum.AgentASteps, len(sum.DiscardedDeadEnds))
 	fmt.Printf("   • Quality gate passed (%s) -> auto-promoted to Library #%d on Stop (zero manual 'please save'!)\n", sum.QualityTier, sum.AutoPromotedSeq)
-	fmt.Printf("   • Receipt: %s\n\n", sum.ReceiptToken)
+	fmt.Printf("   • Proof:   %s\n\n", sum.ReceiptToken)
 
 	fmt.Printf("2. Agent B (Cursor / Codex) hits the same issue in a brand-new session:\n")
 	fmt.Printf("   • Verified fix injected automatically in %d ms before first tool call\n", sum.AgentBRecallMs)

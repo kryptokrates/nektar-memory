@@ -1,6 +1,6 @@
 # nektar for OpenClaw (MCP + Optional Native `plugins.slots.memory` Plugin)
 
-Connect OpenClaw to Nektar for pre-turn Space recall (`before_prompt_build`), hash-chained `0x02` execution trace capture, post-turn `nektarr1.*` receipt verification (`agent_end`), and the 5-tool `"memory"` MCP surface.
+Connect OpenClaw to Nektar for pre-turn Space recall (`before_prompt_build`), hash-chained `0x02` execution trace capture, post-turn `nektarr1.*` proof verification (`agent_end`), and the 5-tool `"memory"` MCP surface.
 
 ## Zero-Config Setup
 

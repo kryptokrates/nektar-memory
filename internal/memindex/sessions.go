@@ -201,7 +201,7 @@ func (c SessionCapsule) FormatMarkdown() string {
 		fmt.Fprintf(&sb, "- **Work Log Fingerprint:** `%s`\n", c.TraceRoot)
 	}
 	if c.ReceiptToken != "" {
-		fmt.Fprintf(&sb, "- **Receipt:** `%s`\n", c.ReceiptToken)
+		fmt.Fprintf(&sb, "- **Proof:** `%s`\n", c.ReceiptToken)
 	}
 	if strings.TrimSpace(c.PromptGoal) != "" {
 		sb.WriteString("\n## Problem / Goal\n\n")

@@ -463,7 +463,7 @@ func cmdGround(args []string) error {
 	fs.StringVar(&space, "space", memengine.PersonalSpace, "Cited Space")
 	fs.Int64Var(&seq, "seq", 0, "Cited fragment seq")
 	fs.StringVar(&claimText, "claim", "", "Exact claim text to verify")
-	fs.BoolVar(&anchor, "anchor", false, "Anchor receipt immediately")
+	fs.BoolVar(&anchor, "anchor", false, "Anchor proof immediately")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

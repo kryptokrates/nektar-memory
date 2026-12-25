@@ -131,7 +131,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_grounded_answer',
     path: '/v1/ground',
-    description: 'Ground claims against verified memory notes and emit a signed nektarr1.* receipt.',
+    description: 'Ground claims against verified memory notes and emit a signed nektarr1.* proof.',
     parameters: {
       type: 'object',
       properties: {
@@ -144,7 +144,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_verify_receipt',
     path: '/v1/verify',
-    description: 'Verify a nektarr1.* receipt token locally.',
+    description: 'Verify a nektarr1.* proof token locally.',
     parameters: {
       type: 'object',
       properties: {

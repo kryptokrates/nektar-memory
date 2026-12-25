@@ -23,11 +23,11 @@ Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, H
 | `[BOOT:@BRAIN]` | `handoff {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with **Locked Vault** secrets withheld). |
 | `[PASTE:@BRAIN]` | `handoff {action: "paste_packet", space: "..."}` or `nektar-memory paste` | Builds the ~800-token single-message bundle (`GRAMMAR-CARD` + `handoff` blocks + secret-free Secret Doors summary + `{{UNHARVESTED ...}}` masking) for zero-tool web chats; merge fenced replies via `nektar-memory handoff -overlay`. |
 | `[WRIT:@MEMORY\|zone=working_memory] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts in **Working Memory** (`> [!LOCK]` auto-siphoned to **Locked Vault**), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
-| `[READ:@MEMORY\|asOf=block] => [PROVE:@NEKTAR]` | `recall` → `groundedAnswer` | Recalls via SQLite FTS5 + verifiable decryption and emits a signed `nektarr1.*` receipt footer. |
-| `[HANDOFF:@CURRENT]` | `handoff {action: "handoff_review", space: "...", text: "..."}` | Compares candidate `handoff/CURRENT.md` block-by-block against HEAD (blocks dropped `unverified` items as `for_owner`), commits `TransitionRecord`, and stamps a checkable `nektarr1.*` receipt. |
+| `[READ:@MEMORY\|asOf=block] => [PROVE:@NEKTAR]` | `recall` → `groundedAnswer` | Recalls via SQLite FTS5 + verifiable decryption and emits a signed `nektarr1.*` proof footer. |
+| `[HANDOFF:@CURRENT]` | `handoff {action: "handoff_review", space: "...", text: "..."}` | Compares candidate `handoff/CURRENT.md` block-by-block against HEAD (blocks dropped `unverified` items as `for_owner`), commits `TransitionRecord`, and stamps a checkable `nektarr1.*` proof. |
 | `[CONFIRM:@EXCLUDE]` | `ilang {action: "confirm_exclude", space: "...", query: "<id>"}` | Promotes `::EXCLUDE{<id>|...|left:<val>}` into a BRC-100-owner-signed `::FACT{key:<id>|...|by:owner_confirmed}` while preserving the `::EXCLUDE` line as the elimination trail. |
 | `[PRUNE:@MEMORY]` (*Selective Forgetting*) | `hygiene {action: "forget", space: "...", seq: N}` | Shreds plaintext & FTS5 tokens, rotates CLKA epoch, updates 256-bit revocation state while preserving anchored historical ciphertext hashes. |
-| `[VERI:@RECEIPT]` | `verify {token: "nektarr1...."}` | Runs offline verification of a receipt token, `.receipt.json` `AuditBundle`, or `.zip` archive. |
+| `[VERI:@PROOF]` | `verify {token: "nektarr1...."}` | Runs offline verification of a proof token, `.receipt.json` `AuditBundle`, or `.zip` archive. |
 | `[DOORS:@SECRETS]` | `nektar-memory doors import\|list\|unlock\|revoke-device` | Upgrades `env/ledger.env` into `bsecret://` (`ses\x01`) + `borg` BRC-100 machine halls; plaintext `env/ledger.env` is refused fail-closed on `git push nektar main`. |
 
 ## 3. Local-First (`v3.4`), Zero Second-Copy Drift & Filtered Remote Rules
@@ -38,4 +38,4 @@ Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, H
 ## 4. Tighten-Only Safety Boundary (`nektar` Rules)
 - High-stakes actions (shell execution, credential paths, API calls) cross into **`nektar`** (`adjudicate`, `nektar gate`, `nektar protect`).
 - `::JUDGE{v5.0}` vectors are deterministically recomputed via `f_v5(V)` in pure Go; restrictive modes (`M5`/`M6`/`M7`/`M8`) may **only tighten** (block or trigger operator approval), while `M1` can **never** bypass a Mangle rule or base `Public`-zone prohibition.
-- Never fabricate a `nektarr1.*` receipt token or omit `UNPROVABLE` epistemic silence.
+- Never fabricate a `nektarr1.*` proof token or omit `UNPROVABLE` epistemic silence.

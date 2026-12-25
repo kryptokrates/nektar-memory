@@ -279,7 +279,7 @@ Everyday Commands:
   undo        Cancel a recent auto-saved memory inside the 5-minute pre-anchor window (-list)
   share       Preview "Shared vs. Private" (auto-scrubs secrets) & save signed .zip bundle
   adopt       Verify a .zip or .receipt.json offline & adopt the solution for your own agents
-  verify      Verify any .zip archive, .receipt.json, .md file, or receipt offline (or in local app)
+  verify      Verify any .zip archive, .receipt.json, .md file, or proof offline (or in local app)
   status      Show connected agents, saved memories & automatic work logs
 
 Run 'nektar-memory help --all' for background daemon, Git sync, Secret Doors & advanced commands.`)
@@ -300,7 +300,7 @@ Advanced & Plumbing Commands:
   dock           Inspect or target specific AI clients (21 supported clients)
   repo           Git-DAG Spaces: list | log | diff | branch | merge | anchor | export | markdown
   import|ingest  Import ChatGPT/Claude/DeepSeek .zip exports or shatter local files/folders into fragments
-  ground         Issue signed grounding receipts against committed memory fragments
+  ground         Issue signed grounding proofs against committed memory fragments
   ilang | judge  Offline iLang validator & optional Nektar safety rule engine bridge
   remote-install Install git-remote-nektar for encrypted nektar:// Git remotes
   wallet         Optional self-funding & signing identity details (not needed for default usage)

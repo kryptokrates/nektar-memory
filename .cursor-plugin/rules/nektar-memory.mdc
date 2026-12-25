@@ -6,6 +6,6 @@ alwaysApply: true
 # nektar-memory Grounding & Sync Rule
 
 - Call `recall` before answering questions about project decisions, notes, specs, or user preferences stored in memory Spaces.
-- When citing saved memory facts, use `groundedAnswer` and include the returned `receipt: nektarr1.<token>` footer verbatim. Never fabricate a receipt token.
+- When citing saved memory facts, use `groundedAnswer` and include the returned `proof: nektarr1.<token>` footer verbatim. Never fabricate a proof token.
 - Never bypass or expose `> [!LOCK]` / `> [!LOCKED]` vaulted content without explicit operator unseal authorization.
 - For formal policy/rule adjudication when `nektar` (Rules) is connected, route formal decisions through `nektar`'s `adjudicate` tool.

@@ -399,7 +399,7 @@ func handleExport(ctx context.Context, app *service.App, target *RemoteTarget, r
 		_, _ = fmt.Fprintf(stderr, "nektar-memory: sealed %d file(s) (%d [!LOCK] Locked Vault, %d logs Locked Vault) into %s/%s",
 			rep.FilesCommitted, rep.LockedSiphoned, rep.LogsStreamed, rep.Space, rep.Branch)
 		if rep.HandoffReceipt != "" {
-			_, _ = fmt.Fprintf(stderr, " [handoff receipt: %s]", rep.HandoffReceipt)
+			_, _ = fmt.Fprintf(stderr, " [handoff proof: %s]", rep.HandoffReceipt)
 		}
 		if rep.ChirpRootHex != "" {
 			_, _ = fmt.Fprintf(stderr, " [chirp: %s]", rep.ChirpRootHex)

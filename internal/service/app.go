@@ -825,7 +825,7 @@ func (a *App) VerifyMarkdownFile(ctx context.Context, mdBytes []byte) (*VerifyRe
 			OK:        true,
 			Kind:      "markdown",
 			Verdict:   "none",
-			Reason:    "no embedded nektarr1.* or nektarp1.* receipt tokens found in Markdown document",
+			Reason:    "no embedded nektarr1.* or nektarp1.* proof tokens found in Markdown document",
 			TruthNote: receipt.TruthNote,
 		}, nil
 	}

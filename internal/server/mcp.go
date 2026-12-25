@@ -29,7 +29,7 @@ func NewMCPServer(app *service.App, version string) *mcp.Server {
 
 // SharedBrainMCPInstructions returns the canonical plain-English Memory usage guide.
 func SharedBrainMCPInstructions() string {
-	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` receipt via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
+	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` proof via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
 }
 
 // NewMCPServerForClient constructs the Memory MCP server attributing access-log entries to clientID.
@@ -252,7 +252,7 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
 		Title:       "Verify Grounded Answer",
-		Description: "Verify claims against cited Memory Space notes (`space`/`seq`/`quote`) and issue a signed `nektarr1.*` receipt.",
+		Description: "Verify claims against cited Memory Space notes (`space`/`seq`/`quote`) and issue a signed `nektarr1.*` proof.",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -328,8 +328,8 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "verify",
-		Title:       "Verify Nektar Receipt",
-		Description: "Verify a `nektarr1.*` receipt token locally (or via a connected Nektar Rules at :18420).",
+		Title:       "Verify Nektar Proof",
+		Description: "Verify a `nektarr1.*` proof token locally (or via a connected Nektar Rules at :18420).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -340,7 +340,7 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 			"type":     "object",
 			"required": []string{"token"},
 			"properties": map[string]any{
-				"token": map[string]any{"type": "string", "description": "nektarr1.* receipt token to verify"},
+				"token": map[string]any{"type": "string", "description": "nektarr1.* proof token to verify"},
 			},
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args verifyArgs) (*mcp.CallToolResult, any, error) {

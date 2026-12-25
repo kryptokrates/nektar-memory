@@ -2,7 +2,7 @@
   "id": "nektar-memory",
   "name": "nektar-memory",
   "version": "0.1.0",
-  "description": "Verifiable, encrypted agent memory anchored on BSV with checkable receipts and policy-controlled knowledge trading.",
+  "description": "Verifiable, encrypted agent memory anchored on BSV with checkable proofs and policy-controlled knowledge trading.",
   "kind": "memory",
   "openclaw": {
     "extensions": ["./index.mjs"]
@@ -35,7 +35,7 @@
       "verifyReceipts": {
         "type": "boolean",
         "default": true,
-        "description": "Verify nektarr1. receipt tokens in assistant replies on agent_end"
+        "description": "Verify nektarr1. proof tokens in assistant replies on agent_end"
       },
       "autoCapture": {
         "type": "boolean",

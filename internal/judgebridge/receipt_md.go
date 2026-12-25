@@ -30,9 +30,9 @@ func FormatReceiptCallout(verdict, receiptToken, verifyURL string) string {
 	fmt.Fprintf(&b, "> [!NOTE] Nektar Verdict: %s\n", v)
 	if tok != "" {
 		if strings.TrimSpace(verifyURL) != "" {
-			fmt.Fprintf(&b, "> receipt: %s · [Verify ↗](%s)\n", tok, strings.TrimSpace(verifyURL))
+			fmt.Fprintf(&b, "> proof: %s · [Verify ↗](%s)\n", tok, strings.TrimSpace(verifyURL))
 		} else {
-			fmt.Fprintf(&b, "> receipt: %s\n", tok)
+			fmt.Fprintf(&b, "> proof: %s\n", tok)
 		}
 	}
 	return b.String()

@@ -117,7 +117,7 @@ func printExploreBacklinks(rep *fraglaw.FragmentLineageReport) {
 		}
 	}
 	if len(rep.Receipts) > 0 {
-		fmt.Println("\nCited-by Receipts:")
+		fmt.Println("\nLinked Proofs:")
 		for _, r := range rep.Receipts {
 			fmt.Printf("  - %s (%s)\n", r.ReceiptHash, r.Tier)
 		}

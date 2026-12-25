@@ -1,14 +1,14 @@
 {
   "name": "nektar",
   "version": "1.3.0-rc.2",
-  "description": "Provable, encrypted, Git-versioned agent memory anchored on BSV with checkable nektarr1.* answer receipts and standalone .receipt.json bundles.",
+  "description": "Provable, encrypted, Git-versioned agent memory anchored on BSV with checkable nektarr1.* answer proofs and standalone .receipt.json bundles.",
   "author": {
     "name": "kryptokrates",
     "url": "https://github.com/kryptokrates/nektar"
   },
   "repository": "https://github.com/kryptokrates/nektar",
   "license": "MIT",
-  "keywords": ["memory", "mcp", "verifiable", "receipts", "bsv", "knowledge-market"],
+  "keywords": ["memory", "mcp", "verifiable", "proofs", "bsv", "knowledge-market"],
   "skills": ["./skills/nektar-memory"],
   "hooks": "./.claude-plugin/hooks/hooks.json",
   "mcpServers": {

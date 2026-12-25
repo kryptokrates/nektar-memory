@@ -591,7 +591,7 @@ func toNormItemSet(items []string) map[string]bool {
 
 func validateExclusionRefuter(refConst string, knownIDs map[string]bool) error {
 	c := strings.TrimSpace(refConst)
-	if strings.HasPrefix(c, "nektarr1.") || strings.HasPrefix(c, "receipt:nektarr1.") {
+	if strings.HasPrefix(c, "nektarr1.") || strings.HasPrefix(c, "proof:nektarr1.") || strings.HasPrefix(c, "receipt:nektarr1.") {
 		return nil
 	}
 	stripped := strings.TrimPrefix(c, "@")

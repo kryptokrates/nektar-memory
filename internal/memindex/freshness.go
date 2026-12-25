@@ -401,7 +401,7 @@ func FormatDriftWarningBanner(f NoteFreshness) string {
 		}
 		return "[⚠ STALE: cited files deleted from repo] "
 	case FreshnessUnverifiedAged:
-		return "[⚠ UNVERIFIED AGENT CLAIM (>14d, no file/receipt anchor) — verify or confirm before relying] "
+		return "[⚠ UNVERIFIED AGENT CLAIM (>14d, no file/proof anchor) — verify or confirm before relying] "
 	default:
 		return ""
 	}
