@@ -244,3 +244,34 @@ func TestReindexManifoldSkipsLocked(t *testing.T) {
 		t.Fatalf("safe note count=%d mv=%q, want count=1 mv=%q", safeCount, mv, ShingleManifoldVersion())
 	}
 }
+
+func TestMigrationAddsManifoldVersionBeforeIndex(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "legacy-mem.sqlite"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	// Simulate an older DB where memory_shingles predates the manifold_version column.
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE memory_shingles (
+			shard TEXT NOT NULL,
+			seq   INTEGER NOT NULL,
+			path  TEXT NOT NULL DEFAULT '',
+			vec   BLOB NOT NULL,
+			PRIMARY KEY (shard, seq)
+		)`)
+		return err
+	}); err != nil {
+		t.Fatalf("seed legacy memory_shingles: %v", err)
+	}
+
+	idx, err := New(db)
+	if err != nil {
+		t.Fatalf("memindex.New on legacy memory_shingles: %v", err)
+	}
+	if err := idx.IndexFragment(ctx, "legacy-space", 1, memengine.DefaultPrivateNoteLevel, "a.md", "legacy migration check"); err != nil {
+		t.Fatalf("IndexFragment after migration: %v", err)
+	}
+}

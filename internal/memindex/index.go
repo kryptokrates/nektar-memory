@@ -170,7 +170,6 @@ CREATE TABLE IF NOT EXISTS memory_shingles (
 	manifold_version TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (shard, seq)
 );
-CREATE INDEX IF NOT EXISTS idx_memory_shingles_shard_mv ON memory_shingles(shard, manifold_version, seq);
 
 CREATE TABLE IF NOT EXISTS memindex_meta (
 	key   TEXT PRIMARY KEY,
