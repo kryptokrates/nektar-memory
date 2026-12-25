@@ -18,7 +18,7 @@ import (
 
 func isTrustedHumanOrSystemWriter(clientID string) bool {
 	c := strings.ToLower(strings.TrimSpace(clientID))
-	return c == "" || c == "owner" || c == "cli" || c == "share"
+	return c == "" || c == "owner" || strings.HasPrefix(c, "owner:") || c == "human" || strings.HasPrefix(c, "human:") || c == "cli" || c == "share"
 }
 
 // checkPathlessWriteGovernance closes the pathless MCP `remember()` bypass:

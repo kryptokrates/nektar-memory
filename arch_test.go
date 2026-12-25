@@ -35,8 +35,9 @@ var packageLayer = map[string]int{
 	"spacesync":   1,
 	"todos":       1,
 
-	// Layer 2: composed MemoryApp service.
-	"service": 2,
+	// Layer 2: composed MemoryApp service and universal UI surface (RPC + A2UI v1.0 + MCP Apps).
+	"service":   2,
+	"uisurface": 2,
 
 	// Layer 3: HTTP / MCP / embedded dashboard server and Git remote-helper transport.
 	"server":    3,
@@ -297,9 +298,10 @@ func TestArchAllowedDependencies(t *testing.T) {
 		"spacesync":   {"materialize": true, "memindex": true},
 		"todos":       {"ilang": true},
 		"service":     {"doors": true, "extract": true, "fraglaw": true, "fragstore": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "spacesync": true, "todos": true},
+		"uisurface":   {"doors": true, "fraglaw": true, "fragstore": true, "memindex": true, "service": true},
 		"gitremote":   {"doors": true, "judgebridge": true, "materialize": true, "mdsync": true, "service": true},
-		"server":      {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true},
-		"e2e":         {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true},
+		"server":      {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "hooks": true, "ilang": true, "ingest": true, "judgebridge": true, "memindex": true, "service": true, "uisurface": true},
+		"e2e":         {"dock": true, "doors": true, "extract": true, "fraglaw": true, "fragstore": true, "gitremote": true, "hooks": true, "ilang": true, "importer": true, "ingest": true, "judgebridge": true, "materialize": true, "mdsync": true, "memindex": true, "server": true, "service": true, "spacesync": true, "uisurface": true},
 	}
 
 	walkProdGoFiles(t, []string{"internal"}, func(relPath string, f *ast.File) {

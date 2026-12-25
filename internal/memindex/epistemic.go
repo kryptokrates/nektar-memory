@@ -38,7 +38,7 @@ func (idx *Index) now() time.Time {
 
 func isOwnerOrSystemWriterClient(clientID, _, noteClass string) bool {
 	c := strings.ToLower(strings.TrimSpace(clientID))
-	if c == "" || c == "owner" || c == "cli" || c == "share" {
+	if c == "" || c == "owner" || strings.HasPrefix(c, "owner:") || c == "human" || strings.HasPrefix(c, "human:") || c == "cli" || c == "share" {
 		return true
 	}
 	cl := strings.ToLower(strings.TrimSpace(noteClass))

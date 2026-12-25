@@ -487,6 +487,9 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		return nil, err
 	}
 	autoSup := a.attachAutoSupersessionEdges(ctx, clientID, &in)
+	if strings.TrimSpace(in.Source) == "" && strings.TrimSpace(clientID) != "" {
+		in.Source = strings.TrimSpace(clientID)
+	}
 	res, err := a.Engine.Remember(ctx, in)
 	if err != nil {
 		return nil, err

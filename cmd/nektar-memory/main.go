@@ -315,7 +315,7 @@ func cmdMCP(args []string) error {
 	if g.offline {
 		_ = os.Setenv("NEKTAR_OFFLINE", "1")
 	}
-	if bridged, bErr := tryBridgeMCPToLiveDaemon(ctx, g); bridged || bErr != nil {
+	if bridged, bErr := tryBridgeMCPToLiveDaemon(ctx, g, clientID); bridged || bErr != nil {
 		return bErr
 	}
 	if !g.memoryNet {
@@ -336,7 +336,7 @@ func cmdMCP(args []string) error {
 	return mcpSrv.Run(ctx, &mcp.StdioTransport{})
 }
 
-func tryBridgeMCPToLiveDaemon(ctx context.Context, g globalFlags) (bool, error) {
+func tryBridgeMCPToLiveDaemon(ctx context.Context, g globalFlags, clientID string) (bool, error) {
 	if g.memoryNet {
 		return false, nil
 	}
@@ -351,7 +351,7 @@ func tryBridgeMCPToLiveDaemon(ctx context.Context, g globalFlags) (bool, error) 
 		return false, nil
 	}
 	tok := server.ReadLocalMemoryHTTPToken(resolveDefaultDataDir(g))
-	return true, server.BridgeStdioToHTTP(ctx, os.Stdin, os.Stdout, baseURL, tok)
+	return true, server.BridgeStdioToHTTPWithClient(ctx, os.Stdin, os.Stdout, baseURL, tok, clientID)
 }
 
 func cmdRemember(args []string) error {

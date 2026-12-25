@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Nektar — Memory &amp; Vault</title>
+<style>
+  :root {
+    color-scheme: dark light;
+    --bg: var(--color-background-primary, #131110);
+    --surface: var(--color-background-secondary, #1c1917);
+    --surface-hover: var(--color-background-tertiary, #25211e);
+    --ink: var(--color-text-primary, #f5f0e8);
+    --muted: var(--color-text-secondary, #a2988c);
+    --line: var(--color-border-primary, rgba(245, 240, 232, 0.11));
+    --accent: #f59e0b;
+    --accent-soft: rgba(245, 158, 11, 0.14);
+    --pub: #22c55e;
+    --pub-soft: rgba(34, 197, 94, 0.14);
+    --vault: #a855f7;
+    --vault-soft: rgba(168, 85, 247, 0.15);
+    --danger: #ef4444;
+    --font: var(--font-sans, "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  }
+  :root[data-theme="light"] {
+    --bg: var(--color-background-primary, #faf8f5);
+    --surface: var(--color-background-secondary, #ffffff);
+    --surface-hover: var(--color-background-tertiary, #f2ede6);
+    --ink: var(--color-text-primary, #1c1917);
+    --muted: var(--color-text-secondary, #6b6258);
+    --line: var(--color-border-primary, rgba(28, 25, 23, 0.12));
+    --accent: #d97706;
+    --pub: #16a34a;
+    --vault: #7e22ce;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 14px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13.5px/1.5 var(--font);
+  }
+  .shell { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    border-bottom: 1px solid var(--line); padding-bottom: 10px;
+  }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); font: 600 12.5px var(--font);
+    padding: 6px 12px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .seg button.active { background: var(--surface-hover); color: var(--ink); }
+  .seg button.vault-tab.active { color: var(--vault); }
+  .count-pill { font: 600 11px var(--mono); padding: 1px 6px; border-radius: 999px; background: rgba(128,128,128,0.16); }
+  .btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font: 600 12px var(--font); padding: 6px 11px; border-radius: 8px; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-accent { background: var(--accent); color: #14110f; border-color: transparent; }
+  .btn-accent:hover:not(:disabled) { filter: brightness(1.06); background: var(--accent); }
+  .btn-danger { color: var(--danger); }
+  .filters { display: flex; flex-direction: column; gap: 8px; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pill {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font: 500 12px var(--font); padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .search-row { display: flex; gap: 8px; align-items: center; }
+  .input, .textarea, .select {
+    width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; font: 13px/1.45 var(--font);
+  }
+  .textarea { min-height: 78px; resize: vertical; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 11px;
+    padding: 11px 13px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .meta-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .space-tag { font: 600 11.5px var(--mono); color: var(--muted); }
+  .zone-badge {
+    font: 600 11px var(--font); padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+  }
+  .zone-context { background: var(--accent-soft); color: var(--accent); }
+  .zone-public { background: var(--pub-soft); color: var(--pub); }
+  .zone-vault { background: var(--vault-soft); color: var(--vault); cursor: default; }
+  .human-badge { font: 600 10.5px var(--font); color: var(--muted); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
+  .author-badge { font: 600 10.5px var(--font); color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 6px; }
+  .author-badge.is-human { color: var(--pub); background: var(--pub-soft); }
+  .ver-btn {
+    border: 0; background: transparent; color: var(--muted); font: 600 11px var(--mono);
+    cursor: pointer; text-decoration: underline dotted; padding: 0 2px;
+  }
+  .card-text { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.55; }
+  .card-actions { display: flex; gap: 6px; align-items: center; }
+  .history-box {
+    border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+  }
+  .history-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .history-tab {
+    border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+    font: 600 11px var(--mono); padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  }
+  .history-tab.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .diff-lines { font: 11.5px/1.45 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+  .diff-add { color: var(--pub); }
+  .diff-del { color: var(--danger); }
+  .history-row { padding: 6px 8px; border-radius: 7px; background: var(--bg); display: flex; flex-direction: column; gap: 2px; }
+  .reveal-box {
+    font: 12.5px var(--mono); padding: 7px 10px; border-radius: 7px;
+    background: var(--vault-soft); color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .banner {
+    padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+    border: 1px solid var(--line); background: var(--surface);
+  }
+  .banner.err { border-color: rgba(239,68,68,0.45); color: var(--danger); }
+  .empty { text-align: center; padding: 28px 14px; color: var(--muted); border: 1px dashed var(--line); border-radius: 11px; }
+</style>
+</head>
+<body>
+<div class="shell" id="app"></div>
+<script>
+(function () {
+  "use strict";
+
+  const state = {
+    tab: "memory", // "memory" | "vault"
+    space: "all",
+    zone: "all",   // "all" | "context" | "public"
+    search: "",
+    spaces: [],
+    items: [],
+    contextTotal: 0,
+    publicTotal: 0,
+    vaultTotal: 0,
+    vaultItems: [],
+    adding: false,
+    editingKey: "",
+    editDraft: "",
+    historyKey: "",
+    historyNodes: [],
+    historySelectedVer: 0,
+    revealed: {}, // id -> { value, expiresAt }
+    rotatingId: "",
+    rotateDraft: "",
+    error: "",
+    busy: false,
+    mcpMode: false,
+    mcpReady: false,
+  };
+
+  let rpcId = 1;
+  const pendingMCP = new Map();
+
+  function detectTheme(pref) {
+    if (pref === "light" || pref === "dark") {
+      document.documentElement.dataset.theme = pref;
+      return;
+    }
+    const light = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+  }
+  detectTheme();
+
+  function applyHostVars(vars) {
+    if (!vars || typeof vars !== "object") return;
+    for (const [k, v] of Object.entries(vars)) {
+      if (k.startsWith("--") && typeof v === "string") {
+        document.documentElement.style.setProperty(k, v);
+      }
+    }
+  }
+
+  function notifyResize() {
+    if (!state.mcpMode || window.parent === window) return;
+    const h = Math.max(220, document.documentElement.scrollHeight);
+    window.parent.postMessage({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: h }
+    }, "*");
+  }
+
+  function sendMCPRequest(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = "nektar-ui-" + (rpcId++);
+      const timer = setTimeout(() => {
+        pendingMCP.delete(id);
+        reject(new Error("MCP host request timed out"));
+      }, 15000);
+      pendingMCP.set(id, { resolve, reject, timer });
+      window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    });
+  }
+
+  function hydrateFromPayload(data) {
+    if (!data || typeof data !== "object") return;
+    if (Array.isArray(data.spaces)) state.spaces = data.spaces;
+    if (Array.isArray(data.items) && state.tab === "memory") state.items = data.items;
+    if (typeof data.contextTotal === "number") state.contextTotal = data.contextTotal;
+    if (typeof data.publicTotal === "number") state.publicTotal = data.publicTotal;
+    if (typeof data.vaultTotal === "number") state.vaultTotal = data.vaultTotal;
+  }
+
+  function tryHydrateToolResult(result) {
+    if (!result || typeof result !== "object") return false;
+    if (result.structuredContent && typeof result.structuredContent === "object") {
+      hydrateFromPayload(result.structuredContent);
+      render();
+      return true;
+    }
+    if (Array.isArray(result.content)) {
+      for (const blk of result.content) {
+        if (blk && blk.resource && blk.resource.mimeType === "application/a2ui+json" && blk.resource.text) {
+          try {
+            const envs = JSON.parse(blk.resource.text);
+            for (const env of envs) {
+              if (env && env.updateDataModel && env.updateDataModel.value) {
+                hydrateFromPayload(env.updateDataModel.value);
+                render();
+                return true;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+    return false;
+  }
+
+  window.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+    if (msg.id && pendingMCP.has(msg.id)) {
+      const entry = pendingMCP.get(msg.id);
+      clearTimeout(entry.timer);
+      pendingMCP.delete(msg.id);
+      if (msg.error) entry.reject(new Error(msg.error.message || "RPC error"));
+      else entry.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      tryHydrateToolResult(msg.params);
+    } else if (msg.method === "ui/notifications/host-context-changed" && msg.params) {
+      if (msg.params.theme) detectTheme(msg.params.theme);
+      if (msg.params.styles && msg.params.styles.variables) applyHostVars(msg.params.styles.variables);
+    }
+  });
+
+  async function callRPC(payload) {
+    state.error = "";
+    if (state.mcpReady) {
+      const res = await sendMCPRequest("tools/call", {
+        name: "spaces",
+        arguments: { action: "rpc", rpc: payload }
+      });
+      if (res && res.isError) {
+        const txt = (res.content && res.content[0] && res.content[0].text) || "Operation failed";
+        throw new Error(txt);
+      }
+      if (res && res.structuredContent) return res.structuredContent;
+      if (res && Array.isArray(res.content) && res.content[0] && res.content[0].text) {
+        return JSON.parse(res.content[0].text);
+      }
+      return res;
+    }
+    const endpoint = window.NEKTAR_RPC_ENDPOINT || "/v1/rpc";
+    const headers = { "Content-Type": "application/json", "X-Nektar-CSRF": "1" };
+    if (window.NEKTAR_BEARER_TOKEN) {
+      headers["Authorization"] = "Bearer " + window.NEKTAR_BEARER_TOKEN;
+    }
+    if (window.NEKTAR_SESSION_HEADER && window.NEKTAR_SESSION_TOKEN) {
+      headers[window.NEKTAR_SESSION_HEADER] = window.NEKTAR_SESSION_TOKEN;
+    }
+    const r = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify(payload)
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || data.ok === false) {
+      throw new Error(data.error || ("HTTP " + r.status));
+    }
+    return data.result || data;
+  }
+
+  async function refresh() {
+    state.busy = true;
+    render();
+    try {
+      if (state.tab === "memory") {
+        const res = await callRPC({
+          op: "memory.feed",
+          space: state.space === "all" ? "" : state.space,
+          zone: state.zone === "all" ? "" : state.zone,
+          search: state.search
+        });
+        hydrateFromPayload(res);
+        state.items = Array.isArray(res.items) ? res.items : [];
+      } else {
+        const res = await callRPC({
+          op: "vault.list",
+          space: state.space === "all" ? "" : state.space,
+          search: state.search
+        });
+        state.vaultItems = Array.isArray(res.items) ? res.items : [];
+        state.vaultTotal = typeof res.totalCount === "number" ? res.totalCount : state.vaultItems.length;
+      }
+    } catch (err) {
+      state.error = String(err && err.message ? err.message : err);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function fmtAge(ts) {
+    if (!ts) return "";
+    const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts));
+    if (diff < 60) return "just now";
+    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
+    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+    return Math.floor(diff / 86400) + "d ago";
+  }
+
+  function render() {
+    const root = document.getElementById("app");
+    if (!root) return;
+    const memTotal = state.contextTotal + state.publicTotal;
+    const spacePills = [
+      `<button type="button" class="pill ${state.space === "all" ? "active" : ""}" data-space="all">All Spaces</button>`,
+      ...state.spaces.map((s) =>
+        `<button type="button" class="pill ${state.space === s.name ? "active" : ""}" data-space="${esc(s.name)}">${esc(s.name)} <span style="opacity:.7">${s.totalCount}</span></button>`
+      )
+    ].join("");
+
+    const zonePills = state.tab === "memory" ? `
+      <div class="pills">
+        <button type="button" class="pill ${state.zone === "all" ? "active" : ""}" data-zone="all">All (${memTotal})</button>
+        <button type="button" class="pill ${state.zone === "context" ? "active" : ""}" data-zone="context">Context (${state.contextTotal})</button>
+        <button type="button" class="pill ${state.zone === "public" ? "active" : ""}" data-zone="public">Public (${state.publicTotal})</button>
+      </div>` : "";
+
+    const addForm = state.adding ? (state.tab === "memory" ? `
+      <div class="card">
+        <div class="card-head">
+          <strong>New AI Memory</strong>
+          <div style="display:flex;gap:6px">
+            <input class="input" id="new-space" placeholder="Space (e.g. personal)" value="${esc(state.space === "all" ? "personal" : state.space)}" style="width:155px" />
+            <select class="select" id="new-zone" style="width:115px">
+              <option value="context">Context</option>
+              <option value="public">Public</option>
+            </select>
+          </div>
+        </div>
+        <textarea class="textarea" id="new-text" placeholder="Write context for your AI agents (any > [!LOCK] block auto-moves to Vault)…"></textarea>
+        <div class="card-actions">
+          <button type="button" class="btn btn-accent" id="btn-save-new">Save</button>
+          <button type="button" class="btn" id="btn-cancel-new">Cancel</button>
+        </div>
+      </div>` : `
+      <div class="card">
+        <div class="card-head">
+          <strong>New Vault Secret</strong>
+          <input class="input" id="new-v-space" placeholder="Space (default: personal)" value="${esc(state.space === "all" ? "personal" : state.space)}" style="width:165px" />
+        </div>
+        <input class="input" id="new-v-name" placeholder="Handle name (e.g. stripe_key → AI sees only bsecret://stripe_key)" />
+        <input class="input" type="password" id="new-v-val" placeholder="Secret value (never shown to AI)" />
+        <div class="card-actions">
+          <button type="button" class="btn btn-accent" id="btn-save-vault">Seal in Vault</button>
+          <button type="button" class="btn" id="btn-cancel-new">Cancel</button>
+        </div>
+      </div>`) : "";
+
+    let listHTML = "";
+    if (state.tab === "memory") {
+      if (state.items.length === 0) {
+        listHTML = `<div class="empty">${state.busy ? "Loading memories…" : "No memories match this filter yet."}</div>`;
+      } else {
+        listHTML = state.items.map((it) => {
+          const isEditing = state.editingKey === it.id;
+          const nextZone = it.zone === "public" ? "context" : "public";
+          const toggleBlocked = it.zone !== "public" && it.canMakePublic === false;
+          const toggleTitle = toggleBlocked
+            ? esc(it.publicBlockReason || "Cannot switch to Public: secret detected")
+            : `Click to switch to ${nextZone === "public" ? "Public" : "Context"}`;
+          const isCurHist = state.historyKey === it.id && state.historyNodes.length > 0;
+          const activeVer = isCurHist
+            ? (state.historyNodes.find((vn) => vn.version === state.historySelectedVer) || state.historyNodes[state.historyNodes.length - 1])
+            : null;
+          const histHTML = state.historyKey === it.id ? `
+            <div class="history-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>Read-only history (${state.historyNodes.length} version${state.historyNodes.length === 1 ? "" : "s"})</strong>
+                <span style="color:var(--muted);font-size:11px">Inspect past text, author &amp; diffs</span>
+              </div>
+              <div class="history-tabs">
+                ${state.historyNodes.map((vn) => `
+                  <button type="button" class="history-tab ${activeVer && activeVer.version === vn.version ? "active" : ""}" data-hist-ver="${vn.version}">
+                    v${vn.version} · ${esc(vn.authorLabel || (vn.isHumanTruth ? "You" : "AI Agent"))}${vn.isActive ? " *" : ""}
+                  </button>`).join("")}
+              </div>
+              ${activeVer ? `
+                <div class="history-row">
+                  <div style="display:flex;justify-content:space-between;color:var(--muted);gap:8px;flex-wrap:wrap">
+                    <span><strong>v${activeVer.version}</strong> · Who said it: <strong>${esc(activeVer.authorLabel || activeVer.author || "Local")}</strong> · ${esc(activeVer.zoneLabel)} · #${activeVer.seq}${activeVer.isActive ? " (current)" : " (past version)"}</span>
+                    <span>${esc(fmtAge(activeVer.createdAt))}</span>
+                  </div>
+                  <div class="card-text" style="margin-top:4px">${esc(activeVer.text)}</div>
+                  ${activeVer.diffSummary ? `<div style="color:var(--muted);font-size:11px;margin-top:4px">${esc(activeVer.diffSummary)}${activeVer.hdp ? ` · HDP ${esc(String(activeVer.hdp).slice(0, 12))}…` : ""}</div>` : ""}
+                  ${Array.isArray(activeVer.diffLines) && activeVer.diffLines.length > 0 ? `
+                    <div class="diff-lines">${activeVer.diffLines.map((ln) => `<div class="${ln.startsWith("+ ") ? "diff-add" : ln.startsWith("- ") ? "diff-del" : ""}">${esc(ln)}</div>`).join("")}</div>` : ""}
+                </div>` : ""}
+            </div>` : "";
+          return `
+            <div class="card">
+              <div class="card-head">
+                <div class="meta-left">
+                  <span class="space-tag">${esc(it.id)}</span>
+                  <button type="button" class="zone-badge ${it.zone === "public" ? "zone-public" : "zone-context"}"
+                    data-toggle-space="${esc(it.space)}" data-toggle-seq="${it.seq}" data-next-zone="${nextZone}"
+                    ${toggleBlocked ? "disabled" : ""} title="${toggleTitle}">${esc(it.zoneLabel)}</button>
+                  <span class="author-badge ${it.isHumanTruth ? "is-human" : ""}" title="Who said / wrote this fragment">${esc(it.authorLabel || (it.isHumanTruth ? "You" : "AI Agent"))}</span>
+                  ${it.isHumanTruth ? `<span class="human-badge" title="Protected human truth — AI agents cannot silently overwrite">Human</span>` : ""}
+                  <button type="button" class="ver-btn" data-hist-id="${esc(it.id)}" data-hist-space="${esc(it.space)}" data-hist-seq="${it.seq}" title="Inspect read-only version history">v${it.version || 1}${it.hasHistory ? " · history" : ""}</button>
+                  <span style="color:var(--muted);font-size:11.5px">${esc(fmtAge(it.createdAt))}</span>
+                </div>
+                <div class="card-actions">
+                  ${!isEditing ? `<button type="button" class="btn" data-edit-id="${esc(it.id)}">Edit</button>` : ""}
+                  <button type="button" class="btn btn-danger" data-del-space="${esc(it.space)}" data-del-seq="${it.seq}">Delete</button>
+                </div>
+              </div>
+              ${isEditing ? `
+                <textarea class="textarea" id="edit-box">${esc(state.editDraft)}</textarea>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-accent" data-save-space="${esc(it.space)}" data-save-seq="${it.seq}">Save edit</button>
+                  <button type="button" class="btn" id="btn-cancel-edit">Cancel</button>
+                </div>` : `<div class="card-text">${esc(it.text)}</div>`}
+              ${histHTML}
+            </div>`;
+        }).join("");
+      }
+    } else {
+      if (state.vaultItems.length === 0) {
+        listHTML = `<div class="empty">${state.busy ? "Loading Vault…" : "No secrets in Vault yet. Secrets stay isolated from AI Context."}</div>`;
+      } else {
+        listHTML = state.vaultItems.map((v) => {
+          const rev = state.revealed[v.id];
+          const remSec = rev ? Math.max(0, Math.ceil((rev.expiresAt - Date.now()) / 1000)) : 0;
+          const isRot = state.rotatingId === v.id;
+          return `
+            <div class="card">
+              <div class="card-head">
+                <div class="meta-left">
+                  <span class="zone-badge zone-vault">Vault</span>
+                  <strong>${esc(v.name)}</strong>
+                  <span class="space-tag">${esc(v.space)}</span>
+                  ${v.handle ? `<code style="font:11.5px var(--mono);color:var(--muted)">${esc(v.handle)}</code>` : ""}
+                </div>
+                <div class="card-actions">
+                  <button type="button" class="btn" data-rev-id="${esc(v.id)}" data-rev-kind="${esc(v.kind)}" data-rev-space="${esc(v.space)}" data-rev-name="${esc(v.name)}" data-rev-seq="${v.seq || 0}">${remSec > 0 ? "Hide" : "Reveal 30s"}</button>
+                  <button type="button" class="btn" data-rot-id="${esc(v.id)}">Rotate</button>
+                  <button type="button" class="btn btn-danger" data-shred-kind="${esc(v.kind)}" data-shred-space="${esc(v.space)}" data-shred-name="${esc(v.name)}" data-shred-seq="${v.seq || 0}">Shred</button>
+                </div>
+              </div>
+              ${remSec > 0 ? `<div class="reveal-box"><span>${esc(rev.value)}</span><span style="color:var(--muted)">auto-hides in ${remSec}s</span></div>` : `<div style="font:12px var(--mono);color:var(--muted)">${esc(v.masked)} · never exposed to AI prompts</div>`}
+              ${isRot ? `
+                <div class="search-row">
+                  <input class="input" type="password" id="rot-val" placeholder="New secret value…" />
+                  <button type="button" class="btn btn-accent" data-save-rot-kind="${esc(v.kind)}" data-save-rot-space="${esc(v.space)}" data-save-rot-name="${esc(v.name)}" data-save-rot-seq="${v.seq || 0}">Update</button>
+                </div>` : ""}
+            </div>`;
+        }).join("");
+      }
+    }
+
+    root.innerHTML = `
+      <div class="topbar">
+        <div class="seg">
+          <button type="button" class="${state.tab === "memory" ? "active" : ""}" data-tab="memory">Memory <span class="count-pill">${memTotal}</span></button>
+          <button type="button" class="vault-tab ${state.tab === "vault" ? "active" : ""}" data-tab="vault">Vault <span class="count-pill">${state.vaultTotal}</span></button>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn" id="btn-refresh">Refresh</button>
+          <button type="button" class="btn btn-accent" id="btn-add">${state.tab === "memory" ? "+ Memory" : "+ Secret"}</button>
+        </div>
+      </div>
+      ${state.error ? `<div class="banner err">${esc(state.error)}</div>` : ""}
+      ${addForm}
+      <div class="filters">
+        <div class="pills">${spacePills}</div>
+        ${zonePills}
+        <div class="search-row">
+          <input class="input" id="search-box" placeholder="${state.tab === "memory" ? "Filter memories across spaces…" : "Filter secret handles…"}" value="${esc(state.search)}" />
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">${listHTML}</div>
+    `;
+
+    wireEvents(root);
+    notifyResize();
+  }
+
+  function wireEvents(root) {
+    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+      state.tab = b.dataset.tab;
+      state.adding = false;
+      refresh();
+    }));
+    root.querySelectorAll("[data-space]").forEach((b) => b.addEventListener("click", () => {
+      state.space = b.dataset.space;
+      refresh();
+    }));
+    root.querySelectorAll("[data-zone]").forEach((b) => b.addEventListener("click", () => {
+      state.zone = b.dataset.zone;
+      refresh();
+    }));
+    const sb = root.querySelector("#search-box");
+    if (sb) {
+      sb.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { state.search = sb.value; refresh(); }
+      });
+      sb.addEventListener("change", () => { state.search = sb.value; refresh(); });
+    }
+    const btnRef = root.querySelector("#btn-refresh");
+    if (btnRef) btnRef.addEventListener("click", refresh);
+    const btnAdd = root.querySelector("#btn-add");
+    if (btnAdd) btnAdd.addEventListener("click", () => { state.adding = !state.adding; render(); });
+    const btnCancelNew = root.querySelector("#btn-cancel-new");
+    if (btnCancelNew) btnCancelNew.addEventListener("click", () => { state.adding = false; render(); });
+
+    const btnSaveNew = root.querySelector("#btn-save-new");
+    if (btnSaveNew) btnSaveNew.addEventListener("click", async () => {
+      const sp = root.querySelector("#new-space").value.trim() || "personal";
+      const zn = root.querySelector("#new-zone").value;
+      const tx = root.querySelector("#new-text").value.trim();
+      if (!tx) return;
+      try {
+        await callRPC({ op: "memory.add", space: sp, zone: zn, text: tx });
+        state.adding = false;
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    });
+
+    const btnSaveVault = root.querySelector("#btn-save-vault");
+    if (btnSaveVault) btnSaveVault.addEventListener("click", async () => {
+      const sp = root.querySelector("#new-v-space").value.trim() || "personal";
+      const nm = root.querySelector("#new-v-name").value.trim();
+      const vl = root.querySelector("#new-v-val").value;
+      if (!vl) return;
+      try {
+        await callRPC({ op: "vault.add", space: sp, name: nm, value: vl });
+        state.adding = false;
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    });
+
+    root.querySelectorAll("[data-edit-id]").forEach((b) => b.addEventListener("click", () => {
+      const it = state.items.find((x) => x.id === b.dataset.editId);
+      if (!it) return;
+      state.editingKey = it.id;
+      state.editDraft = it.text;
+      render();
+    }));
+    const btnCancelEdit = root.querySelector("#btn-cancel-edit");
+    if (btnCancelEdit) btnCancelEdit.addEventListener("click", () => { state.editingKey = ""; render(); });
+
+    root.querySelectorAll("[data-save-space]").forEach((b) => b.addEventListener("click", async () => {
+      const tx = (root.querySelector("#edit-box") || {}).value || "";
+      try {
+        await callRPC({ op: "memory.edit", space: b.dataset.saveSpace, seq: Number(b.dataset.saveSeq), text: tx });
+        state.editingKey = "";
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-toggle-space]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await callRPC({ op: "memory.set_zone", space: b.dataset.toggleSpace, seq: Number(b.dataset.toggleSeq), zone: b.dataset.nextZone });
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-del-space]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await callRPC({ op: "memory.delete", space: b.dataset.delSpace, seq: Number(b.dataset.delSeq) });
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-hist-id]").forEach((b) => b.addEventListener("click", async () => {
+      const id = b.dataset.histId;
+      if (state.historyKey === id) { state.historyKey = ""; state.historySelectedVer = 0; render(); return; }
+      try {
+        const res = await callRPC({ op: "memory.history", space: b.dataset.histSpace, seq: Number(b.dataset.histSeq) });
+        const list = Array.isArray(res.versions) ? res.versions : (Array.isArray(res.history) ? res.history : []);
+        state.historyKey = id;
+        state.historyNodes = list;
+        state.historySelectedVer = list.length > 0 ? Number(list[list.length - 1].version || list.length) : 0;
+        render();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-hist-ver]").forEach((b) => b.addEventListener("click", () => {
+      state.historySelectedVer = Number(b.dataset.histVer || 0);
+      render();
+    }));
+
+    root.querySelectorAll("[data-rev-id]").forEach((b) => b.addEventListener("click", async () => {
+      const id = b.dataset.revId;
+      if (state.revealed[id]) { delete state.revealed[id]; render(); return; }
+      try {
+        const res = await callRPC({
+          op: "vault.reveal",
+          kind: b.dataset.revKind,
+          space: b.dataset.revSpace,
+          name: b.dataset.revName,
+          seq: Number(b.dataset.revSeq || 0)
+        });
+        const ttl = (Number(res.ttlSeconds) || 30) * 1000;
+        state.revealed[id] = { value: res.value || "", expiresAt: Date.now() + ttl };
+        setTimeout(() => { delete state.revealed[id]; render(); }, ttl);
+        render();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-rot-id]").forEach((b) => b.addEventListener("click", () => {
+      state.rotatingId = state.rotatingId === b.dataset.rotId ? "" : b.dataset.rotId;
+      render();
+    }));
+
+    root.querySelectorAll("[data-save-rot-space]").forEach((b) => b.addEventListener("click", async () => {
+      const vl = (root.querySelector("#rot-val") || {}).value || "";
+      if (!vl) return;
+      try {
+        await callRPC({
+          op: "vault.rotate",
+          kind: b.dataset.saveRotKind,
+          space: b.dataset.saveRotSpace,
+          name: b.dataset.saveRotName,
+          seq: Number(b.dataset.saveRotSeq || 0),
+          value: vl
+        });
+        state.rotatingId = "";
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+
+    root.querySelectorAll("[data-shred-space]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await callRPC({
+          op: "vault.shred",
+          kind: b.dataset.shredKind,
+          space: b.dataset.shredSpace,
+          name: b.dataset.shredName,
+          seq: Number(b.dataset.shredSeq || 0)
+        });
+        await refresh();
+      } catch (e) { state.error = e.message; render(); }
+    }));
+  }
+
+  async function boot() {
+    if (window.parent !== window && !window.NEKTAR_FORCE_HTTP) {
+      state.mcpMode = true;
+      try {
+        const initRes = await Promise.race([
+          sendMCPRequest("ui/initialize", {
+            protocolVersion: "2025-06-18",
+            appInfo: { name: "Nektar Memory & Vault", version: "1.3.0" },
+            appCapabilities: {}
+          }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("no-mcp-host")), 450))
+        ]);
+        state.mcpReady = true;
+        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+        if (initRes && initRes.hostContext) {
+          if (initRes.hostContext.theme) detectTheme(initRes.hostContext.theme);
+          if (initRes.hostContext.styles && initRes.hostContext.styles.variables) {
+            applyHostVars(initRes.hostContext.styles.variables);
+          }
+        }
+      } catch (_) {
+        state.mcpMode = false;
+        state.mcpReady = false;
+      }
+    }
+    await refresh();
+  }
+
+  setInterval(() => {
+    let active = false;
+    for (const [id, entry] of Object.entries(state.revealed)) {
+      if (entry.expiresAt <= Date.now()) delete state.revealed[id];
+      else active = true;
+    }
+    if (active) render();
+  }, 1000);
+
+  boot();
+})();
+</script>
+</body>
+</html>

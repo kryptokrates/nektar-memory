@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kryptokrates/nektar-core/guard"
@@ -29,10 +30,12 @@ import (
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
 // for nektar-memory.
 type Server struct {
-	App       *service.App
-	Version   string
-	AuthToken string
-	mux       *http.ServeMux
+	App        *service.App
+	Version    string
+	AuthToken  string
+	mux        *http.ServeMux
+	uiSessions sync.Map
+	mcpServers sync.Map
 }
 
 // New constructs the hardened headless HTTP/MCP server backed by app.
@@ -80,10 +83,28 @@ func resolveOrCreateAuthToken(app *service.App) string {
 	return tok
 }
 
+func (s *Server) mcpServerForClient(clientID string) *mcp.Server {
+	cid := strings.TrimSpace(clientID)
+	if cid == "" {
+		cid = "mcp"
+	}
+	if cached, ok := s.mcpServers.Load(cid); ok {
+		if srv, ok2 := cached.(*mcp.Server); ok2 && srv != nil {
+			return srv
+		}
+	}
+	srv := NewMCPServerForClient(s.App, s.Version, cid)
+	actual, _ := s.mcpServers.LoadOrStore(cid, srv)
+	return actual.(*mcp.Server)
+}
+
 func (s *Server) registerRoutes() {
-	mcpSrv := NewMCPServer(s.App, s.Version)
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
-		return mcpSrv
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		cid := ""
+		if r != nil {
+			cid = strings.TrimSpace(r.Header.Get("X-Nektar-Client"))
+		}
+		return s.mcpServerForClient(cid)
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
 	s.mux.Handle("/mcp", mcpHandler)
 
@@ -95,6 +116,7 @@ func (s *Server) registerRoutes() {
 	s.registerSpaceTreeRoutes()
 	s.registerTodoRoutes()
 	s.registerUXRoutes()
+	s.registerRPCRoutes()
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{

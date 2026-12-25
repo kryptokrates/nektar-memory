@@ -257,8 +257,10 @@ func matchesSimulationRowFilters(row FragmentViewRow, req ViewAsRequest) bool {
 	if domFilter := strings.ToLower(strings.TrimSpace(req.Domain)); domFilter != "" && strings.ToLower(row.Domain) != domFilter {
 		return false
 	}
-	if zoneFilter := strings.TrimSpace(req.Zone); zoneFilter != "" && !strings.EqualFold(strings.ReplaceAll(row.AccessZone, " ", "_"), strings.ReplaceAll(zoneFilter, " ", "_")) {
-		return false
+	if zoneFilter := strings.TrimSpace(req.Zone); zoneFilter != "" {
+		if zTier, _, zErr := ParseAccessZone(zoneFilter); zErr != nil || !strings.EqualFold(row.AccessZone, AccessZoneName(zTier)) {
+			return false
+		}
 	}
 	if qLow := strings.ToLower(strings.TrimSpace(req.Query)); qLow != "" && (!row.Visible || !strings.Contains(strings.ToLower(row.PreviewText), qLow)) {
 		return false
@@ -385,7 +387,7 @@ func simulateSingleFragment(ctx context.Context, env Env, sv simViewerCtx, r sto
 func applyOwnerSimVisibility(ctx context.Context, env Env, r store.FragmentRecord, row *FragmentViewRow) {
 	row.CanSupersede = true
 	if r.Level >= memengine.LockedNoteLevel {
-		row.SealReason = "Sealed in Locked Vault (Reveal in RAM only)"
+		row.SealReason = "Sealed in Vault (Reveal in RAM only)"
 		return
 	}
 	if plain, ok := env.Engine.OpenFragmentPlaintext(ctx, r, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()}); ok {
@@ -405,7 +407,7 @@ func applyAgentSimVisibility(ctx context.Context, env Env, sv simViewerCtx, r st
 	case row.Paused:
 		row.SealReason = "Hidden: Fragment is PAUSED for AI agents"
 	case r.Level >= memengine.LockedNoteLevel:
-		row.SealReason = "Hidden: Locked Vault isolated from AI agents"
+		row.SealReason = "Hidden: Vault isolated from AI agents"
 	default:
 		p := guard.Principal{Type: "Agent", ID: "dock:" + sv.clientID, Level: memengine.DefaultPrivateNoteLevel}
 		if plain, ok := env.Engine.OpenFragmentPlaintext(ctx, r, memengine.OpenPlaintextOpts{Principal: p}); ok {
@@ -441,7 +443,7 @@ func applyKeyRingSimVisibility(sv simViewerCtx, r store.FragmentRecord, ep uint6
 	}
 	switch {
 	case r.Level >= memengine.LockedNoteLevel:
-		row.SealReason = "Mathematically excluded: Locked Vault"
+		row.SealReason = "Mathematically excluded: Vault"
 	case !sv.krTiers[r.Level]:
 		row.SealReason = fmt.Sprintf("Mathematically sealed: Zone %q not in KeyRing", row.AccessZone)
 	case sv.krGrant != nil && (ep < sv.krGrant.Scope.MinEpoch || ep > sv.krGrant.Scope.MaxEpoch):
@@ -467,7 +469,7 @@ func sanitizeLockTokensForViewer(text string) string {
 		if end < 0 {
 			break
 		}
-		out = out[:start] + "[🔒 SEALED LOCKED VAULT SPAN]" + out[start+end+2:]
+		out = out[:start] + "[🔒 SEALED VAULT SPAN]" + out[start+end+2:]
 	}
 	return out
 }

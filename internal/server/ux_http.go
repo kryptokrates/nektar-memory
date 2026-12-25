@@ -437,7 +437,10 @@ func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 			in.Blob = nil
 		}
 	}
-	actor := firstNonEmptyMCP(req.ClientID, "http")
+	actor := firstNonEmptyMCP(req.ClientID, r.Header.Get("X-Nektar-Client"), "http")
+	if strings.TrimSpace(in.Source) == "" {
+		in.Source = actor
+	}
 	if req.DryRun {
 		prev, pErr := s.App.PreviewRemember(r.Context(), actor, in)
 		if pErr != nil {
@@ -494,7 +497,7 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"count":        len(det.Notes),
-			"notes":        det.Notes,
+			"notes":        s.App.EnrichRecallItems(r.Context(), det.Notes),
 			"explanations": det.Explanations,
 			"suppressed":   det.Suppressed,
 		})
@@ -505,7 +508,8 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"count": len(items), "notes": items})
+	enriched := s.App.EnrichRecallItems(r.Context(), items)
+	writeJSON(w, http.StatusOK, map[string]any{"count": len(enriched), "notes": enriched})
 }
 
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {

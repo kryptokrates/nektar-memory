@@ -61,9 +61,37 @@ func AccessZoneName(tier int) string {
 	case tier <= 0:
 		return "Public"
 	case tier < memengine.LockedNoteLevel:
-		return "Working Memory"
+		return "Context"
 	default:
-		return "Locked Vault"
+		return "Vault"
+	}
+}
+
+func AccessZoneWire(tier int) string {
+	switch {
+	case tier <= 0:
+		return "public"
+	case tier < memengine.LockedNoteLevel:
+		return "context"
+	default:
+		return "vault"
+	}
+}
+
+// ParseAccessZone maps canonical one-word zones ("public" | "context" | "vault") and legacy
+// wire aliases ("working_memory" | "locked_vault") to their numeric CLKA tier and public flag.
+func ParseAccessZone(rawZone string) (tier int, public bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(rawZone)) {
+	case "":
+		return memengine.DefaultPrivateNoteLevel, false, nil
+	case "public":
+		return 0, true, nil
+	case "context", "working_memory", "working-memory", "working", "private":
+		return memengine.DefaultPrivateNoteLevel, false, nil
+	case "vault", "locked_vault", "locked-vault", "locked", "secrets", "secret":
+		return memengine.LockedNoteLevel, false, nil
+	default:
+		return 0, false, fmt.Errorf("invalid zone %q (hint: use \"public\", \"context\", or \"vault\")", rawZone)
 	}
 }
 

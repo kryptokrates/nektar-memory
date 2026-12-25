@@ -138,9 +138,9 @@ func CompileActiveLawClauses(space string, seq int64, hdp, templateKind, targetP
 		))
 	case "forbid_zone_export", "zone_export":
 		maxTier := 0
-		if strings.EqualFold(target, "working_memory") || target == "25" {
+		if strings.EqualFold(target, "context") || strings.EqualFold(target, "working_memory") || target == "25" {
 			maxTier = 25
-			target = "working_memory"
+			target = "context"
 		} else {
 			target = "public"
 		}

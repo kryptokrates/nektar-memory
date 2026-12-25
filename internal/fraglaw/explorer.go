@@ -11,6 +11,8 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 )
 
 var reExploreLockToken = regexp.MustCompile(`\{\{NEKTAR_LOCK:([^:#}]+)#([0-9]+):([^:}]+):([^:}]+)(?::[^}]*)?\}\}`)
@@ -31,6 +33,10 @@ type FragmentExploreNode struct {
 	TransitionHash string `json:"transitionHash,omitempty"`
 	BatchN         int64  `json:"batchN"`
 	AnchorTxID     string `json:"anchorTxid,omitempty"`
+	Author         string `json:"author,omitempty"`
+	AuthorLabel    string `json:"authorLabel,omitempty"`
+	Version        int    `json:"version,omitempty"`
+	HasHistory     bool   `json:"hasHistory,omitempty"`
 	Text           string `json:"text,omitempty"`
 	Snippet        string `json:"snippet,omitempty"`
 	Relation       string `json:"relation,omitempty"`
@@ -78,7 +84,7 @@ func accessZoneSlug(level int) string {
 	case level <= 0:
 		return "public"
 	default:
-		return "working"
+		return "context"
 	}
 }
 
@@ -86,7 +92,7 @@ func buildExploreNode(env Env, sp string, seq int64, includeFullText bool) Fragm
 	node := FragmentExploreNode{
 		Space:    sp,
 		Seq:      seq,
-		Zone:     "working",
+		Zone:     "context",
 		Domain:   "general",
 		Epoch:    1,
 		BatchN:   -1,
@@ -115,6 +121,21 @@ func buildExploreNode(env Env, sp string, seq int64, includeFullText bool) Fragm
 	node.TransitionHash = rec.TransitionHash
 	node.BatchN = rec.BatchN
 	node.AnchorTxID = rec.AnchorTxID
+	var writers map[int64]string
+	if env.Index != nil {
+		writers = env.Index.NoteWriters(context.Background(), sp)
+	}
+	author := fragstore.ResolveFragmentAuthor(rec, writers)
+	node.Author = author
+	node.AuthorLabel = fragstore.FormatAuthorLabel(author)
+	ver := 1
+	if list, lErr := env.DB.ListFragments(sp); lErr == nil {
+		if d := fragstore.ResolveSpaceVersionDepths(list, sp)[seq]; d > ver {
+			ver = d
+		}
+	}
+	node.Version = ver
+	node.HasHistory = ver > 1
 	node.Dangling = false
 	node.Forgotten = rec.Forgotten
 	if rec.Level < memengine.LockedNoteLevel && !rec.Forgotten && len(rec.Data) > 0 {

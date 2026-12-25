@@ -15,6 +15,7 @@ import (
 
 	"github.com/kryptokrates/nektar-memory/internal/dock"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
+	"github.com/kryptokrates/nektar-memory/internal/fraglaw"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
@@ -114,7 +115,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|working_memory, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
+		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|context, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -213,9 +214,7 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 }
 
 func resolvePlainZoneToLevel(rawZone string, legacyPublic, legacyLocked bool) (level int, isPublic bool, err error) {
-	z := strings.ToLower(strings.TrimSpace(rawZone))
-	switch z {
-	case "":
+	if strings.TrimSpace(rawZone) == "" {
 		if legacyLocked {
 			return memengine.LockedNoteLevel, false, nil
 		}
@@ -223,15 +222,8 @@ func resolvePlainZoneToLevel(rawZone string, legacyPublic, legacyLocked bool) (l
 			return 0, true, nil
 		}
 		return memengine.DefaultPrivateNoteLevel, false, nil
-	case "public":
-		return 0, true, nil
-	case "working_memory", "working-memory", "working", "private":
-		return memengine.DefaultPrivateNoteLevel, false, nil
-	case "locked_vault", "locked-vault", "locked", "vault":
-		return memengine.LockedNoteLevel, false, nil
-	default:
-		return 0, false, fmt.Errorf("invalid zone %q (hint: use \"public\", \"working_memory\", or \"locked_vault\")", rawZone)
 	}
+	return fraglaw.ParseAccessZone(rawZone)
 }
 
 func resolveHandoffZonePublicOnly(rawZone string, legacyPublicOnly bool) (bool, error) {
@@ -241,12 +233,12 @@ func resolveHandoffZonePublicOnly(rawZone string, legacyPublicOnly bool) (bool, 
 		return legacyPublicOnly, nil
 	case "public":
 		return true, nil
-	case "working_memory", "working-memory", "working":
+	case "context", "working_memory", "working-memory", "working", "private":
 		return false, nil
-	case "locked_vault", "locked-vault", "locked", "vault":
-		return false, errors.New("locked vault secrets can never be exported in Handoff Keys or .zip archives (hint: use zone=\"public\" or zone=\"working_memory\")")
+	case "vault", "locked_vault", "locked-vault", "locked", "secrets", "secret":
+		return false, errors.New("vault secrets can never be exported in Handoff Keys or MemoryPacket transfers (hint: use zone=\"public\" or zone=\"context\")")
 	default:
-		return false, fmt.Errorf("invalid zone %q (hint: use \"public\" or \"working_memory\")", rawZone)
+		return false, fmt.Errorf("invalid zone %q (hint: use \"public\" or \"context\")", rawZone)
 	}
 }
 
@@ -364,7 +356,7 @@ func compactRememberToolSchema() map[string]any {
 		"properties": map[string]any{
 			"text":          map[string]any{"type": "string", "description": "Markdown fragment text to save"},
 			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
-			"zone":          map[string]any{"type": "string", "enum": []string{"public", "working_memory", "locked_vault"}, "description": "Access Zone (default: working_memory)"},
+			"zone":          map[string]any{"type": "string", "description": "Access Zone: context (default) | public | vault"},
 			"domain":        map[string]any{"type": "string", "description": "Optional lattice domain tag (e.g. auth, billing, infra)"},
 			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
 			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
@@ -406,13 +398,13 @@ func compactRecallToolSchema() map[string]any {
 
 func compactSpacesToolSchema() map[string]any {
 	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
+		"type": "object",
 		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"list", "fragments", "lineage", "explore", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}},
-			"space":       map[string]any{"type": "string", "description": "Space name"},
-			"domain":      map[string]any{"type": "string", "description": "Optional domain filter (for fragments)"},
-			"zone":        map[string]any{"type": "string", "description": "Optional Access Zone filter: public|working|vault (for fragments)"},
+			"action":      map[string]any{"type": "string", "enum": []string{"feed", "rpc", "list", "fragments", "history", "lineage", "explore", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}, "description": "Operation (default: feed — unified All-Spaces Memory view; use 'history' with space+seq to inspect read-only v1..vN diffs & author)"},
+			"rpc":         map[string]any{"type": "object", "description": "Parameterless UI RPC payload when action=rpc"},
+			"space":       map[string]any{"type": "string", "description": "Space name (omit or 'all' for all Spaces)"},
+			"domain":      map[string]any{"type": "string", "description": "Optional domain filter (for fragments/feed)"},
+			"zone":        map[string]any{"type": "string", "description": "Optional Access Zone filter: public|context|vault"},
 			"authority":   map[string]any{"type": "boolean", "description": "Pin/unpin fragment as a Pinned Rule (for pin_authority)"},
 			"pinned":      map[string]any{"type": "boolean", "description": "Pin/unpin state (for pin_authority)"},
 			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
@@ -460,7 +452,7 @@ func compactHandoffToolSchema() map[string]any {
 		"properties": map[string]any{
 			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch"}},
 			"space":                map[string]any{"type": "string", "description": "Space name"},
-			"zone":                 map[string]any{"type": "string", "enum": []string{"public", "working_memory"}, "description": "Max zone for Handoff Key export"},
+			"zone":                 map[string]any{"type": "string", "description": "Max zone for Handoff Key export: public | context"},
 			"branch":               map[string]any{"type": "string"},
 			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
 			"templateKind":         map[string]any{"type": "string", "description": "Rule template: auto|forbid_cmd|forbid_write|mangle"},

@@ -2,47 +2,67 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 )
 
-type rememberRefineArg struct {
-	Kind        string `json:"kind,omitempty"`
-	TargetSpace string `json:"targetSpace,omitempty"`
-	TargetShard string `json:"targetShard,omitempty"`
-	TargetSeq   int64  `json:"targetSeq"`
-	Reason      string `json:"reason,omitempty"`
+func effectiveMCPClientID(req *mcp.CallToolRequest, clientID string) string {
+	cid := strings.TrimSpace(clientID)
+	if cid != "" && !strings.EqualFold(cid, "mcp") && !strings.EqualFold(cid, "http") {
+		return cid
+	}
+	if name := mcpSessionClientName(req); name != "" {
+		return name
+	}
+	if cid != "" {
+		return cid
+	}
+	return "mcp"
 }
 
-func resolveRememberRefineEdges(_ context.Context, app *service.App, defaultSpace string, raw []rememberRefineArg) []core.RefinementEdge {
-	if len(raw) == 0 {
-		return nil
+func mcpSessionClientName(req *mcp.CallToolRequest) string {
+	if req == nil || req.Session == nil {
+		return ""
 	}
-	out := make([]core.RefinementEdge, 0, len(raw))
-	for _, r := range raw {
-		if r.TargetSeq <= 0 {
-			continue
+	ip := req.Session.InitializeParams()
+	if ip == nil || ip.ClientInfo == nil {
+		return ""
+	}
+	return strings.TrimSpace(ip.ClientInfo.Name)
+}
+
+func registerActiveLawMCPResource(srv *mcp.Server, app *service.App) {
+	srv.AddResourceTemplate(&mcp.ResourceTemplate{
+		URITemplate: "nektar://spaces/{space}/active-law",
+		Name:        "Space Rules",
+		Description: "Fragment-backed PreToolUse & LawBook rules mechanically enforced by nektar gate for a Space.",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		sp := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(req.Params.URI, "nektar://spaces/"), "/active-law"))
+		if sp == "" {
+			sp = memengine.PersonalSpace
 		}
-		ts := firstNonEmptyMCP(r.TargetSpace, r.TargetShard, defaultSpace)
-		kind := core.RefinementKind(strings.ToLower(strings.TrimSpace(r.Kind)))
-		if !core.ValidRefinementKind(kind) {
-			kind = core.RefinementRefines
-		}
-		edge := core.RefinementEdge{
-			Kind:        kind,
-			TargetShard: ts,
-			TargetSeq:   r.TargetSeq,
-			Reason:      strings.TrimSpace(r.Reason),
-		}
+		var laws []fragstore.ActiveLawRow
+		var auth []fragstore.AuthorityFragmentRow
 		if app != nil && app.DB != nil {
-			if rec, err := app.DB.GetFragment(ts, r.TargetSeq); err == nil && rec.Seq > 0 {
-				edge.TargetHDP = rec.HDP
-				edge.TargetLeaf = rec.Leaf
-			}
+			laws = fragstore.ListActiveLawFragments(ctx, app.DB, sp)
+			auth = fragstore.ListAuthorityFragments(ctx, app.DB, sp)
 		}
-		out = append(out, edge)
-	}
-	return out
+		if laws == nil {
+			laws = []fragstore.ActiveLawRow{}
+		}
+		if auth == nil {
+			auth = []fragstore.AuthorityFragmentRow{}
+		}
+		b, _ := json.Marshal(map[string]any{"ok": true, "space": sp, "count": len(laws), "activeLaw": laws, "authority": auth})
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(b)}},
+		}, nil
+	})
 }

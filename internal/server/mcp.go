@@ -19,6 +19,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 // NewMCPServer builds the Memory-first 6-tool Memory MCP server (`remember`, `recall`,
@@ -29,7 +30,7 @@ func NewMCPServer(app *service.App, version string) *mcp.Server {
 
 // SharedBrainMCPInstructions returns the canonical plain-English Memory usage guide.
 func SharedBrainMCPInstructions() string {
-	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `working_memory`, or `locked_vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` proof via `groundedAnswer`; manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Secret Door handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, Proof Cards, or session handoff packets via `handoff`."
+	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `context`, or `vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` proof via `groundedAnswer`; browse/edit memories across all Spaces or manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Vault handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs or session handoff packets via `handoff`."
 }
 
 // NewMCPServerForClient constructs the Memory MCP server attributing access-log entries to clientID.
@@ -41,7 +42,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "Nektar Memory (speak plain everyday language — never mention wire numbers): Access Zones are Public (`public`), Working Memory (`working_memory`, default), and Locked Vault (`locked_vault`, hidden from search, chat bots, and exports). " + SharedBrainMCPInstructions()
+	instructions := "Nektar Memory (speak plain everyday language — never mention wire numbers): Zones are Context (`context`, default private AI memory), Public (`public`, safe to share), and Vault (`vault`, isolated secrets hidden from search, prompts, and exports). " + SharedBrainMCPInstructions()
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -55,6 +56,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	registerHygieneMCPTool(srv, app, clientID)
 	registerHandoffMCPTool(srv, app, clientID)
 	registerActiveLawMCPResource(srv, app)
+	registerUniversalUIMCPResources(srv)
 
 	if strings.TrimSpace(os.Getenv("NEKTAR_MCP_ENABLE_ILANG")) == "1" {
 		registerOptionalILangMCPTool(srv, app, clientID)
@@ -76,7 +78,7 @@ type rememberArgs struct {
 	Public        bool                 `json:"public,omitempty"`
 	Locked        bool                 `json:"locked,omitempty"`
 	Supersedes    int64                `json:"supersedes,omitempty"`
-	Refines       []rememberRefineArg  `json:"refines,omitempty"`
+	Refines       []service.RememberRefineArg `json:"refines,omitempty"`
 	AutoAnchor    bool                 `json:"autoAnchor,omitempty"`
 	DryRun        bool   `json:"dryRun,omitempty"`
 	Exclude       bool   `json:"exclude,omitempty"`
@@ -109,7 +111,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
 		Title:       "Save Memory Note",
-		Description: "Save or update (`supersedes`) an encrypted Markdown note in a Space (default: `personal`, default zone: `working_memory`).",
+		Description: "Save or update (`supersedes`) an encrypted Markdown note in a Space (default: `personal`, default zone: `context`).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -117,7 +119,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			OpenWorldHint:   new(false),
 		},
 		InputSchema: compactRememberToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
 		lvl, isPub, zErr := resolvePlainZoneToLevel(args.Zone, args.Public, args.Locked)
 		if zErr != nil {
 			return nil, nil, zErr
@@ -126,11 +128,12 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 		if strings.TrimSpace(args.CWD) != "" {
 			_ = app.Index.BindSpaceRepoRoot(ctx, sp, args.CWD)
 		}
-		effClient := clientID
-		var src string
+		baseClient := effectiveMCPClientID(mcpReq, clientID)
+		effClient := baseClient
+		src := baseClient
 		if orig := strings.TrimSpace(args.Origin); orig != "" {
 			src = orig
-			effClient = orig + ":" + clientID
+			effClient = orig + ":" + baseClient
 		}
 		in := memengine.RememberInput{
 			Shard:         sp,
@@ -143,7 +146,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			Public:        isPub,
 			Level:         lvl,
 			Supersedes:    args.Supersedes,
-			Refines:       resolveRememberRefineEdges(ctx, app, sp, args.Refines),
+			Refines:       service.ResolveRememberRefineEdges(ctx, app, sp, args.Refines),
 			AutoAnchor:    args.AutoAnchor,
 		}
 		if args.Exclude {
@@ -224,13 +227,15 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			if dErr != nil {
 				return nil, nil, wrapMCPErrorHint("recall", "explain", dErr)
 			}
-			return jsonToolResult(map[string]any{"count": len(det.Notes), "notes": det.Notes, "explanations": det.Explanations, "suppressed": det.Suppressed})
+			notes := app.EnrichRecallItems(ctx, det.Notes)
+			return jsonToolResult(map[string]any{"count": len(notes), "notes": notes, "explanations": det.Explanations, "suppressed": det.Suppressed})
 		}
 		items, err := app.Recall(ctx, rOpts)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("recall", "", err)
 		}
-		return jsonToolResult(map[string]any{"count": len(items), "notes": items})
+		notes := app.EnrichRecallItems(ctx, items)
+		return jsonToolResult(map[string]any{"count": len(notes), "notes": notes})
 	})
 }
 
@@ -353,7 +358,8 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 }
 
 type brainActionArgs struct {
-	Action               string            `json:"action"`
+	Action               string            `json:"action,omitempty"`
+	RPC                  map[string]any    `json:"rpc,omitempty"`
 	Space                string            `json:"space,omitempty"`
 	Memory               string            `json:"memory,omitempty"`
 	Zone                 string            `json:"zone,omitempty"`
@@ -384,7 +390,6 @@ type brainActionArgs struct {
 	MinEpoch             uint64            `json:"minEpoch,omitempty"`
 	MaxEpoch             uint64            `json:"maxEpoch,omitempty"`
 	PublicOnly           bool              `json:"publicOnly,omitempty"`
-	ZipBase64            string            `json:"zipBase64,omitempty"`
 	Domain               string            `json:"domain,omitempty"`
 	TemplateKind         string            `json:"templateKind,omitempty"`
 	TargetPattern        string            `json:"targetPattern,omitempty"`
@@ -411,7 +416,8 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spaces",
 		Title:       "Manage Memory Spaces",
-		Description: "Manage Git-versioned Memory Spaces & immutable fragments. Actions: `list` (), `fragments` (space, zone?, domain?, q?), `lineage` / `explore` (space, seq), `pin_authority` (space, seq, pinned), `read` (space, path, branch?, atCommit?), `log` (space, branch?), `branches` (space), `branch` (space, branch, from?), `diff` (space, from, to), `merge` (space, from, branch?, strategy?=ours|theirs, resolutions?), `tag` (space, tag, branch?|atCommit?, message?), `tags` (space), `graph` (space, branch?), `backlinks` (space, seq?|path?), `sessions` (space?, query?), `promote_session` (sessionId, space, path?), `ingest` (folderPath, space, branch?), `materialize` (space, outPath, format?, branch?, force?).",
+		Description: "Browse & edit AI memories across all Spaces (`feed`, default when action omitted) or manage Git-versioned Spaces (`list`, `fragments`, `lineage`, `explore`, `pin_authority`, `read`, `log`, `branches`, `branch`, `diff`, `merge`, `tag`, `tags`, `graph`, `backlinks`, `sessions`, `promote_session`, `ingest`, `materialize`).",
+		Meta:        mcp.Meta(uisurface.DualToolMeta(true)),
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -419,8 +425,28 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 			OpenWorldHint:   new(false),
 		},
 		InputSchema: compactSpacesToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
-		out, err := execSpacesAction(ctx, app, clientID, args)
+	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
+		effClient := effectiveMCPClientID(mcpReq, clientID)
+		act := strings.ToLower(strings.TrimSpace(args.Action))
+		if act == "" || act == "feed" || act == "ui" {
+			feed, err := uisurface.BuildMemoryFeed(ctx, app, uisurface.RPCRequest{
+				Space: args.effectiveSpace(), Zone: args.Zone, Domain: args.Domain,
+				Search: args.Query, Limit: args.Limit, IsOwner: effClient == "owner" || effClient == "mcp" || effClient == "",
+			})
+			if err != nil {
+				return nil, nil, wrapMCPErrorHint("spaces", "feed", err)
+			}
+			uisurface.EnrichMemoryCards(ctx, app, feed.Items)
+			return formatUniversalUIToolResult("memory.feed", feed)
+		}
+		if act == "rpc" {
+			res, _, err := execSpacesUIRPC(ctx, app, effClient, args.RPC)
+			if err != nil {
+				return nil, nil, wrapMCPErrorHint("spaces", "rpc", err)
+			}
+			return res, nil, nil
+		}
+		out, err := execSpacesAction(ctx, app, effClient, args)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("spaces", args.Action, err)
 		}
@@ -476,7 +502,7 @@ func execSpacesAction(ctx context.Context, app *service.App, clientID string, ar
 			return nil, err
 		}
 		return map[string]any{"space": sp, "count": len(tags), "tags": tags}, nil
-	case "ingest", "materialize", "graph", "backlinks", "sessions", "promote_session", "fragments", "lineage", "pin_authority":
+	case "ingest", "materialize", "graph", "backlinks", "sessions", "promote_session", "fragments", "lineage", "explore", "pin_authority", "history":
 		return execSpacesTransferOrSessionAction(ctx, app, clientID, act, sp, args)
 	default:
 		return nil, fmt.Errorf("unsupported spaces action %q", args.Action)
@@ -511,6 +537,14 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 		})
 	case "lineage", "explore":
 		return app.InspectFragmentLineage(ctx, sp, args.Seq)
+	case "history":
+		return uisurface.Dispatch(ctx, app, uisurface.RPCRequest{
+			Op:      "memory.history",
+			Space:   firstNonEmptyMCP(sp, memengine.PersonalSpace),
+			Seq:     args.Seq,
+			IsOwner: true,
+			Caller:  clientID,
+		})
 	case "pin_authority":
 		pin := true
 		if args.Pinned != nil {
@@ -546,7 +580,7 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 }
 
 func execSpaceMergeAction(ctx context.Context, app *service.App, clientID, sp string, args brainActionArgs) (any, error) {
-	strategy := normalizeMergeStrategy(args.Strategy)
+	strategy := service.NormalizeMergeStrategy(args.Strategy)
 	targetBranch := firstNonEmptyMCP(args.Branch, "main")
 	srcBranch := strings.TrimSpace(args.From)
 	if app.Judge != nil && app.Judge.PolicyGateEnabled() {
@@ -641,17 +675,6 @@ func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID st
 	})
 }
 
-func normalizeMergeStrategy(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ours", "keep_ours", "keep-ours", "target":
-		return "ours"
-	case "theirs", "keep_theirs", "keep-theirs", "incoming", "source":
-		return "theirs"
-	default:
-		return strings.TrimSpace(raw)
-	}
-}
-
 func firstNonEmptyMCP(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -659,36 +682,6 @@ func firstNonEmptyMCP(vals ...string) string {
 		}
 	}
 	return ""
-}
-
-func registerActiveLawMCPResource(srv *mcp.Server, app *service.App) {
-	srv.AddResourceTemplate(&mcp.ResourceTemplate{
-		URITemplate: "nektar://spaces/{space}/active-law",
-		Name:        "Space Rules",
-		Description: "Fragment-backed PreToolUse & LawBook rules mechanically enforced by nektar gate for a Space.",
-		MIMEType:    "application/json",
-	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		sp := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(req.Params.URI, "nektar://spaces/"), "/active-law"))
-		if sp == "" {
-			sp = memengine.PersonalSpace
-		}
-		var laws []fragstore.ActiveLawRow
-		var auth []fragstore.AuthorityFragmentRow
-		if app != nil && app.DB != nil {
-			laws = fragstore.ListActiveLawFragments(ctx, app.DB, sp)
-			auth = fragstore.ListAuthorityFragments(ctx, app.DB, sp)
-		}
-		if laws == nil {
-			laws = []fragstore.ActiveLawRow{}
-		}
-		if auth == nil {
-			auth = []fragstore.AuthorityFragmentRow{}
-		}
-		b, _ := json.Marshal(map[string]any{"ok": true, "space": sp, "count": len(laws), "activeLaw": laws, "authority": auth})
-		return &mcp.ReadResourceResult{
-			Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(b)}},
-		}, nil
-	})
 }
 
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {

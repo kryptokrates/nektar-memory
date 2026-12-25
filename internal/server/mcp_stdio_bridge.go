@@ -40,15 +40,22 @@ type mcpStdioBridge struct {
 	hc        *http.Client
 	endpoint  string
 	token     string
+	clientID  string
 	sessionID string
 	w         io.Writer
 }
 
 func BridgeStdioToHTTP(ctx context.Context, r io.Reader, w io.Writer, baseURL, token string) error {
+	return BridgeStdioToHTTPWithClient(ctx, r, w, baseURL, token, "")
+}
+
+// BridgeStdioToHTTPWithClient forwards stdio JSON-RPC frames over HTTP and preserves caller identity in X-Nektar-Client.
+func BridgeStdioToHTTPWithClient(ctx context.Context, r io.Reader, w io.Writer, baseURL, token, clientID string) error {
 	b := &mcpStdioBridge{
 		hc:       &http.Client{Timeout: 60 * time.Second},
 		endpoint: strings.TrimRight(baseURL, "/") + "/mcp",
 		token:    token,
+		clientID: strings.TrimSpace(clientID),
 		w:        w,
 	}
 	scanner := bufio.NewScanner(r)
@@ -75,6 +82,7 @@ func BridgeStdioToHTTP(ctx context.Context, r io.Reader, w io.Writer, baseURL, t
 }
 
 func (b *mcpStdioBridge) forwardFrame(ctx context.Context, line []byte) error {
+	b.captureClientInfo(line)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint, bytes.NewReader(line))
 	if err != nil {
 		return err
@@ -83,6 +91,9 @@ func (b *mcpStdioBridge) forwardFrame(ctx context.Context, line []byte) error {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if b.token != "" {
 		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	if b.clientID != "" {
+		req.Header.Set("X-Nektar-Client", b.clientID)
 	}
 	if b.sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", b.sessionID)
@@ -117,6 +128,28 @@ func (b *mcpStdioBridge) forwardFrame(ctx context.Context, line []byte) error {
 		}
 	}
 	return nil
+}
+
+func (b *mcpStdioBridge) captureClientInfo(line []byte) {
+	if !bytes.Contains(line, []byte(`"initialize"`)) {
+		return
+	}
+	var env struct {
+		Method string `json:"method"`
+		Params struct {
+			ClientInfo struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(line, &env) != nil || env.Method != "initialize" {
+		return
+	}
+	if n := strings.TrimSpace(env.Params.ClientInfo.Name); n != "" {
+		if b.clientID == "" || (strings.EqualFold(b.clientID, "mcp") && !strings.EqualFold(n, "mcp")) {
+			b.clientID = n
+		}
+	}
 }
 
 func writeSSEJSONDataLines(w io.Writer, raw []byte) error {

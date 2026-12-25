@@ -4,7 +4,7 @@ description: >
   Bridge iLang v5.0 MODULE::MEMORY and Mem-Forever Markdown brains across the
   Nektar Glass Wall (RFC-007): 100% offline MIT iLang tools, CLKA v3 encrypted
   Git sync via git-remote-nektar (nektar://), bsecret+borg cryptographic doors,
-  Locked Vault audit streams, Cryptographic Selective Forgetting, and tighten-only
+  Vault audit streams, Cryptographic Selective Forgetting, and tighten-only
   Nektar Rules enforcement.
 ---
 
@@ -20,9 +20,9 @@ Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, H
 
 | iLang Operation | Tool / Command | Effect |
 |---|---|---|
-| `[BOOT:@BRAIN]` | `handoff {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with **Locked Vault** secrets withheld). |
+| `[BOOT:@BRAIN]` | `handoff {action: "boot_packet", space: "..."}` | Loads the compact ~400-token `BRAIN.md` + `handoff/CURRENT.md` (`::PROGRESS`) + `soul/` + `memory/MEMORY.md` boot context (with **Vault** secrets withheld). |
 | `[PASTE:@BRAIN]` | `handoff {action: "paste_packet", space: "..."}` or `nektar-memory paste` | Builds the ~800-token single-message bundle (`GRAMMAR-CARD` + `handoff` blocks + secret-free Secret Doors summary + `{{UNHARVESTED ...}}` masking) for zero-tool web chats; merge fenced replies via `nektar-memory handoff -overlay`. |
-| `[WRIT:@MEMORY\|zone=working_memory] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts in **Working Memory** (`> [!LOCK]` auto-siphoned to **Locked Vault**), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
+| `[WRIT:@MEMORY\|zone=context] => [SEAL:@NEKTAR]` | `remember` or `git push nektar main` (`nektar://<space>`) | Encrypts in **Context** (`> [!LOCK]` auto-siphoned to **Vault**), writes `memrepo` Git DAG commit, queues 20s `NektarAnchor` / 0-sat Sponsored Notarization. |
 | `[READ:@MEMORY\|asOf=block] => [PROVE:@NEKTAR]` | `recall` → `groundedAnswer` | Recalls via SQLite FTS5 + verifiable decryption and emits a signed `nektarr1.*` proof footer. |
 | `[HANDOFF:@CURRENT]` | `handoff {action: "handoff_review", space: "...", text: "..."}` | Compares candidate `handoff/CURRENT.md` block-by-block against HEAD (blocks dropped `unverified` items as `for_owner`), commits `TransitionRecord`, and stamps a checkable `nektarr1.*` proof. |
 | `[CONFIRM:@EXCLUDE]` | `ilang {action: "confirm_exclude", space: "...", query: "<id>"}` | Promotes `::EXCLUDE{<id>|...|left:<val>}` into a BRC-100-owner-signed `::FACT{key:<id>|...|by:owner_confirmed}` while preserving the `::EXCLUDE` line as the elimination trail. |
@@ -33,7 +33,7 @@ Use this skill when operating an AI agent (Claude Code, Cursor, Codex, Gemini, H
 ## 3. Local-First (`v3.4`), Zero Second-Copy Drift & Filtered Remote Rules
 - **Local-First (`v3.4`):** Local files on disk and the local `nektar-memory` store are authoritative; read remotes second only to cross-check, and report remote-only deltas as a sync gap rather than blindly overwriting local state.
 - **Zero Second-Copy Drift ($M \cap \operatorname{live}(S) = \varnothing$):** Never store file paths, function behavior, or live server state that `HEAD` or a live tool can read directly; persist only irreducible reasoning (`why` chosen/rejected, boundaries), doors, and active handoff.
-- **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into redacted `> [!LOCKED]` placeholder stubs and withholds **Locked Vault** `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
+- **Filtered Remote (`nektar://` vs. `origin`):** `git-remote-nektar` (`nektar://`) intentionally converts `> [!LOCK]` into redacted `> [!LOCKED]` placeholder stubs and withholds **Vault** `log/**` on clone, so commit SHAs from `git clone nektar://<space>` differ from an unredacted GitHub `origin`. Never merge or force-push a redacted `nektar://` clone back onto an unredacted `origin` branch unless explicitly requested.
 
 ## 4. Tighten-Only Safety Boundary (`nektar` Rules)
 - High-stakes actions (shell execution, credential paths, API calls) cross into **`nektar`** (`adjudicate`, `nektar gate`, `nektar protect`).

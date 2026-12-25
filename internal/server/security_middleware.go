@@ -92,6 +92,13 @@ func isAllowedLocalClientOrigin(origin, reqHost string) bool {
 	return strings.EqualFold(u.Host, reqHost) && isLoopbackHost(u.Host)
 }
 
+func (s *Server) isAllowedClientOrigin(origin, reqHost string) bool {
+	if isAllowedLocalClientOrigin(origin, reqHost) {
+		return true
+	}
+	return s != nil && s.isPairedUIOrigin(origin)
+}
+
 func maxRequestBodyBytesForPath(p string) int64 {
 	switch p {
 	case "/v1/verify/archive", "/v1/import", "/v1/adopt", "/v1/ingest":
@@ -115,11 +122,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytesForPath(r.URL.Path))
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin != "" && isAllowedLocalClientOrigin(origin, r.Host) {
+	if origin != "" && s.isAllowedClientOrigin(origin, r.Host) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		if s.isPairedUIOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
 		w.Header().Set("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Nektar-Token, X-Nektar-CSRF")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Nektar-Token, X-Nektar-CSRF, X-Nektar-Client")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -135,18 +145,18 @@ func isReadOnlyMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }
 
-func checkMutationCSRF(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) checkMutationCSRF(w http.ResponseWriter, r *http.Request) bool {
 	if isReadOnlyMethod(r.Method) {
 		return true
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	explicitOrigin := isExplicitlyAllowedOrigin(origin)
+	explicitOrigin := isExplicitlyAllowedOrigin(origin) || (s != nil && s.isPairedUIOrigin(origin))
 	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 	if (sfs == "cross-site" || sfs == "same-site") && !explicitOrigin {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site request blocked"})
 		return false
 	}
-	if origin != "" && !isAllowedLocalClientOrigin(origin, r.Host) {
+	if origin != "" && !s.isAllowedClientOrigin(origin, r.Host) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin request blocked"})
 		return false
 	}
@@ -165,15 +175,18 @@ func (s *Server) checkAuthAndCSRF(w http.ResponseWriter, r *http.Request) bool {
 		(p == "/" || p == "/v1/health" || p == "/healthz" || p == "/readyz") {
 		return true
 	}
-	if !checkMutationCSRF(w, r) {
+	if !s.checkMutationCSRF(w, r) {
 		return false
+	}
+	if r.Method == http.MethodPost && p == "/v1/session/pair" {
+		return true
 	}
 	// 2. Kernel-verified peer-authenticated IPC listener skips bearer-token files (already enforced fail-closed by ipc.NewHTTPServer).
 	if _, peerOK := ipc.PeerFromContext(r.Context()); peerOK {
 		return true
 	}
-	// 3. Bearer / X-Nektar-Token check when authentication is active.
-	if s.AuthToken == "" {
+	// 3. Bearer / X-Nektar-Token / paired HttpOnly UI cookie check when authentication is active.
+	if s.AuthToken == "" || s.hasValidUISessionCookie(r) {
 		return true
 	}
 	got := strings.TrimSpace(r.Header.Get("X-Nektar-Token"))
