@@ -45,10 +45,6 @@ type mcpStdioBridge struct {
 	w         io.Writer
 }
 
-func BridgeStdioToHTTP(ctx context.Context, r io.Reader, w io.Writer, baseURL, token string) error {
-	return BridgeStdioToHTTPWithClient(ctx, r, w, baseURL, token, "")
-}
-
 // BridgeStdioToHTTPWithClient forwards stdio JSON-RPC frames over HTTP and preserves caller identity in X-Nektar-Client.
 func BridgeStdioToHTTPWithClient(ctx context.Context, r io.Reader, w io.Writer, baseURL, token, clientID string) error {
 	b := &mcpStdioBridge{

@@ -65,7 +65,7 @@ func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {
 		Branch:               branch,
 		Limit:                limit,
 		AllowUnanchoredDraft: isOwnerUI,
-		IncludeLocked:        false, // Never expose Locked Vault items via /v1/spaces/{space}/notes
+		IncludeLocked:        false, // Never expose Vault Access Level items via /v1/spaces/{space}/notes
 		OwnerView:            isOwnerUI,
 	})
 	if err != nil {

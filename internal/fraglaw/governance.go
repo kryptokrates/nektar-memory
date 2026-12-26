@@ -78,7 +78,7 @@ func SetFragmentAuthority(ctx context.Context, env Env, callerClientID, space st
 		return nil, fmt.Errorf("service: fragment %s#%d not found", sp, seq)
 	}
 	if rec.Level >= memengine.LockedNoteLevel {
-		return nil, errors.New("service: Locked Vault fragments cannot be pinned as shared Pinned Rules")
+		return nil, errors.New("service: Vault Access Level fragments cannot be pinned as shared Pinned Rules")
 	}
 	row := fragstore.AuthorityFragmentRow{Shard: sp, Seq: rec.Seq, HDP: rec.HDP, SignerPub: env.OwnerPubHex(ctx), PinnedUnix: time.Now().Unix()}
 	if err := fragstore.SetAuthorityFragment(ctx, env.DB, row, pinned); err != nil {
@@ -282,7 +282,7 @@ func buildSimViewerCtx(ctx context.Context, env Env, sp, vk string, req *ViewAsR
 		if err != nil {
 			return sv, nil, err
 		}
-		out.ViewerLabel = "Handoff Key"
+		out.ViewerLabel = "Clearance KeyRing"
 		if kr != nil && sv.krSealOverride == "" {
 			if g, tiers, vErr := ValidateBrainKeyRingGrant(kr, sp); vErr != nil {
 				sv.krSealOverride = vErr.Error()
@@ -403,7 +403,7 @@ func applyKeyRingSimVisibility(sv simViewerCtx, r store.FragmentRecord, ep uint6
 	case r.Level >= memengine.LockedNoteLevel:
 		row.SealReason = "Mathematically excluded: Vault"
 	case !sv.krTiers[r.Level]:
-		row.SealReason = fmt.Sprintf("Mathematically sealed: Zone %q not in KeyRing", row.AccessZone)
+		row.SealReason = fmt.Sprintf("Mathematically sealed: Access Level %q not in KeyRing", row.AccessZone)
 	case sv.krGrant != nil && (ep < sv.krGrant.Scope.MinEpoch || ep > sv.krGrant.Scope.MaxEpoch):
 		row.SealReason = fmt.Sprintf("Mathematically sealed: Epoch %d outside KeyRing [%d..%d]", ep, sv.krGrant.Scope.MinEpoch, sv.krGrant.Scope.MaxEpoch)
 	case len(sv.krDomSet) > 0 && !sv.krDomSet[strings.ToLower(dom)]:
@@ -465,7 +465,7 @@ func PromoteFragmentToActiveLaw(ctx context.Context, env Env, callerClientID str
 		return nil, fmt.Errorf("service: fragment %s#%d not found", sp, in.Seq)
 	}
 	if rec.Level >= memengine.LockedNoteLevel {
-		return nil, errors.New("service: Locked Vault fragments cannot be promoted to Public Rules")
+		return nil, errors.New("service: Vault Access Level fragments cannot be promoted to Public Rules")
 	}
 	plain, ok := env.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: memengine.OwnerPrincipal()})
 	if !ok {
@@ -670,7 +670,7 @@ func RevokeScopedBrainKeyRing(ctx context.Context, env Env, callerClientID, spac
 		return nil, errors.New("service: store unavailable")
 	}
 	if _, untrusted := env.ClassifyUntrusted(callerClientID, callerClientID); untrusted || !env.IsOwnerWriter(callerClientID) {
-		return nil, fmt.Errorf("%w: only the human owner can revoke Handoff Keys", env.ErrProvenanceRejected)
+		return nil, fmt.Errorf("%w: only the human owner can revoke Clearance KeyRings", env.ErrProvenanceRejected)
 	}
 	cr := strings.ToLower(strings.TrimSpace(clearanceRoot))
 	if cr == "" {
@@ -679,7 +679,7 @@ func RevokeScopedBrainKeyRing(ctx context.Context, env Env, callerClientID, spac
 	meta, found := fragstore.MarkKeyRingRevoked(ctx, env.DB, cr, time.Now().Unix())
 	sp := firstNonEmpty(space, meta.Space, memengine.PersonalSpace)
 	if !found && strings.TrimSpace(space) == "" {
-		return nil, fmt.Errorf("service: Handoff Key %q not found", cr)
+		return nil, fmt.Errorf("service: Clearance KeyRing %q not found", cr)
 	}
 	out := &RevokeKeyRingResult{
 		OK:               true,

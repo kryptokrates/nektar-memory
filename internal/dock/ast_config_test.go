@@ -260,45 +260,6 @@ func TestOpenClawConflictFreeDefaultPreservesSiblingMemorySlot(t *testing.T) {
 	}
 }
 
-func TestApplyProjectRepoScopedDockAndUninstall(t *testing.T) {
-	repo := t.TempDir()
-	mcpPath := filepath.Join(repo, ".mcp.json")
-	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{"sibling":{"command":"foo"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	res := ApplyProject(repo, Options{EnableMarket: false})
-	if res.Error != "" || !res.Changed {
-		t.Fatalf("ApplyProject failed: %+v", res)
-	}
-	raw, _ := os.ReadFile(mcpPath)
-	if !strings.Contains(string(raw), `"command": "nektar"`) || !strings.Contains(string(raw), `"sibling"`) {
-		t.Fatalf("unexpected project .mcp.json:\n%s", string(raw))
-	}
-	if !fileExists(filepath.Join(repo, ".agents", "skills", "nektar-memory", "SKILL.md")) {
-		t.Fatal("missing project .agents/skills/nektar-memory/SKILL.md")
-	}
-	if !fileExists(filepath.Join(repo, ".cursor", "rules", "nektar-memory.mdc")) {
-		t.Fatal("missing project .cursor/rules/nektar-memory.mdc")
-	}
-
-	// Idempotent 2nd run
-	res2 := ApplyProject(repo, Options{EnableMarket: false})
-	if res2.Changed {
-		t.Fatalf("expected idempotent 2nd ApplyProject Changed=false, notes=%v", res2.Notes)
-	}
-
-	// Uninstall preserves sibling server in .mcp.json and removes managed files
-	resUn := ApplyProject(repo, Options{Uninstall: true})
-	if !resUn.Changed {
-		t.Fatalf("expected ApplyProject uninstall Changed=true")
-	}
-	afterRaw, _ := os.ReadFile(mcpPath)
-	if strings.Contains(string(afterRaw), `"nektar"`) || !strings.Contains(string(afterRaw), `"sibling"`) {
-		t.Fatalf("project uninstall clobbered sibling or left nektar:\n%s", string(afterRaw))
-	}
-}
-
 func TestNativeEcosystemManifests(t *testing.T) {
 	// Validate repo-root native manifests parse cleanly as JSON with expected keys.
 	repoRoot := filepath.Join("..", "..")

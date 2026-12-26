@@ -1,61 +1,10 @@
 package dock
 
 import (
-	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/speakeasy-api/agenthooks"
-	"github.com/speakeasy-api/agenthooks/install"
-
-	"github.com/kryptokrates/nektar-core/buildinfo"
-
-	"github.com/kryptokrates/nektar-core/sysutil"
 )
-
-// AllHookProviders lists the 10 Tier-1 coding agents supported by Nektar's universal agenthooks runner.
-func AllHookProviders() []agenthooks.Provider {
-	return []agenthooks.Provider{
-		agenthooks.ProviderClaudeCode,
-		agenthooks.ProviderCursor,
-		agenthooks.ProviderCodex,
-		agenthooks.ProviderGemini,
-		agenthooks.ProviderOpenCode,
-		agenthooks.ProviderKimi,
-		agenthooks.ProviderOpenClaw,
-		agenthooks.ProviderAntigravity,
-		agenthooks.ProviderCopilotCLI,
-		agenthooks.ProviderVSCodeCopilot,
-	}
-}
-
-// ProviderForDockClient maps a Nektar dock client ID to its Tier-1 agenthooks.Provider, if supported.
-func ProviderForDockClient(clientID string) (agenthooks.Provider, bool) {
-	switch sysutil.NormalizeDockClientID(clientID) {
-	case "claude", "claude-code":
-		return agenthooks.ProviderClaudeCode, true
-	case "cursor":
-		return agenthooks.ProviderCursor, true
-	case "codex":
-		return agenthooks.ProviderCodex, true
-	case "gemini", "gemini-cli":
-		return agenthooks.ProviderGemini, true
-	case "opencode":
-		return agenthooks.ProviderOpenCode, true
-	case "kimi", "kimi-code":
-		return agenthooks.ProviderKimi, true
-	case "openclaw":
-		return agenthooks.ProviderOpenClaw, true
-	case "antigravity", "agy":
-		return agenthooks.ProviderAntigravity, true
-	case "copilot", "copilot-cli":
-		return agenthooks.ProviderCopilotCLI, true
-	case "vscode", "vscode-copilot":
-		return agenthooks.ProviderVSCodeCopilot, true
-	default:
-		return "", false
-	}
-}
 
 // DockClientForProvider maps an agenthooks.Provider back to Nektar's canonical dock client ID.
 func DockClientForProvider(p agenthooks.Provider) string {
@@ -82,31 +31,6 @@ func DockClientForProvider(p agenthooks.Provider) string {
 		return "vscode"
 	default:
 		return strings.ToLower(strings.TrimSpace(string(p)))
-	}
-}
-
-// DeclarativeHookManifest returns the single canonical agenthooks install.Manifest shared across all 10 Tier-1 agents.
-func DeclarativeHookManifest(exeCommand string) install.Manifest {
-	cmd := strings.TrimSpace(exeCommand)
-	if cmd == "" {
-		cmd = "nektar-memory"
-	}
-	return install.Manifest{
-		Command: []string{cmd},
-		Identity: install.Identity{
-			Name:        "nektar",
-			Version:     buildinfo.CleanVersion(),
-			Description: "Private memory and verifiable execution traces across all your AI apps.",
-		},
-		Fail: agenthooks.FailOpen,
-		Hooks: []install.HookSpec{
-			{Kind: agenthooks.KindSessionStart, Blocking: true, Timeout: 5 * time.Second},
-			{Kind: agenthooks.KindPromptSubmitted, Blocking: true, Timeout: 5 * time.Second},
-			{Kind: agenthooks.KindToolPre, Blocking: true, Timeout: 5 * time.Second},
-			{Kind: agenthooks.KindToolPost, Blocking: false, Timeout: 10 * time.Second},
-			{Kind: agenthooks.KindCompactPre, Blocking: false, Timeout: 10 * time.Second},
-			{Kind: agenthooks.KindStop, Blocking: true, Timeout: 10 * time.Second},
-		},
 	}
 }
 
@@ -202,45 +126,4 @@ func geminiHookEntriesForExe(exePath string) map[string]hookEventEntry {
 		"PreCompress":  {cmd: cmd, nested: true},
 		"AfterAgent":   {cmd: cmd, nested: true},
 	}
-}
-
-// RenderClaudePluginHooksJSON deterministically renders `.claude-plugin/hooks/hooks.json`.
-func RenderClaudePluginHooksJSON() ([]byte, error) {
-	cmd := FormatHookRunCommand("nektar-memory", agenthooks.ProviderClaudeCode)
-	events := []string{"PreCompact", "PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"}
-	hooks := make(map[string]any, len(events))
-	for _, ev := range events {
-		hooks[ev] = []map[string]any{{
-			"hooks": []map[string]any{{
-				"type":    "command",
-				"command": cmd,
-			}},
-		}}
-	}
-	b, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(b, '\n'), nil
-}
-
-// RenderCursorPluginHooksJSON deterministically renders `.cursor-plugin/hooks/hooks.json`.
-func RenderCursorPluginHooksJSON() ([]byte, error) {
-	cmd := FormatHookRunCommand("nektar-memory", agenthooks.ProviderCursor)
-	events := []string{"beforeSubmitPrompt", "postToolUse", "preCompact", "preToolUse", "sessionStart", "stop"}
-	hooks := make(map[string]any, len(events))
-	for _, ev := range events {
-		hooks[ev] = []map[string]any{{
-			"type":    "command",
-			"command": cmd,
-		}}
-	}
-	b, err := json.MarshalIndent(map[string]any{
-		"version": 1,
-		"hooks":   hooks,
-	}, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(b, '\n'), nil
 }

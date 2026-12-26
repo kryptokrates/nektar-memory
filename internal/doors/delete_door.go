@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -17,16 +18,17 @@ func (m *Manager) DeleteDoor(ctx context.Context, vault, doorName string) error 
 	if m == nil || m.db == nil || m.port == nil {
 		return errors.New("doors: manager not initialized")
 	}
-	name := strings.TrimSpace(doorName)
-	if norm := strings.ToUpper(name); norm != "" {
-		name = norm
-	}
+	rawTrim := strings.TrimSpace(doorName)
+	normPath := core.NormalizeDoorPath(rawTrim)
+	normFlat := core.NormalizeDoorIdentifier(rawTrim)
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
 	var targetKey string
 	for k := range st.Doors {
-		if strings.EqualFold(k, doorName) || strings.EqualFold(k, name) {
+		if (normPath != "" && strings.EqualFold(k, normPath)) ||
+			(normFlat != "" && strings.EqualFold(k, normFlat)) ||
+			strings.EqualFold(k, rawTrim) {
 			targetKey = k
 			break
 		}

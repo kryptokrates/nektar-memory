@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // WorkStepKind categorizes one tool execution into a lean, privacy-safe work-proof signal.
@@ -25,7 +27,7 @@ const (
 // typos, and raw searches are never confused with verified knowledge:
 //   - LayerFlightRecorder (1): raw private step log ("searched for onions", intermediate diffs)
 //   - LayerWorkingSummary (2): condensed working state + explicitly marked discarded dead-ends (14d TTL)
-//   - LayerVerifiedLibrary (3): quality-gated durable memory & shareable Proof Cards
+//   - LayerVerifiedLibrary (3): quality-gated durable memory & shareable Delegated Graph Instances
 const (
 	LayerFlightRecorder  = 1
 	LayerWorkingSummary  = 2
@@ -171,7 +173,7 @@ func decodeToolOutputForFailCheck(raw []byte) string {
 }
 
 // SanitizeHomePaths replaces user-specific home directory prefixes (`/Users/alice/...`, `C:\Users\alice\...`)
-// with workspace-relative paths or `~/` so shared memories and Proof Cards never leak local usernames.
+// with workspace-relative paths or `~/` so shared memories and Delegated Graph Instances never leak local usernames.
 func SanitizeHomePaths(raw, cwd string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -196,12 +198,7 @@ func SanitizeHomePaths(raw, cwd string) string {
 }
 
 func firstNonEmptyField(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
+	return sysutil.FirstNonEmpty(vals...)
 }
 
 func isEditToolName(lower string) bool {
@@ -383,7 +380,7 @@ func ExtractDiscardedAttempts(verificationRuns []string) (discarded []string, en
 	return discarded, lastWasFail
 }
 
-// FormatExecutedChain builds a human-readable execution flow line for Proof Cards,
+// FormatExecutedChain builds a human-readable execution flow line for Reconstructive Certificates,
 // e.g. "Research (2) -> 1 dead-end discarded -> Updated 1 file -> Tests passed".
 func FormatExecutedChain(researchSteps, filesModified, verificationRuns, discardedAttempts []string) string {
 	var stages []string

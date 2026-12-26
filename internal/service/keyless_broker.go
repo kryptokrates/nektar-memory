@@ -64,7 +64,7 @@ func maybeOpenKeylessApp(ctx context.Context, cfg Config, dataDir, netName strin
 }
 
 // remoteSignerClient implements memengine.RemoteSigner over peer-authenticated local IPC
-// (zero wallet private keys or Locked Vault access inside nektar-memory).
+// (zero wallet private keys or Vault Access Level seeds inside nektar-memory).
 type remoteSignerClient struct {
 	endpoint string
 	httpCli  *http.Client
@@ -247,7 +247,7 @@ func (c *remoteSignerClient) MintWorkingMemoryKeyRing(ctx context.Context, shard
 	for _, sh := range shards {
 		grants = append(grants, lattice.KeyRingGrantRequest{
 			Shard:        sh,
-			AllowedTiers: []int{0, 25}, // Strictly Public & Working Memory — never Locked Vault (80)!
+			AllowedTiers: []int{0, 25}, // Strictly Public & Context — never Vault (80)!
 			MinEpoch:     0,
 			MaxEpoch:     64,
 		})

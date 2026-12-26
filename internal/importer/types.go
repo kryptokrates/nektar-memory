@@ -178,7 +178,7 @@ func CommitCandidates(ctx context.Context, mem Store, format Format, rawCandidat
 			if len(rep.Preview) < 25 {
 				prev := n
 				if prev.Locked || prev.HasSecret {
-					prev.Text = "[LOCKED — sealed in Locked Vault]"
+					prev.Text = "[LOCKED — sealed in Vault]"
 				}
 				rep.Preview = append(rep.Preview, prev)
 			}

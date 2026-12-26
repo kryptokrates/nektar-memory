@@ -45,7 +45,7 @@ func cmdShare(args []string) error {
 	fs.StringVar(&branch, "branch", "main", "Branch name")
 	fs.StringVar(&sessionID, "session", "", "Specific work session ID to share (defaults to latest)")
 	fs.Int64Var(&seq, "seq", 0, "Specific note #seq to share")
-	fs.StringVar(&title, "title", "", "Optional Proof Card title override")
+	fs.StringVar(&title, "title", "", "Optional Delegated Graph Instance title override")
 	fs.StringVar(&text, "text", "", "Optional Markdown text to preview and share")
 	fs.StringVar(&outFile, "out", "", "Output path for signed MemoryPacket (.json)")
 	fs.StringVar(&portalURL, "portal", "", "Optional custom self-hosted verify portal URL")
@@ -60,7 +60,7 @@ func cmdShare(args []string) error {
 	fs.BoolVar(&harvestSecrets, "harvest", true, "Vault any detected secrets into encrypted local Secret Doors")
 	fs.BoolVar(&wholeSpace, "whole-space", false, "Export full Space archive (redacting private/locked notes as hash stubs)")
 	fs.BoolVar(&allowDraft, "allow-draft", false, "Allow sharing an unverified or failed Flight-Recorder draft explicitly")
-	fs.BoolVar(&anchor, "anchor", false, "Trigger immediate timestamping before generating Proof Card")
+	fs.BoolVar(&anchor, "anchor", false, "Trigger immediate Clock Anchoring before generating MemoryPacket")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err

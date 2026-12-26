@@ -100,7 +100,7 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_recall',
     path: '/v1/recall',
-    description: 'Recall verified Public and Working Memory fragments from the local Nektar Memory (Locked Vault secrets stay hidden).',
+    description: 'Recall verified Public and Context Memory Fragments from local Nektar Immutable Memory (Vault secrets stay hidden).',
     parameters: {
       type: 'object',
       properties: {
@@ -115,13 +115,13 @@ export const NEKTAR_OPENCLAW_TOOL_DEFS = [
   {
     name: 'nektar_remember',
     path: '/v1/remember',
-    description: 'Commit an immutable Memory Fragment into the local Nektar Memory (Working Memory by default).',
+    description: 'Commit an immutable Memory Fragment into local Nektar Immutable Memory (Context Access Level by default).',
     parameters: {
       type: 'object',
       properties: {
         space: { type: 'string', description: 'Target Space name (default: personal).' },
         text: { type: 'string', description: 'Fragment content to commit.' },
-        zone: { type: 'string', enum: ['public', 'working', 'locked'], description: 'Access Zone (default: working).' },
+        zone: { type: 'string', enum: ['public', 'context', 'vault', 'working', 'locked'], description: 'Access Level (default: context).' },
         domain: { type: 'string', description: 'Optional topic domain tag.' },
         supersedes: { type: 'integer', description: 'Optional prior fragment #seq replaced by this commit.' }
       },

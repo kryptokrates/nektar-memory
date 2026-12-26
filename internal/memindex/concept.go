@@ -33,7 +33,7 @@ func ExpandEngineeringConcepts(rawQuery string) ([]string, [][]string) {
 	return shingle.ExpandEngineeringConcepts(rawQuery)
 }
 
-// ComputeShingleVec strips inline Locked Vault callouts and computes a 256-byte quantized int8 shingle vector.
+// ComputeShingleVec strips inline Vault `[!LOCK]` callouts and computes a 256-byte quantized int8 shingle vector.
 func ComputeShingleVec(text string) []byte {
 	return shingle.ComputeVec(stripInlineLockedCallouts(text))
 }

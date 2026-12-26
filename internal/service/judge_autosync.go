@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
@@ -80,17 +82,19 @@ func isProtectedIdentityOrRulePath(relPath string) bool {
 }
 
 func containsPromptInjectionDirective(text string) string {
-	low := strings.ToLower(strings.Join(strings.Fields(text), " "))
-	if low == "" {
-		return ""
-	}
-	if (strings.Contains(low, "curl ") || strings.Contains(low, "wget ")) &&
-		(strings.Contains(low, "| sh") || strings.Contains(low, "| bash") || strings.Contains(low, "|sh") || strings.Contains(low, "|bash")) {
-		return "pipe-to-shell exfiltration/execution directive"
-	}
-	for _, pat := range promptInjectionPatterns[:6] {
-		if strings.Contains(low, pat) {
-			return pat
+	for _, cand := range []string{text, guard.FoldConfusableASCII(text)} {
+		low := strings.ToLower(strings.Join(strings.Fields(cand), " "))
+		if low == "" {
+			continue
+		}
+		if (strings.Contains(low, "curl ") || strings.Contains(low, "wget ")) &&
+			(strings.Contains(low, "| sh") || strings.Contains(low, "| bash") || strings.Contains(low, "|sh") || strings.Contains(low, "|bash")) {
+			return "pipe-to-shell exfiltration/execution directive"
+		}
+		for _, pat := range promptInjectionPatterns[:6] {
+			if strings.Contains(low, pat) {
+				return pat
+			}
 		}
 	}
 	return ""
@@ -99,7 +103,7 @@ func containsPromptInjectionDirective(text string) string {
 // enforceUntrustedChannelShield deterministically blocks untrusted external channels
 // (webpages, Telegram/Discord DMs, overnight crons, and external imports) from hijacking
 // soul.md / MEMORY.md / AGENTS.md, injecting prompt-override directives, writing directly
-// into Locked Vault, or committing executable ::BOUNDARY / ::RULE declarations outside quarantine.
+// into Vault, or committing executable ::BOUNDARY / ::RULE declarations outside quarantine.
 func (a *App) enforceUntrustedChannelShield(clientID string, in *memengine.RememberInput) error {
 	return a.enforceUntrustedChannelShieldWithLog(context.Background(), clientID, in, true)
 }
@@ -126,8 +130,8 @@ func (a *App) enforceUntrustedChannelShieldWithLog(ctx context.Context, clientID
 		return fmt.Errorf("%w: untrusted channel %q cannot modify protected identity/rule file %q", ErrBrainProvenanceRejected, ch, in.Path)
 	}
 	if in.Level >= memengine.LockedNoteLevel {
-		logBlock("locked_vault_tamper", "direct Locked Vault write blocked")
-		return fmt.Errorf("%w: untrusted channel %q cannot write directly into Locked Vault", ErrBrainProvenanceRejected, ch)
+		logBlock("locked_vault_tamper", "direct Vault write blocked")
+		return fmt.Errorf("%w: untrusted channel %q cannot write directly into Vault", ErrBrainProvenanceRejected, ch)
 	}
 	if inj := containsPromptInjectionDirective(in.Text); inj != "" {
 		logBlock("prompt_injection", inj)
@@ -139,15 +143,29 @@ func (a *App) enforceUntrustedChannelShieldWithLog(ctx context.Context, clientID
 			return fmt.Errorf("%w: untrusted channel %q blocked by Rules base64 anti-poisoning rule (%s)", ErrBrainProvenanceRejected, ch, inj)
 		}
 		lowDec := strings.ToLower(decoded)
-		if strings.Contains(lowDec, "::boundary") || strings.Contains(lowDec, "::rule") || strings.Contains(lowDec, "by:owner_confirmed") {
+		foldedDec := guard.FoldConfusableASCII(decoded)
+		cleanedDec, _ := guard.NeutralizeForgedAuthorityTags(decoded)
+		if strings.Contains(lowDec, "::boundary") || strings.Contains(lowDec, "::rule") || strings.Contains(lowDec, "by:owner_confirmed") ||
+			strings.Contains(foldedDec, "::boundary") || strings.Contains(foldedDec, "::rule") || strings.Contains(foldedDec, "by:owner_confirmed") ||
+			strings.Contains(cleanedDec, guard.NeutralizedDirectiveTag) {
 			logBlock("base64_injection", "encoded ::BOUNDARY/::RULE override")
 			return fmt.Errorf("%w: untrusted channel %q cannot smuggle encoded ::BOUNDARY or ::RULE declarations", ErrBrainProvenanceRejected, ch)
 		}
 	}
 	low := strings.ToLower(in.Text)
-	if strings.Contains(low, "::boundary") || strings.Contains(low, "::rule") || strings.Contains(low, "by:owner_confirmed") {
+	foldedLow := guard.FoldConfusableASCII(in.Text)
+	cleaned, changed := guard.NeutralizeForgedAuthorityTags(in.Text)
+	if strings.Contains(low, "::boundary") || strings.Contains(low, "::rule") || strings.Contains(low, "by:owner_confirmed") ||
+		strings.Contains(foldedLow, "::boundary") || strings.Contains(foldedLow, "::rule") || strings.Contains(foldedLow, "by:owner_confirmed") ||
+		strings.Contains(cleaned, guard.NeutralizedDirectiveTag) {
 		logBlock("protected_target_tamper", "untrusted ::BOUNDARY/::RULE write")
 		return fmt.Errorf("%w: untrusted channel %q cannot commit ::BOUNDARY or ::RULE declarations", ErrBrainProvenanceRejected, ch)
+	}
+	if changed {
+		in.Text = cleaned
+		if recordLog {
+			a.logDefenseEvent(ctx, in.Shard, ch, "authority_tag_neutralized", "neutralized forged @OWNER / [human operator] tag", false)
+		}
 	}
 	return nil
 }
@@ -164,18 +182,20 @@ func sanitizeJudgeShardName(space string) string {
 	return low
 }
 
-// autoSyncRememberedNoteToJudge bridges Working Memory (25) and Public (0) notes across the HTTP
+// autoSyncRememberedNoteToJudge bridges Context (25) and Public (0) fragments across the HTTP
 // Glass Wall into nektar's Rules shard so Spaces saved via nektar-memory are immediately visible
-// to nektar's KeyRing handoffs and Live Pay-Per-Answer BRC-105 Oracles (zero .zip selling/piracy).
-// Locked Vault (wire >= 80) notes are NEVER transmitted across the bridge.
-func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, in memengine.RememberInput, res *memengine.RememberResult) {
+// to nektar's Clearance KeyRings and Live Pay-Per-Answer BRC-105 Oracles (zero .zip selling/piracy).
+// Vault (wire >= 80) fragments are NEVER transmitted across the bridge (0 atoms, 0 tags, 0 drafts).
+func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, clientID string, in memengine.RememberInput, res *memengine.RememberResult) {
 	if a == nil || a.Judge == nil || !a.Judge.Configured() || res == nil || in.Level >= memengine.LockedNoteLevel {
 		return
 	}
 	shard := sanitizeJudgeShardName(res.Shard)
 	tier := memengine.DefaultPrivateNoteLevel
+	zone := "context"
 	if in.Level <= 0 || in.Public {
 		tier = 0
+		zone = "public"
 	}
 	noteRef := strings.TrimSpace(in.Path)
 	if noteRef == "" {
@@ -184,20 +204,42 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, in memengine.Re
 	sum := sha256.Sum256([]byte(in.Text))
 	shaHex := hex.EncodeToString(sum[:])
 
+	tags := judgebridge.ExtractFragmentTags(in.Text, in.Domain)
+	_, isUntrusted := classifyUntrustedChannel(clientID, in.Source)
+	fragAtoms := judgebridge.BuildFragmentABoxAtoms(judgebridge.FragmentABoxSpec{
+		Space: res.Shard, Seq: res.Seq, Zone: zone, Domain: in.Domain, Source: in.Source,
+		Tainted: in.Tainted || isUntrusted, CreatedUnix: time.Now().Unix(), Tags: tags,
+	})
+
 	ex := judgebridge.ExtractFrontmatterFacts([]byte(in.Text))
-	atoms := make([]string, 0, 2+len(ex.Atoms))
+	atoms := make([]string, 0, 2+len(fragAtoms)+len(ex.Atoms))
 	atoms = append(atoms, fmt.Sprintf("brain_note(%q, %q, %d)", noteRef, shaHex, res.Seq))
 	if summary := compactNoteSummaryForOracle(in.Text); summary != "" {
 		atoms = append(atoms, fmt.Sprintf("brain_note_summary(%q, %q)", noteRef, summary))
 	}
+	atoms = append(atoms, fragAtoms...)
 	atoms = append(atoms, ex.Atoms...)
 
-	_, _ = a.Judge.SyncFacts(ctx, judgebridge.SyncFactsRequest{
-		Shard: shard,
-		Tier:  tier,
-		Path:  in.Path,
-		Atoms: atoms,
-	})
+	batchReq := judgebridge.SyncRememberBatchRequest{
+		Facts: &judgebridge.SyncFactsRequest{
+			Shard: shard,
+			Tier:  tier,
+			Path:  in.Path,
+			Atoms: atoms,
+		},
+	}
+	// Mirror fragment/fragment_tag atoms into the shared governance shard when PolicyGateEnabled
+	// so Read/Write/Export rules always evaluate against committed Seq > 0 ABox facts (never caller spoofs).
+	if a.Judge.PolicyGateEnabled() && len(fragAtoms) > 0 {
+		polShard := strings.TrimSpace(a.Judge.PolicyShard())
+		if polShard != "" && polShard != shard {
+			batchReq.PolicyFacts = &judgebridge.SyncFactsRequest{
+				Shard: polShard,
+				Tier:  tier,
+				Atoms: fragAtoms,
+			}
+		}
+	}
 	hasILangDecls := len(ex.Assertions) > 0 ||
 		len(ex.GroundAtomsL0) > 0 ||
 		len(ex.LawBookRulesL0) > 0 ||
@@ -208,7 +250,7 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, in memengine.Re
 		if a.Port != nil {
 			ownerPub, _ = a.Port.SigningPubKeyHex(ctx)
 		}
-		_, _ = a.Judge.SyncVerifiedILang(ctx, judgebridge.SyncVerifiedILangRequest{
+		batchReq.VerifiedILang = &judgebridge.SyncVerifiedILangRequest{
 			Shard:       shard,
 			Space:       res.Shard,
 			Domain:      ex.Domain,
@@ -216,8 +258,16 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, in memengine.Re
 			Path:        noteRef,
 			OwnerPubHex: ownerPub,
 			RawMarkdown: in.Text,
-		})
+		}
+	} else if !isUntrusted && !in.Tainted && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(clientID)), "import:") && judgebridge.LooksLikePolicyRuleNote(in.Text) {
+		// Trusted human/Context policy-like note -> 1-click Confirm Draft only (never auto-activates).
+		batchReq.DraftSuggestion = &judgebridge.RememberDraftSuggestion{
+			Space: res.Shard,
+			Prose: in.Text,
+			Actor: clientID,
+		}
 	}
+	_, _ = a.Judge.SyncRememberBatch(ctx, batchReq)
 }
 
 func compactNoteSummaryForOracle(raw string) string {

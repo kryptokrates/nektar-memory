@@ -207,11 +207,11 @@ func collectShareableFilesForBranch(ctx context.Context, app *service.App, space
 	}
 	latestByPath := make(map[string]memengine.RecalledFragment)
 	for _, r := range recalled {
-		// Strictly withhold Locked Vault notes (Level >= 80, including log/** and siphoned [!LOCK] secrets).
+		// Strictly withhold Vault Access Level fragments (Level >= 80, including log/** and siphoned [!LOCK] secrets).
 		if r.Level >= memengine.LockedNoteLevel {
 			continue
 		}
-		// Public Hub archive replication MUST ONLY disclose Public (Zone 0) fragments — never private Working Memory!
+		// Public Hub archive replication MUST ONLY disclose Public (Level 0) fragments — never private Context!
 		if publicOnly && (r.Level != 0 || !r.Public) {
 			continue
 		}
@@ -396,7 +396,7 @@ func handleExport(ctx context.Context, app *service.App, target *RemoteTarget, r
 			_, _ = fmt.Fprintf(stdout, "error %s %s\n", ref, cleanErr)
 			continue
 		}
-		_, _ = fmt.Fprintf(stderr, "nektar-memory: sealed %d file(s) (%d [!LOCK] Locked Vault, %d logs Locked Vault) into %s/%s",
+		_, _ = fmt.Fprintf(stderr, "nektar-memory: sealed %d file(s) (%d [!LOCK] Vault, %d logs Vault) into %s/%s",
 			rep.FilesCommitted, rep.LockedSiphoned, rep.LogsStreamed, rep.Space, rep.Branch)
 		if rep.HandoffReceipt != "" {
 			_, _ = fmt.Fprintf(stderr, " [handoff proof: %s]", rep.HandoffReceipt)

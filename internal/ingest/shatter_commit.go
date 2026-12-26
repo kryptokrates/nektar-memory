@@ -43,7 +43,7 @@ func isGeneratedReadOnlyIndex(normPath, text string) bool {
 }
 
 // stripMaterializedProjectionWrapper removes synthetic `nektar_*` YAML frontmatter and generated
-// code-drift warning callouts added by `materialize` so re-ingesting an edited folder never pollutes
+// Contextual Drift warning callouts added by `materialize` so re-ingesting an edited folder never pollutes
 // fragments with `nektar_readonly: true` or duplicates pathless free notes (`nektar_seq: N`).
 func stripMaterializedProjectionWrapper(text string) (cleaned string, priorNoteSeq int64) {
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
@@ -173,7 +173,7 @@ func (s *Service) commitLocksForShatteredDoc(
 			Source:        "ingest:lock",
 			Level:         materialize.LockVaultLevel,
 			Class:         materialize.LockVaultClass,
-			Public:        false, // Locked Vault locks are never committed unencrypted/public
+			Public:        false, // Vault locks are never committed unencrypted/public
 			PreserveTree:  true,
 			Principal:     req.Principal,
 			AutoAnchor:    false,
@@ -192,7 +192,7 @@ func (s *Service) commitLocksForShatteredDoc(
 		return nil, nil, err
 	}
 	if len(lockRes) != len(sh.Locks) {
-		return nil, nil, errors.New("ingest: incomplete Locked Vault lock batch commit")
+		return nil, nil, errors.New("ingest: incomplete Vault lock batch commit")
 	}
 
 	refs := make([]boundLockRef, len(sh.Locks))
@@ -200,11 +200,11 @@ func (s *Service) commitLocksForShatteredDoc(
 	for i, lk := range sh.Locks {
 		r := lockRes[i]
 		if r == nil || r.Seq <= 0 {
-			return nil, nil, errors.New("ingest: missing Locked Vault lock sequence")
+			return nil, nil, errors.New("ingest: missing Vault lock sequence")
 		}
 		stored, gErr := s.mem.DB().GetFragment(repo, r.Seq)
 		if gErr != nil || stored.Level < materialize.LockVaultLevel || len(stored.Ciphertext) == 0 {
-			return nil, nil, fmt.Errorf("ingest: Locked Vault encryption check failed for %s#%d", repo, r.Seq)
+			return nil, nil, fmt.Errorf("ingest: Vault encryption check failed for %s#%d", repo, r.Seq)
 		}
 		fullEH := core.ToHex(core.ComputeEH(stored.Ciphertext))
 		eh16 := fullEH
@@ -285,7 +285,7 @@ func buildShatteredFileInputs(spec commitFileChunksSpec, lockRefs []boundLockRef
 	}
 
 	const maxRefinesPerInput = 32
-	// Keep parent fragment at its requested zone (Public/Working Memory); do not attach
+	// Keep parent fragment at its requested Access Level (Public/Context); do not attach
 	// parent -> lock(L80) RefinementRefines edges (which rightly trigger Bell-LaPadula elevation).
 	// The Explorer derives parent <-> lock links directly from {{NEKTAR_LOCK:space#seq:...}} tokens.
 	remRefines := append([]core.RefinementEdge(nil), spec.refines...)

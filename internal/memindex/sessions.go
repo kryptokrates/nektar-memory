@@ -129,7 +129,7 @@ func humanQualityBadge(tier string) string {
 	}
 }
 
-// FormatMarkdown renders a SessionCapsule using the 5-field Proof Card structure
+// FormatMarkdown renders a SessionCapsule using the 5-field Reconstructive Certificate summary structure
 // (Task · Result · Evidence · Executed · Status + explicitly isolated Discarded Dead-Ends).
 func (c SessionCapsule) FormatMarkdown() string {
 	var sb strings.Builder

@@ -1,10 +1,8 @@
 package dock
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
 // TargetSpec declaratively describes one AI client supported by Nektar's docking engine.
@@ -70,112 +68,5 @@ func AllTargets(home string) []TargetSpec {
 		{ID: "openai", Label: "OpenAI SDK / Responses", Tier: "L1", TierLabel: "MCP Tools (Agents SDK)", Summary: "Writes NEKTAR_MCP_URL env and OpenAI Agents SDK MCP config.", Kind: "openai", Path: filepath.Join(home, ".nektar", "openai.env"), OneClick: true},
 		{ID: "open-webui", Label: "Open WebUI", Tier: "L2", TierLabel: "Admin UI · Streamable HTTP", Summary: "Configure via Open WebUI Admin Settings -> External Tools -> Add MCP (Streamable HTTP).", Kind: "open-webui", Path: filepath.Join(home, ".nektar", "open-webui-mcp.json"), OneClick: false, Note: "http://127.0.0.1:18420/mcp"},
 		{ID: "postman", Label: "Postman", Tier: "L1", TierLabel: "UI Import · MCP Client", Summary: "Import Nektar MCP snippet via Postman New -> MCP (generates ~/.nektar/postman-mcp.json).", Kind: "postman", Path: filepath.Join(home, ".nektar", "postman-mcp.json"), OneClick: false, Note: "nektar dock postman"},
-	}
-}
-
-// ApplyProject writes (or removes) team-shareable, repo-scoped Nektar docking files inside projectDir:
-//   - <projectDir>/.mcp.json (portable "command": "nektar" unless opts.PinExe is true)
-//   - <projectDir>/.agents/skills/nektar-memory/SKILL.md (agentskills.io standard)
-//   - <projectDir>/.cursor/rules/nektar-memory.mdc (alwaysApply Cursor grounding rule)
-func ApplyProject(projectDir string, opts Options) ApplyResult {
-	dir := strings.TrimSpace(projectDir)
-	if dir == "" {
-		var err error
-		dir, err = os.Getwd()
-		if err != nil {
-			return ApplyResult{Client: "project", Label: "Project Repo", Level: "L2", Error: err.Error()}
-		}
-	}
-	cmd := "nektar"
-	if opts.PinExe && strings.TrimSpace(opts.ExePath) != "" {
-		cmd = strings.TrimSpace(opts.ExePath)
-	}
-	mcpPath := filepath.Join(dir, ".mcp.json")
-	skillPath := filepath.Join(dir, ".agents", "skills", "nektar-memory", "SKILL.md")
-	cursorRule := filepath.Join(dir, ".cursor", "rules", "nektar-memory.mdc")
-
-	res := ApplyResult{
-		Client: "project",
-		Label:  "Project (" + filepath.Base(dir) + ")",
-		Level:  "L2",
-		Files:  []string{mcpPath, skillPath, cursorRule},
-	}
-
-	entry := map[string]any{"command": cmd, "args": mcpCommandArgs(opts.EnableMarket)}
-	mChanged, mErr := MergeOrRemoveJSONEntry(mcpPath, "mcpServers", "nektar", entry, opts.Dry, opts.Uninstall)
-	if mErr != nil {
-		res.Error = mErr.Error()
-		res.Notes = append(res.Notes, ".mcp.json error: "+mErr.Error())
-		return res
-	}
-	if mChanged {
-		res.Changed = true
-		res.Notes = append(res.Notes, ".mcp.json -> "+mcpPath)
-	} else if !opts.Uninstall {
-		res.Notes = append(res.Notes, mcpPath)
-	}
-	if opts.Uninstall && !opts.Dry {
-		removeEmptyMCPJSON(mcpPath)
-	}
-
-	if sChanged, preserved, sErr := installManagedSkill(skillPath, opts.Dry, opts.Uninstall); sErr != nil {
-		res.Error = sErr.Error()
-		res.Notes = append(res.Notes, "skill error: "+sErr.Error())
-	} else if sChanged {
-		res.Changed = true
-		res.Notes = append(res.Notes, "skill -> "+skillPath)
-	} else if preserved {
-		res.Notes = append(res.Notes, "preserved user-edited "+skillPath)
-	}
-
-	if rChanged, preserved, rErr := installManagedCursorRule(cursorRule, opts.Dry, opts.Uninstall); rErr != nil {
-		res.Notes = append(res.Notes, "cursor rule error: "+rErr.Error())
-	} else if rChanged {
-		res.Changed = true
-		res.Notes = append(res.Notes, "cursor rule -> "+cursorRule)
-	} else if preserved {
-		res.Notes = append(res.Notes, "preserved user-edited "+cursorRule)
-	}
-	if !opts.Uninstall {
-		if planFiles := discoverStandardPlanMarkdown(dir); len(planFiles) > 0 {
-			res.Notes = append(res.Notes, "plan .md detected ("+strings.Join(planFiles, ", ")+") — keep > [!LOCK] blocks sealed in your Locked Vault via `nektar-memory`")
-		}
-	}
-	return res
-}
-
-func discoverStandardPlanMarkdown(dir string) []string {
-	candidates := []string{"PLAN.md", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "SPEC.md", "TODO.md", "ARCHITECTURE.md"}
-	var found []string
-	for _, name := range candidates {
-		if fileExists(filepath.Join(dir, name)) {
-			found = append(found, name)
-		}
-	}
-	for _, globPat := range []string{
-		filepath.Join(dir, "docs", "*.md"),
-		filepath.Join(dir, ".cursor", "plans", "*.md"),
-	} {
-		matches, _ := filepath.Glob(globPat)
-		for _, m := range matches {
-			if rel, err := filepath.Rel(dir, m); err == nil {
-				found = append(found, filepath.ToSlash(rel))
-			}
-			if len(found) >= 6 {
-				return found[:6]
-			}
-		}
-	}
-	return found
-}
-
-func removeEmptyMCPJSON(p string) {
-	raw, err := os.ReadFile(p) //nolint:gosec // project .mcp.json path
-	if err != nil {
-		return
-	}
-	trimmed := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(raw), "\n", ""), " ", ""))
-	if trimmed == `{}` || trimmed == `{"mcpServers":{}}` {
-		_ = os.Remove(p)
 	}
 }

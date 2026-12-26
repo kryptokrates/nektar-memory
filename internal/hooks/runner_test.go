@@ -249,26 +249,6 @@ func TestTier1HookRunnerPrePostSecretGuardAndStopDirectives(t *testing.T) {
 	}
 }
 
-func TestSnapshotAndDiffWorkspaceTextFilesForWrap(t *testing.T) {
-	repoDir := t.TempDir()
-	f1 := filepath.Join(repoDir, "main.go")
-	if err := os.WriteFile(f1, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := SnapshotWorkspaceTextFiles(repoDir, 100, 64<<10)
-	if err := os.WriteFile(f1, []byte("package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"ok\") }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	after := SnapshotWorkspaceTextFiles(repoDir, 100, 64<<10)
-	changed, diff := DiffWorkspaceSnapshots(before, after)
-	if len(changed) != 1 || changed[0] != "main.go" {
-		t.Fatalf("expected [main.go] changed, got %v", changed)
-	}
-	if !bytes.Contains(diff, []byte("+import \"fmt\"")) {
-		t.Fatalf("expected unified diff to contain added import, got:\n%s", string(diff))
-	}
-}
-
 func TestPrefetchSuppressesPausedAndDisallowedSpaceNotes(t *testing.T) {
 	mem := newTestHookMemory(t)
 	ctx := context.Background()

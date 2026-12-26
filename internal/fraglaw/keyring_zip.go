@@ -16,14 +16,14 @@ import (
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-core/sysutil"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
 var (
-	ErrLockedVaultKeyRingForbidden = errors.New("service: Locked Vault secrets (wire >= 80) can never be included in a scoped handoff KeyRing")
-	reNoteSlugSafe                 = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	ErrLockedVaultKeyRingForbidden = errors.New("service: Vault Access Level secrets (wire >= 80) can never be included in a scoped Clearance KeyRing")
 	reJudgeShardSafe               = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
@@ -118,12 +118,7 @@ func SanitizeJudgeShard(space string) string {
 }
 
 func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
+	return sysutil.FirstNonEmpty(vals...)
 }
 
 func IssueScopedBrainKeyRing(ctx context.Context, env Env, in ScopedBrainKeyRingInput, persistMeta bool, label string) (*lattice.KeyRing, error) {
@@ -286,10 +281,6 @@ func OpenFragmentWithKeyRing(r store.FragmentRecord, sess *lattice.KeyRingSessio
 		return nil, false
 	}
 	return plain, true
-}
-
-func SafeImportQuarantineDir(space string) string {
-	return "memory/imports/" + reNoteSlugSafe.ReplaceAllString(space, "_")
 }
 
 func sortedAccessZoneNames(allowedTierSet map[int]bool) []string {

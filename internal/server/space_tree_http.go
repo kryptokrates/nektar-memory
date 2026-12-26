@@ -77,8 +77,8 @@ func (s *Server) handlePauseSpaceNote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSpacePromotePublic promotes an explicit owner-checked list of Working Memory files in a Space
-// to Public (level 0) after running secret-safety checks and refusing any Locked Vault item fail-closed.
+// handleSpacePromotePublic promotes an explicit owner-checked list of Context files in a Space
+// to Public (level 0) after running secret-safety checks and refusing any Vault item fail-closed.
 func (s *Server) handleSpacePromotePublic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.App == nil || s.App.Engine == nil {
@@ -129,7 +129,7 @@ func (s *Server) handleSpacePromotePublic(w http.ResponseWriter, r *http.Request
 		low := strings.ToLower(txt)
 		if strings.Contains(low, "[!lock]") || strings.Contains(low, "[!only-me]") ||
 			strings.Contains(low, "nektar:redacted") || strings.Contains(low, "nektar_lock") {
-			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("fragment %s#%d contains a Locked Vault span and cannot be promoted to Public", space, seq))
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("fragment %s#%d contains a Vault span and cannot be promoted to Public", space, seq))
 			return
 		}
 		label := rec.Path
@@ -245,7 +245,7 @@ func (s *Server) validatePublicPromotionPath(
 	low := strings.ToLower(view.Text)
 	if strings.Contains(low, "[!lock]") || strings.Contains(low, "[!only-me]") ||
 		strings.Contains(low, "nektar:redacted") || strings.Contains(low, "nektar_lock") {
-		return publicPromotionCandidate{}, false, http.StatusUnprocessableEntity, fmt.Errorf("%q contains a Locked Vault block and cannot be promoted to Public as a whole file", p)
+		return publicPromotionCandidate{}, false, http.StatusUnprocessableEntity, fmt.Errorf("%q contains a Vault block and cannot be promoted to Public as a whole file", p)
 	}
 	if err := doors.CheckPushSecretSafety(p, []byte(view.Text)); err != nil {
 		return publicPromotionCandidate{}, false, http.StatusUnprocessableEntity, err
@@ -256,8 +256,8 @@ func (s *Server) validatePublicPromotionPath(
 	return publicPromotionCandidate{path: p, text: view.Text, seq: latestSeq}, false, 0, nil
 }
 
-// handleSpacePublicRecall serves deterministic Level-0 Public-zone recall ONLY (used by the
-// BRC-105 Live Oracle tunnel on :18420; Working Memory and Locked Vault are strictly excluded).
+// handleSpacePublicRecall serves deterministic Level-0 Public Access Level recall ONLY (used by the
+// BRC-105 Live Oracle tunnel on :18420; Context and Vault are strictly excluded).
 func (s *Server) handleSpacePublicRecall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.App == nil {
@@ -303,7 +303,7 @@ func (s *Server) handleSpaceTree(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-// handleSpaceFile reads one file at the Space branch head. Locked Vault files require explicit
+// handleSpaceFile reads one file at the Space branch head. Vault Access Level files require explicit
 // `locked=1` (owner reveal) and are audited; they are never returned otherwise.
 func (s *Server) handleSpaceFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

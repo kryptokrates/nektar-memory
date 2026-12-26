@@ -13,7 +13,7 @@ import (
 )
 
 // Migration creates SQLite tables for Pinned Rule pins, Fragment-to-Gate Rule bindings,
-// secret-free Handoff Key metadata, Memory Defense event ring buffer, and domain-scoped Door skip hashes.
+// secret-free Clearance KeyRing metadata, Memory Defense event ring buffer, and domain-scoped Door skip hashes.
 func Migration(tx *sql.Tx) error {
 	const ddl = `
 CREATE TABLE IF NOT EXISTS authority_fragments (
@@ -368,7 +368,7 @@ func HasActiveLawGate(ctx context.Context, db *store.DB, shard string, seq int64
 	return rdb.QueryRowContext(ctx, `SELECT 1 FROM active_law_fragments WHERE shard = ? AND seq = ? LIMIT 1`, shard, seq).Scan(&n) == nil
 }
 
-// IssuedKeyRingMeta persists secret-free Handoff Key metadata (zero GGM seeds ever stored).
+// IssuedKeyRingMeta persists secret-free Clearance KeyRing metadata (zero GGM seeds ever stored).
 type IssuedKeyRingMeta struct {
 	ClearanceRoot string `json:"clearanceRoot"`
 	Space         string `json:"space"`

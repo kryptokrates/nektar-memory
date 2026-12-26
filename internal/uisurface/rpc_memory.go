@@ -12,6 +12,7 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-core/sysutil"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/fraglaw"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
@@ -151,6 +152,8 @@ func Dispatch(ctx context.Context, app *service.App, req RPCRequest) (any, error
 		return execVaultRotate(ctx, app, req)
 	case "vault.shred":
 		return execVaultShred(ctx, app, req)
+	case "vault.history":
+		return BuildVaultHistory(ctx, app, req)
 	default:
 		return nil, fmt.Errorf("uisurface: unsupported op %q", req.Op)
 	}
@@ -702,10 +705,5 @@ func buildMemoryHistory(ctx context.Context, app *service.App, req RPCRequest) (
 }
 
 func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
+	return sysutil.FirstNonEmpty(vals...)
 }

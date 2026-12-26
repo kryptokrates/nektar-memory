@@ -37,7 +37,7 @@ type ClientStatus struct {
 	LastSeenAt      int64    `json:"lastSeenAt,omitempty"`      // unix ms of latest live MCP/HTTP tool call from this client
 	LastTool        string   `json:"lastTool,omitempty"`        // latest tool invoked by this client
 	Calls           int64    `json:"calls,omitempty"`           // count of live MCP/HTTP calls observed in this daemon session
-	VaultAllowed    bool     `json:"vaultAllowed,omitempty"`    // whether this docked app is explicitly unlocked to read Locked Vault (wire 80) notes
+	VaultAllowed    bool     `json:"vaultAllowed,omitempty"`    // whether this docked app is explicitly unlocked to read Vault Access Level (wire 80) fragments
 	Note            string   `json:"note,omitempty"`
 }
 
@@ -491,6 +491,7 @@ func Apply(opts Options, targets []string) []ApplyResult {
 
 	var results []ApplyResult
 	wantUniversalSkill := false
+	snap := beginDockBackup(home, opts.Dry)
 
 	for _, t := range AllTargets(home) {
 		if explicit && !selected[t.ID] {
@@ -499,6 +500,7 @@ func Apply(opts Options, targets []string) []ApplyResult {
 		if !explicit && !shouldAutoDockSpec(home, t, checkPath) {
 			continue
 		}
+		snap.captureSpec(home, t)
 		res := applySpec(home, exePath, liveURL, mcpURL, t, opts)
 		res.RequiresRestart = t.RequiresRestart
 		results = append(results, res)
@@ -511,6 +513,7 @@ func Apply(opts Options, targets []string) []ApplyResult {
 		agentSkill := filepath.Join(home, ".agents", "skills", "nektar-memory", "SKILL.md")
 		_, _ = installEmbeddedSkill(agentSkill, opts.Dry, opts.Uninstall)
 	}
+	_, _ = snap.commit()
 	return results
 }
 

@@ -129,7 +129,7 @@ func cmdUndo(args []string) error {
 		for _, it := range resp.Items {
 			fmt.Printf("  • %s  [%s]  %s (%s)\n", it.ID, formatCountdown(it.RemainingSec), it.Preview, it.Space)
 		}
-		fmt.Println("\nRun `nektar-memory undo` to cancel the newest item before timestamping.")
+		fmt.Println("\nRun `nektar-memory undo` to cancel the newest item before Clock Anchoring.")
 		return nil
 	}
 
@@ -152,7 +152,7 @@ func cmdUndo(args []string) error {
 	if asJSON || !isTTY {
 		return printJSON(res)
 	}
-	fmt.Printf("✓ Undone before timestamping: %s\n", res.Preview)
+	fmt.Printf("✓ Undone before Clock Anchoring: %s\n", res.Preview)
 	if res.Seq > 0 {
 		fmt.Printf("  Removed %s#%d from local memory.\n", res.Space, res.Seq)
 	}

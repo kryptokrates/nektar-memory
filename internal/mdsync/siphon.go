@@ -12,6 +12,8 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 var (
@@ -21,7 +23,6 @@ var (
 	reLockedAlertHeader = regexp.MustCompile(`(?i)^\[\!LOCKED\]\s*`)
 	reLockedRefToken    = regexp.MustCompile("`([a-zA-Z0-9._/-]+)#([0-9]+)`")
 	reLockedEHToken     = regexp.MustCompile("`eh:([0-9a-fA-F]{8,64})`")
-	reSlugNonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
 	reHTMLOnlyMeOpen    = regexp.MustCompile(`(?i)<!--\s*nektar:(?:only[-_]me|lock)\s*-->`)
 	reHTMLOnlyMeClose   = regexp.MustCompile(`(?i)<!--\s*/nektar:(?:only[-_]me|lock)\s*-->`)
 	reBracketOnlyMe     = regexp.MustCompile(`(?is)\[!?LOCK\](.*?)\[/!?LOCK\]`)
@@ -310,13 +311,7 @@ func lineEndOffset(src []byte, pos int) int {
 
 // SlugifyHeading produces a deterministic URL-safe section anchor slug (`Pricing & Strategy` -> `pricing-strategy`).
 func SlugifyHeading(title string) string {
-	s := strings.ToLower(strings.TrimSpace(title))
-	s = reSlugNonAlnum.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-")
-	if s == "" {
-		return "section"
-	}
-	return s
+	return sysutil.SlugifyHeading(title, 0)
 }
 
 func assignUniqueSlugs(headings []rawHeadingSpan) {

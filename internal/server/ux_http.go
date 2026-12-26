@@ -430,7 +430,7 @@ func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 	in.TreeFileBytes = nil
 	if in.Text == "" && len(in.Blob) > 0 {
 		if !utf8.Valid(in.Blob) && in.Level < memengine.LockedNoteLevel {
-			writeErr(w, http.StatusBadRequest, errors.New("remember: binary blob payload requires Locked Vault level"))
+			writeErr(w, http.StatusBadRequest, errors.New("remember: binary blob payload requires Vault Access Level"))
 			return
 		}
 		if utf8.Valid(in.Blob) {

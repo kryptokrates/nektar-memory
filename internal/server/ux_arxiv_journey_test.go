@@ -79,13 +79,13 @@ func doJSON(t *testing.T, method, url string, body any) (int, map[string]any) {
 }
 
 // AC1: Fragment-First listing includes pathless vertices; Recall(explain=true) exposes deterministic signals
-// and secret-free suppression counts with zero Locked Vault leaks; temporal bounds filter cleanly.
+// and secret-free suppression counts with zero Vault leaks; temporal bounds filter cleanly.
 func TestFragmentFirstListingExplainSignalsAndTemporalBounds(t *testing.T) {
 	ctx := context.Background()
 	app, ts, cli := openTestUXServer(t)
 	const sp = "project/nektar"
 
-	// 1. Pathless Working Memory fragment (Path == "").
+	// 1. Pathless Context fragment (Path == "").
 	r1, err := app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard:  sp,
 		Domain: "auth",
@@ -107,7 +107,7 @@ func TestFragmentFirstListingExplainSignalsAndTemporalBounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remember pathed: %v", err)
 	}
-	// 3. Locked Vault secret containing overlapping keyword "Passkey" — MUST NEVER leak in explain or fragments!
+	// 3. Vault secret containing overlapping keyword "Passkey" — MUST NEVER leak in explain or fragments!
 	const topSecret = "VAULT_CANARY_RECOVERY_PHRASE_99182"
 	_, err = app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: sp,
@@ -119,27 +119,27 @@ func TestFragmentFirstListingExplainSignalsAndTemporalBounds(t *testing.T) {
 		t.Fatalf("remember vault: %v", err)
 	}
 
-	// REST fragment listing includes both pathless r1 and pathed r2, while keeping Locked Vault sealed.
+	// REST fragment listing includes both pathless r1 and pathed r2, while keeping Vault sealed.
 	code, fragOut := doJSON(t, http.MethodGet, ts.URL+"/v1/spaces/project%2Fnektar/fragments", nil)
 	if code != http.StatusOK {
 		t.Fatalf("GET /fragments status=%d out=%+v", code, fragOut)
 	}
 	rawFrags, _ := json.Marshal(fragOut)
 	if strings.Contains(string(rawFrags), topSecret) {
-		t.Fatalf("SECURITY LEAK: Locked Vault secret leaked in /fragments: %s", string(rawFrags))
+		t.Fatalf("SECURITY LEAK: Vault secret leaked in /fragments: %s", string(rawFrags))
 	}
 	frags, _ := fragOut["fragments"].([]any)
 	if len(frags) != 3 {
 		t.Fatalf("expected 3 fragment vertices (pathless + pathed + sealed vault chip), got %d: %s", len(frags), string(rawFrags))
 	}
 
-	// MCP spaces(action="fragments") as agent claude sees r1 & r2, hides Locked Vault.
+	// MCP spaces(action="fragments") as agent claude sees r1 & r2, hides Vault.
 	mcpFrags := callMCPToolJSON(t, ctx, cli, "spaces", map[string]any{"action": "fragments", "space": sp})
 	if int(mcpFrags["visibleCount"].(float64)) != 2 || int(mcpFrags["sealedCount"].(float64)) != 1 {
 		t.Fatalf("unexpected agent fragment counts: %+v", mcpFrags)
 	}
 
-	// MCP recall(explain=true) returns RRF signal scores + zero Locked Vault leak.
+	// MCP recall(explain=true) returns RRF signal scores + zero Vault leak.
 	recExp := callMCPToolJSON(t, ctx, cli, "recall", map[string]any{
 		"space":   sp,
 		"query":   "Passkey WebAuthn timeout",
@@ -149,7 +149,7 @@ func TestFragmentFirstListingExplainSignalsAndTemporalBounds(t *testing.T) {
 	})
 	rawExp, _ := json.Marshal(recExp)
 	if strings.Contains(string(rawExp), topSecret) || strings.Contains(string(rawExp), "vault/recovery.md") {
-		t.Fatalf("SECURITY LEAK: Locked Vault metadata leaked in recall(explain=true): %s", string(rawExp))
+		t.Fatalf("SECURITY LEAK: Vault metadata leaked in recall(explain=true): %s", string(rawExp))
 	}
 	exps, _ := recExp["explanations"].(map[string]any)
 	key1 := "project/nektar#" + jsonNumberString(r1.Seq)
@@ -278,7 +278,7 @@ func TestUntrustedShieldDryRunAndDomainSkipHashes(t *testing.T) {
 	}
 }
 
-// AC3 & AC4: Per-fragment Keyless "View as" (Domain + Epoch + Locked Vault) & Pinned Rules (§9).
+// AC3 & AC4: Per-fragment Keyless "View as" (Domain + Epoch + Vault) & Pinned Rules (§9).
 func TestSimulateViewKeylessLatticeAndAuthorityFragments(t *testing.T) {
 	ctx := context.Background()
 	app, ts, cli := openTestUXServer(t)
@@ -341,7 +341,7 @@ func TestSimulateViewKeylessLatticeAndAuthorityFragments(t *testing.T) {
 		t.Fatalf("expected prose conflict to commit with demotion badge, got err: %v", err)
 	}
 
-	// Mint Handoff Key scoped ONLY to (domain="auth", Epoch 1..1).
+	// Mint Clearance KeyRing scoped ONLY to (domain="auth", Epoch 1..1).
 	kr, err := app.IssueScopedBrainKeyRing(ctx, service.ScopedBrainKeyRingInput{
 		Space:          sp,
 		Label:          "Auth-E1-Auditor",
@@ -367,7 +367,7 @@ func TestSimulateViewKeylessLatticeAndAuthorityFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate "View as Handoff Key" via keyless lattice.NewKeyRingSession:
+	// Simulate "View as Clearance KeyRing" via keyless lattice.NewKeyRingSession:
 	// - fAuth (auth, E1): VISIBLE
 	// - fProse (infra, E1): SEALED (Domain "infra" not in KeyRing) + carries authorityConflictSeq == fAuth.Seq
 	// - fEpoch2 (auth, E2): SEALED (Epoch 2 outside KeyRing [1..1])

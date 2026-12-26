@@ -361,7 +361,7 @@ func TestMCPDefaultSurfaceStrictMECEHygieneAndSecretFreeDoors(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: secret value or operator verifyCmd leaked in hygiene(action=doors): %s", string(rawDoors))
 	}
 
-	// 4. handoff(action="boot_packet") + Locked Vault export rejection!
+	// 4. handoff(action="boot_packet") + Vault Access Level export rejection!
 	bootOut := callMCPToolJSON(t, ctx, cliSess, "handoff", map[string]any{
 		"action": "boot_packet",
 		"space":  "mece-space",

@@ -54,7 +54,7 @@ func (idx *Index) ensureManifoldVersion(ctx context.Context) error {
 }
 
 // ReindexManifold recomputes all deterministic shingle vectors for unlocked documents using openFn.
-// Safe to invoke after a ShingleManifoldVersion() bump; never touches Locked Vault (level >= 80).
+// Safe to invoke after a ShingleManifoldVersion() bump; never touches Vault Access Level (level >= 80).
 func (idx *Index) ReindexManifold(ctx context.Context, docs []struct {
 	Shard string
 	Seq   int64

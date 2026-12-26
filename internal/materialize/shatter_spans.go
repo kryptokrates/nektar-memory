@@ -3,11 +3,12 @@ package materialize
 import (
 	"bytes"
 	"fmt"
-	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func blockNodeSpan(src []byte, n ast.Node) (int, int, bool) {
@@ -82,16 +83,7 @@ func detectFrontmatterEnd(src []byte) int {
 }
 
 func slugifyHeading(title string) string {
-	s := strings.ToLower(strings.TrimSpace(title))
-	s = reSlugClean.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-")
-	if s == "" {
-		return "section"
-	}
-	if len(s) > 36 {
-		s = strings.Trim(s[:36], "-")
-	}
-	return s
+	return sysutil.SlugifyHeading(title, 36)
 }
 
 func splitMarkdownSpans(src []byte) []namedSpan {

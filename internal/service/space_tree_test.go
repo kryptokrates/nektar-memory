@@ -58,7 +58,7 @@ func TestSpaceTreeFoldsSectionsAttributesWritersAndGatesLockedReads(t *testing.T
 	}
 
 	if _, err := app.ReadSpaceFile(ctx, space, "", "", "secrets/bank.md", false); err == nil {
-		t.Fatal("expected plain file read to refuse Locked Vault file")
+		t.Fatal("expected plain file read to refuse Vault Access Level file")
 	}
 	locked, err := app.ReadLockedItem(ctx, space, bank.LockedSeq)
 	if err != nil || !strings.Contains(locked.Text, "TREE-SECRET") {

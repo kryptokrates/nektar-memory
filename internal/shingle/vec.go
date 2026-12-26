@@ -256,7 +256,7 @@ func addSignedFeature(acc *[Dim]float64, feat string, weight float64) {
 }
 
 // ComputeVec computes a 256-byte quantized int8 L2-normalized feature vector over pre-sanitized text.
-// Callers MUST strip inline Locked Vault callouts before passing text.
+// Callers MUST strip inline Vault `[!LOCK]` callouts before passing text.
 func ComputeVec(safeText string) []byte {
 	tokens := TokenizeForConcepts(safeText)
 	if len(tokens) == 0 {

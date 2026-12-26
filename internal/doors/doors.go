@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -86,14 +85,18 @@ type DeviceRecord struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// HallState persists the local borg doors hall membership, epoch, and 256-bit revocation root.
+// HallState persists the local borg doors hall membership, epoch, per-device groupseal wraps, and 256-bit revocation root.
 type HallState struct {
-	Vault             string                  `json:"vault"`
-	Hall              string                  `json:"hall"`
-	Epoch             uint64                  `json:"epoch"`
-	RevocationSMTRoot string                  `json:"revocationSmtRoot"`
-	Devices           map[string]DeviceRecord `json:"devices"`
-	Doors             map[string]DoorEntry    `json:"doors"`
+	Vault              string                  `json:"vault"`
+	Hall               string                  `json:"hall"`
+	OriginHex          string                  `json:"originHex,omitempty"`
+	GroupHex           string                  `json:"groupHex,omitempty"`
+	Epoch              uint64                  `json:"epoch"`
+	EpochKeyCommitment string                  `json:"epochKeyCommitment,omitempty"`
+	EpochWraps         map[string]string       `json:"epochWraps,omitempty"`
+	RevocationSMTRoot  string                  `json:"revocationSmtRoot"`
+	Devices            map[string]DeviceRecord `json:"devices"`
+	Doors              map[string]DoorEntry    `json:"doors"`
 }
 
 // ImportReport summarizes an `env/ledger.env` -> `bsecret://` + `borg` upgrade pass.
@@ -214,17 +217,26 @@ var doorsHallMu sync.Mutex
 
 // Manager coordinates bsecret:// vault records and personal borg device halls inside nektar-memory.
 type Manager struct {
-	db     *store.DB
-	port   *chain.Port
-	groups *bstack.GroupRegistry
+	db        *store.DB
+	port      *chain.Port
+	groups    *bstack.GroupRegistry
+	deviceKey *bstack.LocalDeviceVaultKey
 }
 
 // NewManager creates a cryptographic doors Manager backed by nektar-core's store, BRC-100 wallet, and borg registry.
 func NewManager(db *store.DB, port *chain.Port, groups *bstack.GroupRegistry) *Manager {
+	return NewManagerWithDeviceKey(db, port, groups, nil)
+}
+
+// NewManagerWithDeviceKey constructs a Manager pinned to an explicit non-seed physical LocalDeviceVaultKey
+// (or auto-loads `<dataDir>/device_vault.key` when deviceKey is nil).
+func NewManagerWithDeviceKey(db *store.DB, port *chain.Port, groups *bstack.GroupRegistry, deviceKey *bstack.LocalDeviceVaultKey) *Manager {
 	if groups == nil {
 		groups = bstack.NewGroupRegistry()
 	}
-	return &Manager{db: db, port: port, groups: groups}
+	m := &Manager{db: db, port: port, groups: groups, deviceKey: deviceKey}
+	_, _ = m.ensureDeviceKey()
+	return m
 }
 
 func normVaultName(vault string) string {
@@ -236,114 +248,6 @@ func normVaultName(vault string) string {
 }
 
 const doorsHallShard = "__revocations__"
-
-func (m *Manager) loadHall(vault string) *HallState {
-	v := normVaultName(vault)
-	st := &HallState{
-		Vault:   v,
-		Hall:    bstack.NormalizeBorgHall("doors_" + v),
-		Epoch:   1,
-		Devices: make(map[string]DeviceRecord),
-		Doors:   make(map[string]DoorEntry),
-	}
-	expectedSigner := ""
-	if m != nil && m.port != nil {
-		if spHex, err := m.port.SigningPubKeyHex(context.Background()); err == nil {
-			expectedSigner = strings.ToLower(strings.TrimSpace(spHex))
-		}
-	}
-	loadedSigned := false
-	if frags, err := m.db.ListFragments(doorsHallShard); err == nil {
-		for i := len(frags) - 1; i >= 0; i-- {
-			f := frags[i]
-			if f.Forgotten || f.Class != "doors-hall" || len(f.Data) == 0 || len(f.Provenance) == 0 {
-				continue
-			}
-			hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP))
-			if hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
-				continue
-			}
-			prov, pErr := core.ParseProvenance(f.Provenance)
-			if pErr != nil || (expectedSigner != "" && !strings.EqualFold(strings.TrimSpace(prov.SignerPub), expectedSigner)) {
-				continue
-			}
-			var cand HallState
-			if json.Unmarshal(f.Data, &cand) == nil && normVaultName(cand.Vault) == v {
-				st = &cand
-				loadedSigned = true
-				break
-			}
-		}
-	}
-	if st.Devices == nil {
-		st.Devices = make(map[string]DeviceRecord)
-	}
-	if st.Doors == nil {
-		st.Doors = make(map[string]DoorEntry)
-	}
-	if !loadedSigned && m != nil && m.port != nil {
-		if ownerPub := strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex())); ownerPub != "" {
-			if _, exists := st.Devices[ownerPub]; !exists {
-				st.Devices[ownerPub] = DeviceRecord{
-					PubHex:    ownerPub,
-					Label:     "local-owner",
-					Active:    true,
-					Epoch:     st.Epoch,
-					UpdatedAt: time.Now().Unix(),
-				}
-			}
-		}
-	}
-	st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
-	now := time.Now().Unix()
-	for k, de := range st.Doors {
-		if core.IsTopDoorKind(de.Kind) {
-			de.Top = true
-		}
-		if de.Top && de.GrantMode == "" {
-			de.GrantMode = "once"
-		} else if de.GrantMode == "" {
-			de.GrantMode = "standing"
-		}
-		de.Stale = de.LastVerifiedAt <= 0 || (now-de.LastVerifiedAt) > DoorStaleSeconds
-		st.Doors[k] = de
-	}
-	return st
-}
-
-func (m *Manager) saveHall(st *HallState) error {
-	if m == nil || m.db == nil || m.port == nil {
-		return errors.New("doors: manager db and wallet port required to sign hall state")
-	}
-	st.RevocationSMTRoot = computeDeviceRevocationRoot(st)
-	b, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	nowUnix := time.Now().Unix()
-	signPubHex, pkErr := m.port.SigningPubKeyHex(context.Background())
-	if pkErr != nil {
-		return fmt.Errorf("doors: resolve signing pubkey for hall state: %w", pkErr)
-	}
-	prov := core.Provenance{Source: "doors:hall", Time: nowUnix, SignerPub: strings.ToLower(strings.TrimSpace(signPubHex))}
-	sig, sErr := m.port.SignDigest(context.Background(), core.ProvenanceDigest(b, prov))
-	if sErr != nil {
-		return fmt.Errorf("doors: sign hall state: %w", sErr)
-	}
-	prov.Signature = sig
-	provBytes, pErr := core.SerializeProvenanceChecked(prov)
-	if pErr != nil {
-		return pErr
-	}
-	hdp := core.ComputeHDPV2(b, prov)
-	leaf := core.ComputeLeaf(core.Fragment{Data: b, Provenance: prov, HDP: hdp, RecordClass: core.RecordClassFragment, Level: 0})
-	_, _, err = m.db.AppendFragment(store.FragmentRecord{
-		Shard: doorsHallShard, HDP: core.ToHex(hdp), Leaf: core.ToHex(leaf),
-		Data: b, Provenance: provBytes, Level: 0, Class: "doors-hall",
-		RecordClass: core.RecordClassFragment, CreatedAt: nowUnix, BatchN: -1, LeafIndex: -1,
-	})
-	return err
-}
 
 func computeDeviceRevocationRoot(st *HallState) string {
 	smt := merkle.NewSparseMerkleTree()
@@ -391,12 +295,19 @@ func (m *Manager) ImportLedgerEnv(ctx context.Context, vault string, raw []byte)
 
 	now := time.Now().Unix()
 	effEpoch := max(st.Epoch, uint64(1))
+	epochKey, origin, group, ekErr := m.ensureHallEpochKeyLocked(st)
+	if ekErr != nil {
+		return nil, ekErr
+	}
+	defer core.Zero32Array(&epochKey)
+	devPub := m.DevicePubHex()
 	imported := make([]DoorEntry, 0, len(keys))
 	for _, k := range keys {
 		val := entries[k]
 		rec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
-			KV: m.db, OwnerWallet: w, OrgPub: orgPub,
-			VaultName: st.Vault, SecretName: k, Epoch: effEpoch, Value: val,
+			KV: m.db, OwnerWallet: w, OrgPub: orgPub, Hall: st.Hall, Origin: origin, GroupID: group,
+			VaultName: st.Vault, SecretName: k, Epoch: effEpoch,
+			ExplicitEpochKey: &epochKey, SelfWrapDevicePubHex: devPub, Value: val,
 		})
 		core.ZeroBytes(val)
 		if sErr != nil {
@@ -457,13 +368,19 @@ func (m *Manager) EnrollDevice(vault, devicePubHex, label string) (*HallState, e
 		Epoch:     st.Epoch,
 		UpdatedAt: time.Now().Unix(),
 	}
+	epochKey, _, _, ekErr := m.ensureHallEpochKeyLocked(st)
+	core.Zero32Array(&epochKey)
+	if ekErr != nil {
+		return nil, ekErr
+	}
 	if err := m.saveHall(st); err != nil {
 		return nil, err
 	}
 	return st, nil
 }
 
-// RevokeDevice revokes a lost or compromised device key, updates RevocationSMTRoot, and rotates the hall epoch.
+// RevokeDevice revokes a lost or compromised device key, updates RevocationSMTRoot, draws a fresh
+// non-seed random epoch key wrapped ONLY to remaining active devices via `bcommon/groupseal`, and rotates door ciphertexts.
 func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	pub := strings.ToLower(strings.TrimSpace(devicePubHex))
 	if _, _, err := core.ParseStrictCompressedPubKey(pub); err != nil {
@@ -472,13 +389,14 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
-	st.Epoch++
+	st.Epoch = max(st.Epoch, uint64(1)) + 1
 	rec := st.Devices[pub]
 	rec.PubHex = pub
 	rec.Active = false
 	rec.Epoch = st.Epoch
 	rec.UpdatedAt = time.Now().Unix()
 	st.Devices[pub] = rec
+
 	if err := m.rotateHallDoorsToEpochLocked(context.Background(), st); err != nil {
 		return nil, err
 	}
@@ -496,7 +414,35 @@ func (m *Manager) RevokeDevice(vault, devicePubHex string) (*HallState, error) {
 }
 
 func (m *Manager) rotateHallDoorsToEpochLocked(ctx context.Context, st *HallState) error {
-	if m == nil || m.db == nil || m.port == nil || st == nil || len(st.Doors) == 0 {
+	if m == nil || m.db == nil || m.port == nil || st == nil {
+		return nil
+	}
+	origin, group, oErr := parseOrInitHallOriginGroup(st)
+	if oErr != nil {
+		return oErr
+	}
+	var priorKeyPtr *[32]byte
+	var priorKey [32]byte
+	if len(st.Doors) > 0 {
+		prevEpoch := max(st.Epoch-1, uint64(1))
+		pk, hasWraps, uErr := m.unwrapHallEpochKeyAt(st, origin, group, prevEpoch)
+		if uErr != nil {
+			return fmt.Errorf("doors: unwrap prior hall epoch %d key: %w", prevEpoch, uErr)
+		}
+		if hasWraps {
+			priorKey = pk
+			priorKeyPtr = &priorKey
+		}
+	}
+	defer core.Zero32Array(&priorKey)
+
+	newEpochKey, _, _, mErr := m.mintFreshHallEpochKeyLocked(st, origin, group)
+	if mErr != nil {
+		return mErr
+	}
+	defer core.Zero32Array(&newEpochKey)
+
+	if len(st.Doors) == 0 {
 		return nil
 	}
 	w := m.port.WalletInterface()
@@ -511,15 +457,17 @@ func (m *Manager) rotateHallDoorsToEpochLocked(ctx context.Context, st *HallStat
 	sort.Strings(names)
 	hc := sysutil.SafeHTTPClientForNetwork("", 5*time.Second)
 	now := time.Now().Unix()
+	devPub := m.DevicePubHex()
 	for _, k := range names {
 		de := st.Doors[k]
-		plain, uErr := bstack.ResolveBsecretURIAtEpoch(ctx, m.db, w, hc, de.URI, 0)
+		plain, uErr := m.resolveDoorAtHallEpoch(ctx, st, hc, de.URI, 0, priorKeyPtr)
 		if uErr != nil {
 			return fmt.Errorf("doors: unseal %q for epoch %d rotation: %w", k, st.Epoch, uErr)
 		}
 		newRec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
-			KV: m.db, OwnerWallet: w, OrgPub: orgPub,
-			VaultName: st.Vault, SecretName: k, Epoch: st.Epoch, Value: plain,
+			KV: m.db, OwnerWallet: w, OrgPub: orgPub, Hall: st.Hall, Origin: origin, GroupID: group,
+			VaultName: st.Vault, SecretName: k, Epoch: st.Epoch,
+			ExplicitEpochKey: &newEpochKey, SelfWrapDevicePubHex: devPub, Value: plain,
 		})
 		core.ZeroBytes(plain)
 		if sErr != nil {
@@ -544,7 +492,7 @@ func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex 
 			Event:   "door_unlock",
 			Actor:   callerPubHex,
 			Space:   normVaultName(vault),
-			Target:  core.NormalizeDoorIdentifier(doorName),
+			Target:  core.NormalizeDoorPath(doorName),
 			Outcome: "denied_hall_membership",
 		})
 		return nil, nil, err
@@ -554,7 +502,7 @@ func (m *Manager) UnlockDoor(ctx context.Context, vault, doorName, callerPubHex 
 		minEpoch = st.Epoch
 	}
 	hc := sysutil.SafeHTTPClientForNetwork("", 5*time.Second)
-	val, err := bstack.ResolveBsecretURIAtEpoch(ctx, m.db, m.port.WalletInterface(), hc, de.URI, minEpoch)
+	val, err := m.resolveDoorAtHallEpoch(ctx, st, hc, de.URI, minEpoch, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -579,7 +527,7 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 	if m == nil || m.db == nil || m.port == nil {
 		return nil, errors.New("doors: manager not initialized")
 	}
-	name := core.NormalizeDoorIdentifier(in.Name)
+	name := core.NormalizeDoorPath(in.Name)
 	if name == "" {
 		return nil, errors.New("doors: valid door name is required")
 	}
@@ -599,10 +547,16 @@ func (m *Manager) AddDoor(ctx context.Context, in AddDoorInput) (*DoorEntry, err
 	defer doorsHallMu.Unlock()
 	st := m.loadHall(in.Vault)
 	effEpoch := max(st.Epoch, uint64(1))
+	epochKey, origin, group, ekErr := m.ensureHallEpochKeyLocked(st)
+	if ekErr != nil {
+		return nil, ekErr
+	}
+	defer core.Zero32Array(&epochKey)
 	valCopy := append([]byte(nil), in.Value...)
 	rec, sErr := bstack.PutBsecretVaultSecretAtEpoch(ctx, bstack.PutBsecretEpochInput{
-		KV: m.db, OwnerWallet: w, OrgPub: orgPub,
-		VaultName: st.Vault, SecretName: name, Epoch: effEpoch, Value: valCopy,
+		KV: m.db, OwnerWallet: w, OrgPub: orgPub, Hall: st.Hall, Origin: origin, GroupID: group,
+		VaultName: st.Vault, SecretName: name, Epoch: effEpoch,
+		ExplicitEpochKey: &epochKey, SelfWrapDevicePubHex: m.DevicePubHex(), Value: valCopy,
 	})
 	core.ZeroBytes(valCopy)
 	if sErr != nil {
@@ -670,8 +624,11 @@ func (m *Manager) VerifyMemberAndLookup(vault, doorName, callerPubHex string) (*
 		return nil, st, pub, fmt.Errorf("%w: %s (hall=%s epoch=%d smtRoot=%s)",
 			ErrDeviceRevokedOrUnauthorized, pub, st.Hall, st.Epoch, st.RevocationSMTRoot)
 	}
-	normName := core.NormalizeDoorIdentifier(doorName)
+	normName := core.NormalizeDoorPath(doorName)
 	de, exists := st.Doors[normName]
+	if !exists {
+		de, exists = st.Doors[core.NormalizeDoorIdentifier(doorName)]
+	}
 	if !exists {
 		de, exists = st.Doors[strings.TrimSpace(doorName)]
 	}
@@ -686,8 +643,12 @@ func (m *Manager) RecordDoorVerified(vault, doorName string, verifiedAtUnix int6
 	doorsHallMu.Lock()
 	defer doorsHallMu.Unlock()
 	st := m.loadHall(vault)
-	normName := core.NormalizeDoorIdentifier(doorName)
+	normName := core.NormalizeDoorPath(doorName)
 	de, ok := st.Doors[normName]
+	if !ok {
+		normName = core.NormalizeDoorIdentifier(doorName)
+		de, ok = st.Doors[normName]
+	}
 	if !ok {
 		de, ok = st.Doors[strings.TrimSpace(doorName)]
 		normName = strings.TrimSpace(doorName)

@@ -2,14 +2,13 @@ package server
 
 import (
 	"crypto/subtle"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/ipc"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // isExplicitlyAllowedOrigin reports whether origin is a local desktop plugin scheme (`app://*` or
@@ -37,28 +36,7 @@ func isExplicitlyAllowedOrigin(origin string) bool {
 }
 
 func isLoopbackHost(hostport string) bool {
-	h := strings.TrimSpace(strings.ToLower(hostport))
-	if h == "" {
-		return false
-	}
-	if parsed, _, err := net.SplitHostPort(h); err == nil {
-		h = parsed
-	}
-	h = strings.Trim(h, "[]")
-	if h == "localhost" {
-		return true
-	}
-	if addr, err := netip.ParseAddr(h); err == nil {
-		return addr.IsLoopback()
-	}
-	return false
-}
-
-func isLoopbackRemoteAddr(remoteAddr string) bool {
-	if strings.TrimSpace(remoteAddr) == "" {
-		return false
-	}
-	return isLoopbackHost(remoteAddr)
+	return sysutil.IsLoopbackHostString(hostport)
 }
 
 func (s *Server) isAllowedMemoryRequestHost(r *http.Request) bool {

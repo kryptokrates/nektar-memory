@@ -20,10 +20,10 @@ func cmdVerify(args []string) error {
 	var cwdFlag, spaceFlag string
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
-	fs.BoolVar(&workspaceMode, "workspace", false, "Audit the current workspace's Memory Space (integrity, trajectories, and live code drift)")
-	fs.StringVar(&cwdFlag, "cwd", "", "Workspace directory override for code-drift verification")
+	fs.BoolVar(&workspaceMode, "workspace", false, "Audit the current workspace's Memory Space (integrity, trajectories, and Contextual Drift)")
+	fs.StringVar(&cwdFlag, "cwd", "", "Workspace directory override for Contextual Drift verification")
 	fs.StringVar(&spaceFlag, "space", "", "Memory Space override for workspace verification")
-	fs.BoolVar(&strict, "strict", false, "Exit non-zero if any workspace memory is code-drifted or stale")
+	fs.BoolVar(&strict, "strict", false, "Exit non-zero if any workspace memory has Contextual Drift or is stale")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err

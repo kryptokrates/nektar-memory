@@ -115,7 +115,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, cross-agent session packets, Rules promotions, and scoped Handoff Keys (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|context, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
+		Description: "Create GitHub PR proofs, cross-agent session packets, Policy Graph Rules promotions, Delegated Graph Instances (`MemoryPacket`), and scoped Clearance KeyRings (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|context, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -236,7 +236,7 @@ func resolveHandoffZonePublicOnly(rawZone string, legacyPublicOnly bool) (bool, 
 	case "context", "working_memory", "working-memory", "working", "private":
 		return false, nil
 	case "vault", "locked_vault", "locked-vault", "locked", "secrets", "secret":
-		return false, errors.New("vault secrets can never be exported in Handoff Keys or MemoryPacket transfers (hint: use zone=\"public\" or zone=\"context\")")
+		return false, errors.New("vault secrets can never be exported in Clearance KeyRings or MemoryPacket Delegated Graph Instances (hint: use zone=\"public\" or zone=\"context\")")
 	default:
 		return false, fmt.Errorf("invalid zone %q (hint: use \"public\" or \"context\")", rawZone)
 	}
@@ -356,12 +356,12 @@ func compactRememberToolSchema() map[string]any {
 		"properties": map[string]any{
 			"text":          map[string]any{"type": "string", "description": "Markdown fragment text to save"},
 			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
-			"zone":          map[string]any{"type": "string", "description": "Access Zone: context (default) | public | vault"},
+			"zone":          map[string]any{"type": "string", "description": "Access Level: context (default) | public | vault"},
 			"domain":        map[string]any{"type": "string", "description": "Optional lattice domain tag (e.g. auth, billing, infra)"},
 			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
 			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
 			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier fragment to supersede append-only"},
-			"cwd":           map[string]any{"type": "string", "description": "Optional workspace path to bind <2ms live code-drift checks"},
+			"cwd":           map[string]any{"type": "string", "description": "Optional workspace path to bind <2ms Contextual Drift checks"},
 			"origin":        map[string]any{"type": "string", "description": "Optional write channel (local|web|telegram|discord|cron|import)"},
 			"dryRun":        map[string]any{"type": "boolean", "description": "Preview [!LOCK] siphons, Secret Door swaps, and PolicyDAG verdict with 0 mutations"},
 			"exclude":       map[string]any{"type": "boolean", "description": "Save a durable Ruled Out (::EXCLUDE) card so future sessions do not repeat a rejected idea"},
@@ -386,7 +386,7 @@ func compactRecallToolSchema() map[string]any {
 			"ruledOutOnly":    map[string]any{"type": "boolean", "description": "Return only active durable Ruled Out (::EXCLUDE) cards"},
 			"branch":          map[string]any{"type": "string", "description": "Git branch (default: main)"},
 			"atCommit":        map[string]any{"type": "string", "description": "Optional commit hash or tag for time-travel recall"},
-			"cwd":             map[string]any{"type": "string", "description": "Optional workspace path for <2ms live code-drift checks"},
+			"cwd":             map[string]any{"type": "string", "description": "Optional workspace path for <2ms Contextual Drift checks"},
 			"limit":           map[string]any{"type": "integer"},
 			"includeGraph":    map[string]any{"type": "boolean", "description": "Include 1-hop [[wikilinks]]"},
 			"includeSessions": map[string]any{"type": "boolean"},
@@ -404,7 +404,7 @@ func compactSpacesToolSchema() map[string]any {
 			"rpc":         map[string]any{"type": "object", "description": "Parameterless UI RPC payload when action=rpc"},
 			"space":       map[string]any{"type": "string", "description": "Space name (omit or 'all' for all Spaces)"},
 			"domain":      map[string]any{"type": "string", "description": "Optional domain filter (for fragments/feed)"},
-			"zone":        map[string]any{"type": "string", "description": "Optional Access Zone filter: public|context|vault"},
+			"zone":        map[string]any{"type": "string", "description": "Optional Access Level filter: public|context|vault"},
 			"authority":   map[string]any{"type": "boolean", "description": "Pin/unpin fragment as a Pinned Rule (for pin_authority)"},
 			"pinned":      map[string]any{"type": "boolean", "description": "Pin/unpin state (for pin_authority)"},
 			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
@@ -452,12 +452,12 @@ func compactHandoffToolSchema() map[string]any {
 		"properties": map[string]any{
 			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch"}},
 			"space":                map[string]any{"type": "string", "description": "Space name"},
-			"zone":                 map[string]any{"type": "string", "description": "Max zone for Handoff Key export: public | context"},
+			"zone":                 map[string]any{"type": "string", "description": "Max Access Level for Clearance KeyRing export: public | context"},
 			"branch":               map[string]any{"type": "string"},
 			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
 			"templateKind":         map[string]any{"type": "string", "description": "Rule template: auto|forbid_cmd|forbid_write|mangle"},
 			"targetPattern":        map[string]any{"type": "string", "description": "Command/target substring or Mangle clause for promote_to_judge"},
-			"clearanceRoot":        map[string]any{"type": "string", "description": "Handoff Key clearanceRoot (for revoke_keyring/simulate_view)"},
+			"clearanceRoot":        map[string]any{"type": "string", "description": "Clearance KeyRing clearanceRoot (for revoke_keyring/simulate_view)"},
 			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
 			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
 			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},

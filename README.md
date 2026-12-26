@@ -67,7 +67,7 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 | `nektar-memory undo` | Cancels a recent auto-saved memory within 5 minutes (`-list` shows pending saves). |
 | `nektar-memory share` | Shows a *Shared vs. Private* preview, strips secrets, and exports a signed `MemoryPacket` JSON (`-out`). |
 | `nektar-memory adopt <file>` | Verifies a signed `MemoryPacket` offline and imports it safely for your agents into quarantine. |
-| `nektar-memory verify` | Audits your workspace for integrity & live code drift (`--strict` for CI), or verifies any `MemoryPacket` JSON, `.receipt.json`, PR `.md`, or `nektarr1.*` file offline (or in the local Nektar app). |
+| `nektar-memory verify` | Audits your workspace for integrity & Contextual Drift (`--strict` for CI), or verifies any `MemoryPacket` JSON, `.receipt.json`, PR `.md`, or `nektarr1.*` file offline (or in the local Nektar app). |
 | `nektar-memory materialize <dir>` | Reconstructs read-only `.md`, `.txt`, `llms.txt`, or original files deterministically from fragments (`-format`, `-at <commit>`, `-unseal`). |
 
 ---
@@ -75,15 +75,15 @@ Run bare `nektar-memory` for a live status overview, or `nektar-memory help --al
 ## Privacy & Honesty Promise
 
 > [!IMPORTANT]
-> - **Fragments first, universal views on demand:** Encrypted local fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`), or open the shared parameterless Memory & Vault UI across MCP Apps, A2UI v1.0, Desktop, and Obsidian. Three one-word Access Zones keep data safe: **`Context`** (private AI notes + human edits), **`Public`** (safe to share), and **`Vault`** (separated `> [!LOCK]` / `[LOCK]` & `bsecret://` secrets hidden from search, chat bots, and exports).
-> - **What a Proof Card proves:** It proves that agent work and cited records were **saved, ran in order, and were not altered afterward** — never that an external statement is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
+> - **Fragments first, universal views on demand:** Encrypted local Memory Fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`), or open the shared parameterless Memory & Vault UI across MCP Apps, A2UI v1.0, Desktop, and Obsidian. Three one-word Access Levels in the Access Lattice keep data safe: **`Context`** (private AI fragments + human edits), **`Public`** (safe to share), and **`Vault`** (separated `> [!LOCK]` / `[LOCK]` & `bsecret://` secrets hidden from search, chat bots, and exports).
+> - **What a Reconstructive Certificate proves:** It proves that agent work and cited fragments were **saved, ran in order, and were not altered afterward** — never that an external statement is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
 
 ---
 
 <details>
 <summary><strong>For Developers &amp; Auditors: Technical Architecture &amp; Tests</strong></summary>
 
-- **Zero-CGO Pure Go (`nektar-core`):** Shares SQLite FTS5 storage, Git-DAG (`memrepo`), `CLKA v3` GGM encryption, embedded `BRC-100` wallet custody, 0-sat multi-hub timestamping (`overlay.nektar.run` → `overlay2.nektar.run`), and offline `MemoryPacket` / `nektarr1.*` verification with [`nektar`](https://github.com/kryptokrates/nektar).
+- **Zero-CGO Pure Go (`nektar-core`):** Shares SQLite FTS5 storage, Git-DAG (`memrepo`), `CLKA v3` GGM encryption, embedded `BRC-100` wallet custody, 0-sat multi-hub Clock Anchoring (`overlay.nektar.run` → `overlay2.nektar.run`), and offline `MemoryPacket` / `nektarr1.*` verification with [`nektar`](https://github.com/kryptokrates/nektar).
 - **Strictly lightweight:** Zero `mangle-go` and zero LLM SDK imports inside the binary (enforced by `arch_test.go`; includes lightweight embedded `ui_dist` local dashboard).
 - **Release notes:** See [CHANGELOG.md](CHANGELOG.md).
 - **Verify locally:**

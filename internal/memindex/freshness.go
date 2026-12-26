@@ -31,7 +31,7 @@ const (
 	FreshnessUnverifiedAged FreshnessStatus = "unverified_aged"
 )
 
-// NoteFreshness summarizes deterministic 3-stage code-drift verification for one note.
+// NoteFreshness summarizes deterministic 3-stage Contextual Drift verification for one fragment.
 type NoteFreshness struct {
 	Status         FreshnessStatus `json:"status"`
 	FreshnessBasis string          `json:"freshnessBasis,omitempty"` // exact_file_hash | symbol_match_file_changed | file_missing | drifted
@@ -331,7 +331,7 @@ func findMissingSymbols(lowerCorpus []byte, checkSymbols []string) []string {
 	return missing
 }
 
-// EvaluateNoteFreshness runs Nektar's 3-stage anti-false-positive code-drift check in <2 ms.
+// EvaluateNoteFreshness runs Nektar's 3-stage anti-false-positive Contextual Drift check in <2 ms.
 func (idx *Index) EvaluateNoteFreshness(ctx context.Context, shard string, seq int64, createdAtUnix int64, cwdOverride string) NoteFreshness {
 	if idx == nil || idx.db == nil || seq <= 0 || strings.TrimSpace(shard) == "" {
 		return NoteFreshness{Status: FreshnessTimeless}

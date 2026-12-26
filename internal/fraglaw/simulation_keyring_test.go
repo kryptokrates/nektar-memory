@@ -102,7 +102,7 @@ func TestOpenFragmentWithKeyRingTierCheckAndRevokedInlineKeyRingBlocked(t *testi
 	if err != nil {
 		t.Fatalf("SimulateView(revoked KeyRing): %v", err)
 	}
-	if simOut.VisibleCount != 0 || len(simOut.Fragments) == 0 || simOut.Fragments[0].SealReason != "Revoked Handoff Key (ERR_CREDENTIAL_REVOKED)" {
+	if simOut.VisibleCount != 0 || len(simOut.Fragments) == 0 || simOut.Fragments[0].SealReason != "Revoked Clearance KeyRing (ERR_CREDENTIAL_REVOKED)" {
 		t.Fatalf("SECURITY FAILURE: expected revoked inline KeyRing blocked with VisibleCount=0, got %+v", simOut)
 	}
 }

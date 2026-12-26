@@ -33,7 +33,7 @@ type SpaceTreeFile struct {
 	UpdatedAt   int64  `json:"updatedAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastMessage string `json:"lastMessage,omitempty"`
-	// LockedSeq is the latest Locked Vault fragment for a whole-file secret (kept out of the Git tree);
+	// LockedSeq is the latest Vault Access Level fragment for a whole-file secret (kept out of the Git tree);
 	// reveal it via POST /v1/vault/items/read. LockedParts counts sealed inline blocks inside the file.
 	LockedSeq   int64 `json:"lockedSeq,omitempty"`
 	LockedParts int   `json:"lockedParts,omitempty"`
@@ -193,7 +193,7 @@ type lockedRef struct {
 	Path string
 }
 
-// lockedItems lists active Locked Vault fragments (newest first) without decrypting them.
+// lockedItems lists active Vault Access Level fragments (newest first) without decrypting them.
 func (b *treeBuilder) lockedItems(sp string) []lockedRef {
 	if b.db == nil {
 		return nil
@@ -214,7 +214,7 @@ func (b *treeBuilder) lockedItems(sp string) []lockedRef {
 	return out
 }
 
-// mergeLockedVaultFiles adds Locked Vault secrets, which are sealed outside the Git tree, as files.
+// mergeLockedVaultFiles adds Vault Access Level secrets, which are sealed outside the Git tree, as files.
 func (b *treeBuilder) mergeLockedVaultFiles(_ context.Context, sp string, byPath map[string]*SpaceTreeFile) {
 	for _, it := range b.lockedItems(sp) {
 		base := baseFilePath(it.Path)
@@ -330,7 +330,7 @@ func (b *treeBuilder) commitChangedFiles(ctx context.Context, sp string, cm memr
 	return paths, action
 }
 
-// fragmentChangedFile resolves the file of a commit that left the Git tree unchanged (e.g. a Locked Vault seal).
+// fragmentChangedFile resolves the file of a commit that left the Git tree unchanged (e.g. a Vault Access Level seal).
 func (b *treeBuilder) fragmentChangedFile(sp string, seq int64) ([]string, string) {
 	if b.db == nil || seq <= 0 {
 		return nil, "edited"

@@ -51,7 +51,7 @@ func TestCockpitV2PausePromotePublicRecallAndAgentGrants(t *testing.T) {
 	h := srv
 	tok := srv.AuthToken
 
-	// 1. Seed Working Memory, Public, and Locked Vault notes in "tax-ch".
+	// 1. Seed Context, Public, and Vault Access Level fragments in "tax-ch".
 	wmRes, err := app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: "tax-ch",
 		Path:  "notes/vat-2026.md",
@@ -96,12 +96,12 @@ func TestCockpitV2PausePromotePublicRecallAndAgentGrants(t *testing.T) {
 		t.Fatalf("expected 0 public snippets before promotion, got code=%d body=%+v", code, pubOut)
 	}
 
-	// 3. Adversarial promote-public checks: Locked Vault & inline [!LOCK] files MUST fail closed.
+	// 3. Adversarial promote-public checks: Vault & inline [!LOCK] files MUST fail closed.
 	code, _ = doJSONReq(t, h, http.MethodPost, "/v1/spaces/tax-ch/promote-public", tok, map[string]any{
 		"paths": []string{"vault/master.md"},
 	})
 	if code == http.StatusOK {
-		t.Fatal("SECURITY REGRESSION: Locked Vault file promoted to Public")
+		t.Fatal("SECURITY REGRESSION: Vault file promoted to Public")
 	}
 	code, _ = doJSONReq(t, h, http.MethodPost, "/v1/spaces/tax-ch/promote-public", tok, map[string]any{
 		"paths": []string{"notes/locked-note.md"},
@@ -114,7 +114,7 @@ func TestCockpitV2PausePromotePublicRecallAndAgentGrants(t *testing.T) {
 		_ = syntheticKey
 	}
 
-	// 4. Promote ONLY notes/vat-2026.md to Public; notes/internal-client.md must stay Working Memory.
+	// 4. Promote ONLY notes/vat-2026.md to Public; notes/internal-client.md must stay Context.
 	code, promOut := doJSONReq(t, h, http.MethodPost, "/v1/spaces/tax-ch/promote-public", tok, map[string]any{
 		"paths": []string{"notes/vat-2026.md"},
 	})

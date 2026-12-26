@@ -368,7 +368,7 @@ func cmdRemember(args []string) error {
 	fs.StringVar(&msg, "message", "", "Commit message")
 	fs.StringVar(&text, "text", "", "Fragment text")
 	fs.BoolVar(&public, "public", false, "Store unencrypted public fragment")
-	fs.BoolVar(&locked, "locked", false, "Seal in Locked Vault")
+	fs.BoolVar(&locked, "locked", false, "Seal in Vault Access Level")
 	fs.BoolVar(&anchor, "anchor", false, "Anchor immediately on BSV")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview [!LOCK] siphons, Secret Door swaps, and policy verdict without saving")
 	fs.BoolVar(&exclude, "exclude", false, "Save a durable Ruled Out (::EXCLUDE) card so future sessions stop repeating a bad idea")
@@ -431,7 +431,7 @@ func cmdRecall(args []string) error {
 	fs.StringVar(&r.ViewAs, "as", "", "Simulate viewer (owner|claude|cursor|hermes|untrusted|keyring:<root>)")
 	fs.IntVar(&r.Limit, "limit", 12, "Max results")
 	fs.BoolVar(&r.Explain, "explain", false, "Include per-arm RRF signal scores and secret-free suppression counts")
-	fs.BoolVar(&r.IncludeLocked, "locked", false, "Include Locked Vault fragments (owner clearance)")
+	fs.BoolVar(&r.IncludeLocked, "locked", false, "Include Vault Access Level fragments (owner clearance)")
 	fs.BoolVar(&r.IncludeGraph, "graph", false, "Expand top matches by 1-hop [[wikilink]] and backlink neighbors")
 	fs.BoolVar(&r.IncludeSessions, "sessions", false, "Include matching auto-captured coding-session capsules")
 	if err := fs.Parse(args); err != nil {
@@ -781,7 +781,7 @@ func cmdStatus(args []string, showWallet bool) error {
 		fmt.Printf("  data dir     : %s\n", app.DataDir)
 		fmt.Printf("  wallet       : %s (%d sats)\n", addr, bal)
 	} else {
-		fmt.Printf("  sealing      : automatic background timestamping active (run 'nektar-memory share' for a Proof Card)\n")
+		fmt.Printf("  sealing      : automatic background Clock Anchoring active (run 'nektar-memory share' for a Delegated Graph Instance)\n")
 	}
 	return nil
 }

@@ -138,7 +138,7 @@ func IngestPushedTree(
 			continue
 		}
 
-		// 3. Markdown files (memory/*.md, BRAIN.md, soul/**, *.dna.md, etc.) -> auto-siphon inline lock blocks to Locked Vault!
+		// 3. Markdown files (memory/*.md, BRAIN.md, soul/**, *.dna.md, etc.) -> auto-siphon inline lock blocks to Vault!
 		storeText := string(data)
 		if isMarkdownPath(lowerPath) {
 			sh := materialize.ShatterDocument(cleanPath, "text/markdown", string(data))
@@ -151,7 +151,7 @@ func IngestPushedTree(
 						Branch:        branch,
 						Path:          lockPath,
 						Text:          lk.SecretText,
-						CommitMessage: msg + " [Locked Vault lock]",
+						CommitMessage: msg + " [Vault lock]",
 						Level:         memengine.LockedNoteLevel,
 					})
 					if lErr != nil {
@@ -198,7 +198,7 @@ func IngestPushedTree(
 		}
 
 		// Explicit remote Hub URL (`nektar+http(s)://...`) publishes non-log files as Public (Zone 0)
-		// after [!LOCK] siphon + CheckPushSecretSafety; local-only `nektar://local/<space>` stays Working Memory (25).
+		// after [!LOCK] siphon + CheckPushSecretSafety; local-only `nektar://local/<space>` stays Context (25).
 		noteLevel := memengine.DefaultPrivateNoteLevel
 		notePublic := false
 		if strings.TrimSpace(target.HubURL) != "" {

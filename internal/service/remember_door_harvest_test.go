@@ -21,7 +21,7 @@ func TestRememberAutoHarvestsForgottenSecretsAndExportFlatMarkdownRedactsLockedV
 	defer func() { _ = app.Close() }()
 
 	// 1. Forgotten inline vendor token outside [!LOCK] MUST be vaulted into a Secret Door
-	// before persisting to Working Memory or indexing in FTS5.
+	// before persisting to Context or indexing in FTS5.
 	secretTail := "ZzQq99887766554433221100XxYyWwVv"
 	forgottenKey := "sk-" + "ant-api03-" + secretTail
 	res, err := app.Remember(ctx, "claude-code", memengine.RememberInput{
@@ -54,7 +54,7 @@ func TestRememberAutoHarvestsForgottenSecretsAndExportFlatMarkdownRedactsLockedV
 		t.Fatalf("expected 0 FTS5 hits for raw forgotten secret tail (seq=%d), got %d", res.Seq, len(secretHits))
 	}
 
-	// 2. Direct Level=80 Locked Vault note MUST NOT leak via ExportFlatMarkdown.
+	// 2. Direct Level=80 Vault fragment MUST NOT leak via ExportFlatMarkdown.
 	vaultSecret := "TOP-SECRET-VAULT-PASSPHRASE-998877"
 	if _, err := app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: "proj",

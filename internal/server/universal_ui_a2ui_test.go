@@ -172,12 +172,80 @@ func TestUniversalUIRPCA2UIAndOneWordZones(t *testing.T) {
 		t.Fatalf("expected clean Context -> Public switch to succeed, got %d %+v", codePubOK, pubOKOut)
 	}
 
-	// 5. Vault list hides value, 30s RAM reveal returns value to owner, and shred removes it with epoch rotation!
-	_, vListOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{"op": "vault.list"})
-	vListBytes, _ := json.Marshal(vListOut)
-	if strings.Contains(string(vListBytes), dynSecret) || !strings.Contains(string(vListBytes), "bsecret://") {
-		t.Fatalf("vault.list must hide secret and expose safe bsecret:// handle: %s", string(vListBytes))
+	// 5. Vault list hides value, canonicalizes slash Space ("project/nektar"), keeps fresh doors non-stale,
+	// links [!LOCK] spans back to parent Memory notes with readable titles, and exposes secret-free vault.history!
+	pinV1 := "PIN_" + "LOCK_" + "4412_ALPHA"
+	pinV2 := "PIN_" + "LOCK_" + "8899_ROTATED"
+	codeLockParent, lockParentOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{
+		"op":    "memory.add",
+		"space": "project/nektar",
+		"zone":  "context",
+		"text":  "Passkey disaster recovery guide.\n\n> [!LOCK]\n> " + pinV1,
+	})
+	if codeLockParent != http.StatusOK || lockParentOut["ok"] != true {
+		t.Fatalf("memory.add with [!LOCK] failed: %d %+v", codeLockParent, lockParentOut)
 	}
+	parentSeq := int64(lockParentOut["result"].(map[string]any)["seq"].(float64))
+
+	_, vListOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{"op": "vault.list", "space": "project/nektar"})
+	vListBytes, _ := json.Marshal(vListOut)
+	if strings.Contains(string(vListBytes), dynSecret) || strings.Contains(string(vListBytes), pinV1) || !strings.Contains(string(vListBytes), "bsecret://") {
+		t.Fatalf("vault.list must hide secrets and expose safe bsecret:// handle: %s", string(vListBytes))
+	}
+	var vWrap struct {
+		Result uisurface.VaultListResult `json:"result"`
+	}
+	if err := json.Unmarshal(vListBytes, &vWrap); err != nil {
+		t.Fatalf("decode VaultListResult: %v", err)
+	}
+	var foundDoor, foundLock *uisurface.VaultSecretItem
+	for i := range vWrap.Result.Items {
+		it := &vWrap.Result.Items[i]
+		if it.Space != "project/nektar" {
+			t.Fatalf("expected canonical slash space project/nektar (not sanitized shard), got %q on %+v", it.Space, *it)
+		}
+		if it.Kind == "door" && strings.EqualFold(it.Name, "stripe_api_key") {
+			foundDoor = it
+		} else if it.Kind == "lock" {
+			foundLock = it
+		}
+	}
+	if foundDoor == nil || foundDoor.Stale || foundDoor.Version != 1 || foundDoor.Epoch < 1 {
+		t.Fatalf("expected fresh non-stale v1 door in project/nektar, got %+v", foundDoor)
+	}
+	codeDoorHist, doorHistOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{
+		"op": "vault.history", "kind": "door", "space": "project/nektar", "name": "stripe_api_key",
+	})
+	doorHistBytes, _ := json.Marshal(doorHistOut)
+	if codeDoorHist != http.StatusOK || strings.Contains(string(doorHistBytes), dynSecret) {
+		t.Fatalf("vault.history on door failed or leaked secret: code=%d body=%s", codeDoorHist, string(doorHistBytes))
+	}
+	if foundLock == nil || strings.Contains(foundLock.Title, "#__lock_") || len(foundLock.LinkedMemories) == 0 || foundLock.LinkedMemories[0].Seq != parentSeq {
+		t.Fatalf("expected [!LOCK] item to carry readable title and link back to parent #%d, got %+v", parentSeq, foundLock)
+	}
+
+	codeRotLock, rotLockOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{
+		"op": "vault.rotate", "kind": "lock", "space": "project/nektar", "seq": foundLock.Seq, "value": pinV2,
+	})
+	if codeRotLock != http.StatusOK || rotLockOut["ok"] != true {
+		t.Fatalf("vault.rotate on [!LOCK] item failed: %d %+v", codeRotLock, rotLockOut)
+	}
+	rotLockSeq := int64(rotLockOut["result"].(map[string]any)["seq"].(float64))
+
+	codeVHist, vHistOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{
+		"op": "vault.history", "kind": "lock", "space": "project/nektar", "seq": rotLockSeq,
+	})
+	vHistBytes, _ := json.Marshal(vHistOut)
+	if codeVHist != http.StatusOK || strings.Contains(string(vHistBytes), pinV1) || strings.Contains(string(vHistBytes), pinV2) {
+		t.Fatalf("vault.history failed or leaked plaintext: code=%d body=%s", codeVHist, string(vHistBytes))
+	}
+	var vhWrap struct {
+		Result uisurface.VaultHistoryResult `json:"result"`
+	}
+	if err := json.Unmarshal(vHistBytes, &vhWrap); err != nil || len(vhWrap.Result.Versions) != 2 || vhWrap.Result.CurrentVersion != 2 {
+		t.Fatalf("expected 2 secret-free Vault history versions (v1 -> v2), err=%v body=%s", err, string(vHistBytes))
+	}
+
 	codeRev, revOut, _ := postRPCJSON(t, ts.URL+"/v1/rpc", srv.AuthToken, nil, "", map[string]any{
 		"op": "vault.reveal", "kind": "door", "space": "project/nektar", "name": "stripe_api_key",
 	})
@@ -216,6 +284,17 @@ func TestUniversalUIRPCA2UIAndOneWordZones(t *testing.T) {
 	emptyCall, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "spaces", Arguments: map[string]any{}})
 	if err != nil || emptyCall.IsError || emptyCall.StructuredContent == nil || len(emptyCall.Content) < 2 {
 		t.Fatalf("spaces({}) entrypoint failed: err=%v res=%+v", err, emptyCall)
+	}
+	// Non-owner MCP agent MUST fail closed when probing vault.history!
+	mcpVaultHist, vhErr := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "spaces",
+		Arguments: map[string]any{
+			"action": "rpc",
+			"rpc":    map[string]any{"op": "vault.history", "kind": "lock", "space": "project/nektar", "seq": rotLockSeq},
+		},
+	})
+	if vhErr == nil && (mcpVaultHist == nil || !mcpVaultHist.IsError) {
+		t.Fatalf("SECURITY REGRESSION: MCP agent accessed vault.history! %+v", mcpVaultHist)
 	}
 
 	// 7. Custom Web App pairing without URL tokens: untrusted origin -> 403; paired origin -> HttpOnly cookie -> 200!

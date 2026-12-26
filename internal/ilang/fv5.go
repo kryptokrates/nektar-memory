@@ -71,28 +71,6 @@ func EvalFV5Traced(v map[string]float64) FV5Trace {
 	}
 }
 
-// ActionScore computes the canon 4-decimal-place weighted action score S(v) via fixed-point basis points.
-func ActionScore(v map[string]float64) float64 {
-	var fv ilangcore.FixedVector
-	for i, d := range Dims {
-		val := v[d]
-		if !math.IsNaN(val) && !math.IsInf(val, 0) && val >= 0 && val <= 1 {
-			fv[i] = int64(math.Round(val * 10000))
-		}
-	}
-	return float64(ilangcore.ActionScoreFixed(fv)) / 10000.0
-}
-
-// IsRestrictiveMode delegates to ilangcore.IsRestrictiveMode (M5..M8).
-func IsRestrictiveMode(mode string) bool {
-	return ilangcore.IsRestrictiveMode(mode)
-}
-
-// NormalizeMode delegates to ilangcore.NormalizeMode.
-func NormalizeMode(raw string) string {
-	return ilangcore.NormalizeMode(raw)
-}
-
 // JudgeBlock represents a parsed ::JUDGE{v5.0} block embedded in Markdown or agent output.
 type JudgeBlock struct {
 	Version    string             `json:"version"`

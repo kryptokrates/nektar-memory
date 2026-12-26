@@ -63,18 +63,18 @@ func (a *App) commitInlineRememberLocks(
 		return nil, err
 	}
 	if len(lockRes) != len(sh.Locks) {
-		return nil, fmt.Errorf("remember: incomplete Locked Vault inline lock commit (%d/%d)", len(lockRes), len(sh.Locks))
+		return nil, fmt.Errorf("remember: incomplete Vault inline lock commit (%d/%d)", len(lockRes), len(sh.Locks))
 	}
 
 	refs := make([]inlineLockRef, len(sh.Locks))
 	for i, lk := range sh.Locks {
 		r := lockRes[i]
 		if r == nil || r.Seq <= 0 {
-			return nil, fmt.Errorf("remember: missing Locked Vault sequence for inline lock #%d", i)
+			return nil, fmt.Errorf("remember: missing Vault sequence for inline lock #%d", i)
 		}
 		stored, gErr := a.DB.GetFragment(in.Shard, r.Seq)
 		if gErr != nil || stored.Level < materialize.LockVaultLevel || len(stored.Ciphertext) == 0 {
-			return nil, fmt.Errorf("remember: Locked Vault encryption check failed for %s#%d", in.Shard, r.Seq)
+			return nil, fmt.Errorf("remember: Vault encryption check failed for %s#%d", in.Shard, r.Seq)
 		}
 		eh := core.ToHex(core.ComputeEH(stored.Ciphertext))
 		if len(eh) > 16 {
@@ -125,7 +125,7 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 	if err != nil {
 		return err
 	}
-	a.logDefenseEvent(ctx, in.Shard, in.Source, "locked_siphon", fmt.Sprintf("sealed %d [!LOCK] block(s) into Locked Vault", len(refs)), false)
+	a.logDefenseEvent(ctx, in.Shard, in.Source, "locked_siphon", fmt.Sprintf("sealed %d [!LOCK] block(s) into Vault", len(refs)), false)
 
 	isMD := materialize.IsMarkdownFile(virtPath, mt)
 	var boundBuf, redactedBuf bytes.Buffer
@@ -168,7 +168,7 @@ func (a *App) siphonInlineLocksOnRemember(ctx context.Context, in *memengine.Rem
 
 // harvestInlineDoorsOnRemember automatically vaults forgotten inline API keys/tokens
 // outside `> [!LOCK]` blocks into `bsecret://` Secret Doors (`{{DOOR_NAME}}`) before
-// Engine.Remember, FTS5 indexing, or LawBook summary sync — skipping Locked Vault (>= 80),
+// Engine.Remember, FTS5 indexing, or LawBook summary sync — skipping Vault (>= 80),
 // handoff packets (`handoff/**`, masked on paste preview), `soul/evidence.md`, and `log/**`.
 func (a *App) harvestInlineDoorsOnRemember(ctx context.Context, in *memengine.RememberInput) error {
 	if a == nil || a.DB == nil || a.Port == nil || in == nil {

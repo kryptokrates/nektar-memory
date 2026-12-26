@@ -1,7 +1,6 @@
 package fragstore
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -160,22 +159,6 @@ func ResolveSpaceVersionDepths(recs []store.FragmentRecord, space string) map[in
 		resolve(seq, make(map[int64]bool, 8))
 	}
 	return depths
-}
-
-// ResolveFragmentAuthorMap builds a seq -> author map for all fragments in recs using NoteWriters fallback.
-func ResolveFragmentAuthorMap(ctx context.Context, recs []store.FragmentRecord, loadWriters func() map[int64]string) map[int64]string {
-	var writers map[int64]string
-	if loadWriters != nil {
-		writers = loadWriters()
-	}
-	out := make(map[int64]string, len(recs))
-	for _, r := range recs {
-		if r.Seq > 0 {
-			out[r.Seq] = ResolveFragmentAuthor(r, writers)
-		}
-	}
-	_ = ctx
-	return out
 }
 
 // ComputeLineDiff produces compact Myers line diff entries ("- ...", "+ ...") and a short summary.

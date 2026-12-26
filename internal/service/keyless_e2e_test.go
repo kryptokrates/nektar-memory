@@ -89,7 +89,7 @@ func (b *realSignerBackend) UnlockLockedVaultItem(ctx context.Context, shard str
 
 // TestEndToEndKeylessSignerIsolation proves arXiv:2506.13246 §7 runtime process isolation:
 // a keyless nektar-memory App (Port == nil, HasMasterKey() == false, no tier-80 seeds)
-// writes Public (0), Working Memory (25), and blind-deposited Locked Vault (80) fragments
+// writes Public (0), Context (25), and blind-deposited Vault (80) fragments
 // via a real signer.Broker over peer-authenticated OS IPC, recalls 0 & 25 purely from its
 // bounded KeyRing, cannot decrypt 80, and unsigned tier-80 MintKeyRing / Unlock return 403.
 func TestEndToEndKeylessSignerIsolation(t *testing.T) {
@@ -171,12 +171,12 @@ func TestEndToEndKeylessSignerIsolation(t *testing.T) {
 	for _, g := range kr.Scope.Grants {
 		for _, tier := range g.AllowedTiers {
 			if tier >= 80 {
-				t.Fatalf("SECURITY FAILURE: active KeyRing carries Locked Vault tier %d", tier)
+				t.Fatalf("SECURITY FAILURE: active KeyRing carries Vault tier %d", tier)
 			}
 		}
 	}
 
-	// Write Public (0), Working Memory (25), and blind-deposited Locked Vault (80).
+	// Write Public (0), Context (25), and blind-deposited Vault (80).
 	if _, err := app.Engine.Remember(ctx, memengine.RememberInput{
 		Shard: "default", Path: "public.md", Text: "public-note-alpha", Level: 0, Public: true,
 	}); err != nil {
@@ -185,13 +185,13 @@ func TestEndToEndKeylessSignerIsolation(t *testing.T) {
 	if _, err := app.Engine.Remember(ctx, memengine.RememberInput{
 		Shard: "default", Path: "working.md", Text: "working-memory-beta", Level: 25,
 	}); err != nil {
-		t.Fatalf("Remember Working Memory: %v", err)
+		t.Fatalf("Remember Context: %v", err)
 	}
 	lvRes, err := app.Engine.Remember(ctx, memengine.RememberInput{
 		Shard: "default", Path: "vault.md", Text: "locked-vault-gamma", Level: 80,
 	})
 	if err != nil {
-		t.Fatalf("Remember Locked Vault blind deposit: %v", err)
+		t.Fatalf("Remember Vault blind deposit: %v", err)
 	}
 
 	lvFrag, err := app.DB.GetFragment("default", lvRes.Seq)
@@ -199,10 +199,10 @@ func TestEndToEndKeylessSignerIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(lvFrag.Data) != 0 || len(lvFrag.Ciphertext) == 0 || lvFrag.LatticeEpoch == 0 {
-		t.Fatalf("Locked Vault fragment must be ciphertext-only at rest (data=%d ct=%d epoch=%d)", len(lvFrag.Data), len(lvFrag.Ciphertext), lvFrag.LatticeEpoch)
+		t.Fatalf("Vault fragment must be ciphertext-only at rest (data=%d ct=%d epoch=%d)", len(lvFrag.Data), len(lvFrag.Ciphertext), lvFrag.LatticeEpoch)
 	}
 
-	// Recall returns Public (0) + Working Memory (25), NEVER Locked Vault (80).
+	// Recall returns Public (0) + Context (25), NEVER Vault (80).
 	recalled, err := app.Engine.Recall(ctx, memengine.RecallInput{
 		Shard:                "default",
 		Principal:            policy.Principal{Type: "Agent", ID: "owner", Level: 100},
@@ -216,15 +216,15 @@ func TestEndToEndKeylessSignerIsolation(t *testing.T) {
 	for _, rf := range recalled {
 		gotTexts = append(gotTexts, rf.Text)
 		if strings.Contains(rf.Text, "locked-vault-gamma") || rf.Level >= 80 {
-			t.Fatalf("SECURITY FAILURE: keyless Recall leaked Locked Vault fragment: %+v", rf)
+			t.Fatalf("SECURITY FAILURE: keyless Recall leaked Vault fragment: %+v", rf)
 		}
 	}
 	joined := strings.Join(gotTexts, "\n")
 	if !strings.Contains(joined, "public-note-alpha") || !strings.Contains(joined, "working-memory-beta") {
-		t.Fatalf("keyless Recall missing Public or Working Memory fragments: %q", joined)
+		t.Fatalf("keyless Recall missing Public or Context fragments: %q", joined)
 	}
 
-	// Direct cryptographic proof: bounded KeyRing cannot open the Locked Vault envelope.
+	// Direct cryptographic proof: bounded KeyRing cannot open the Vault envelope.
 	var lvEnv lattice.SealedEnvelope
 	if err := json.Unmarshal(lvFrag.KeyedMeta, &lvEnv); err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestEndToEndKeylessSignerIsolation(t *testing.T) {
 			lvEnv.Shard: man,
 		})
 		if ok {
-			t.Fatal("SECURITY FAILURE: bounded KeyRing decrypted Locked Vault envelope!")
+			t.Fatal("SECURITY FAILURE: bounded KeyRing decrypted Vault envelope!")
 		}
 	}
 

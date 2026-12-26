@@ -71,3 +71,14 @@ func ApplyProjectMemory(projectDir string, opts Options) ApplyResult {
 	}
 	return res
 }
+
+func removeEmptyMCPJSON(p string) {
+	raw, err := os.ReadFile(p) //nolint:gosec // project .mcp.json path
+	if err != nil {
+		return
+	}
+	trimmed := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(raw), "\n", ""), " ", ""))
+	if trimmed == `{}` || trimmed == `{"mcpServers":{}}` {
+		_ = os.Remove(p)
+	}
+}

@@ -16,19 +16,12 @@ import (
 	"github.com/speakeasy-api/agenthooks"
 
 	memory "github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/sysutil"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-// DisciplineConfig controls deterministic zero-token workflow gates inspired by Superpowers & gstack
-// (`verification-before-completion` on Stop, smart `--tdd` on PreToolUse, and `--freeze` edit-scope lock),
-// sourced from the Rules daemon's signed `__policies__` fragment (`GET /v1/glass-wall/discipline`)
-// with environment variable overrides (zero local discipline.json sidecar).
-type DisciplineConfig struct {
-	RequireVerify bool     `json:"requireVerify"`
-	TDD           bool     `json:"tdd"`
-	FreezePaths   []string `json:"freezePaths,omitempty"`
-	UpdatedAt     int64    `json:"updatedAt,omitempty"`
-}
+// DisciplineConfig controls deterministic zero-token workflow gates (`requireVerify`, `tdd`, `freezePaths`).
+type DisciplineConfig = sysutil.DisciplineConfig
 
 // SessionStateBackend is an optional Backend extension implemented by both InProcessBackend
 // and DaemonHTTPBackend to inspect live SessionCapsule state and Layer-2 dead-end history.
@@ -305,18 +298,7 @@ func extractWriteTargetPaths(toolInput []byte) []string {
 }
 
 func extractPatchTargetPaths(patchText string) []string {
-	var out []string
-	for line := range strings.SplitSeq(strings.ReplaceAll(patchText, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		for _, prefix := range []string{"*** Update File:", "*** Add File:"} {
-			if rest, ok := strings.CutPrefix(t, prefix); ok {
-				if p := strings.TrimSpace(rest); p != "" && !slices.Contains(out, p) {
-					out = append(out, p)
-				}
-			}
-		}
-	}
-	return out
+	return sysutil.ExtractPatchTargetPaths(patchText)
 }
 
 func isFileMutatingTool(tc agenthooks.ToolCall) bool {

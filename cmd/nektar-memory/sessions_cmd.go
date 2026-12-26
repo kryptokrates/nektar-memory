@@ -71,7 +71,7 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 			return nil
 		}
 		// Silently start the local background memory daemon so subsequent tool steps run in <20 ms
-		// and automatic 20s timestamping stays active without requiring a separate terminal window.
+		// and automatic 20s Clock Anchoring stays active without requiring a separate terminal window.
 		if os.Getenv("NEKTAR_NO_AUTOSTART") != "1" && os.Getenv("CI") == "" && strings.TrimSpace(g.dataDir) == "" && !strings.Contains(strings.ToLower(os.Args[0]), ".test") {
 			_, _ = spawnMemoryDaemonBackground(g)
 		}

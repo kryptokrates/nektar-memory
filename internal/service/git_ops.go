@@ -9,6 +9,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const maxDiffPreviewBytes = 4096
@@ -228,10 +229,5 @@ func formatCompactLineDiff(path, oldText, newText string) (string, bool) {
 }
 
 func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
+	return sysutil.FirstNonEmpty(vals...)
 }

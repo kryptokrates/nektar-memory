@@ -66,8 +66,8 @@ func ListSyncableSpaces(ctx context.Context, eng *memengine.Service, db *store.D
 	return out, nil
 }
 
-// ExportSpaceSyncCapsule exports a Space delta capped at Public + Working Memory (`maxLevel=79`) by default,
-// or including Locked Vault `[!LOCK]` fragments (`maxLevel=100`) when includeLockedVault is true.
+// ExportSpaceSyncCapsule exports a Space delta capped at Public + Context (`maxLevel=79`) by default,
+// or including Vault `[!LOCK]` fragments (`maxLevel=100`) when includeLockedVault is true.
 func ExportSpaceSyncCapsule(ctx context.Context, eng *memengine.Service, space, sinceCommit string, includeLockedVault bool) (*SpaceSyncExportPayload, error) {
 	if eng == nil {
 		return nil, errors.New("spacesync: memory engine unavailable")

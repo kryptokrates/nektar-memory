@@ -39,7 +39,7 @@ func TestSyncPublicSpaceOnlyExportsLevelZero(t *testing.T) {
 	app := openTestMemoryApp(t)
 	app.Judge = judgebridge.New(judgebridge.Config{BaseURL: ts.URL, Network: "memory"})
 
-	// 1. Space with only Working Memory + Locked Vault -> PublicCount=0, nothing pushed!
+	// 1. Space with only Context + Vault -> PublicCount=0, nothing pushed!
 	if _, err := app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: "private-only", Path: "notes/work.md", Text: "PRIVATE-WORK-SECRET", Level: 25,
 	}); err != nil {

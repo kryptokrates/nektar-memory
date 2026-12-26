@@ -112,7 +112,7 @@ func TestPaper018AccountabilityAndLeakPrevention(t *testing.T) {
 		t.Fatalf("POST /v1/recall status=%d body=%s", wRec.Code, wRec.Body.String())
 	}
 	if strings.Contains(wRec.Body.String(), secretVal) {
-		t.Fatalf("SECURITY FAILURE: POST /v1/recall leaked Locked Vault secret: %s", wRec.Body.String())
+		t.Fatalf("SECURITY FAILURE: POST /v1/recall leaked Vault secret: %s", wRec.Body.String())
 	}
 
 	// 5. HTTP POST /v1/doors/{space}/unlock MUST reject missing/unsigned caller challenges.
@@ -186,7 +186,7 @@ func TestPaper018AccountabilityAndLeakPrevention(t *testing.T) {
 	wNotes := httptest.NewRecorder()
 	srv.ServeHTTP(wNotes, notesReq)
 	if wNotes.Code != http.StatusOK || strings.Contains(wNotes.Body.String(), secretVal) {
-		t.Fatalf("SECURITY FAILURE: /notes leaked Locked Vault secret or failed (%d): %s", wNotes.Code, wNotes.Body.String())
+		t.Fatalf("SECURITY FAILURE: /notes leaked Vault secret or failed (%d): %s", wNotes.Code, wNotes.Body.String())
 	}
 	if _, err := app.SetClientSpaceGrant("http", []string{"allowed-space"}); err != nil {
 		t.Fatalf("SetClientSpaceGrant(http): %v", err)

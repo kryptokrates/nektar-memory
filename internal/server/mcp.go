@@ -14,6 +14,7 @@ import (
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
+	"github.com/kryptokrates/nektar-core/sysutil"
 
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
@@ -30,7 +31,7 @@ func NewMCPServer(app *service.App, version string) *mcp.Server {
 
 // SharedBrainMCPInstructions returns the canonical plain-English Memory usage guide.
 func SharedBrainMCPInstructions() string {
-	return "Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) notes with `remember` using `zone` (`public`, `context`, or `vault`); search with `<2 ms` live code-drift checks via `recall`; cite verified notes with a `nektarr1.*` proof via `groundedAnswer`; browse/edit memories across all Spaces or manage Git branches/merges/files via `spaces`; check drift, undo recent auto-captures, inspect secret-free `bsecret://` Vault handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs or session handoff packets via `handoff`."
+	return "Immutable Memory (`remember`, `recall`, `groundedAnswer`, `spaces`, `hygiene`, `handoff`): Save or update (`supersedes`) Memory Fragments with `remember` using `zone` (`public`, `context`, or `vault`); search with `<2 ms` Contextual Drift checks via `recall`; cite verified fragments with a `nektarr1.*` proof via `groundedAnswer`; browse/edit memories across all Spaces or manage Git branches/merges/files via `spaces`; check Contextual Drift, undo recent auto-captures, inspect secret-free `bsecret://` Vault handles, connected agent health, audit logs, or paired device sync via `hygiene`; and generate PR proofs, `MemoryPacket` Delegated Graph Instances, or Clearance KeyRings via `handoff`."
 }
 
 // NewMCPServerForClient constructs the Memory MCP server attributing access-log entries to clientID.
@@ -42,7 +43,7 @@ func NewMCPServerForClient(app *service.App, version, clientID string) *mcp.Serv
 	if clientID == "" {
 		clientID = "mcp"
 	}
-	instructions := "Nektar Memory (speak plain everyday language — never mention wire numbers): Zones are Context (`context`, default private AI memory), Public (`public`, safe to share), and Vault (`vault`, isolated secrets hidden from search, prompts, and exports). " + SharedBrainMCPInstructions()
+	instructions := "Nektar Immutable Memory (speak plain everyday language — never mention wire numbers): Access Levels in the Access Lattice are Context (`context`, default private AI memory), Public (`public`, safe to share), and Vault (`vault`, isolated secrets hidden from search, prompts, and exports). " + SharedBrainMCPInstructions()
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "nektar-memory",
 		Version: version,
@@ -110,8 +111,8 @@ type recallArgs struct {
 func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, clientID string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
-		Title:       "Save Memory Note",
-		Description: "Save or update (`supersedes`) an encrypted Markdown note in a Space (default: `personal`, default zone: `context`).",
+		Title:       "Save Memory Fragment",
+		Description: "Save or update (`supersedes`) an encrypted Memory Fragment in a Space (default: `personal`, default Access Level: `context`).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -175,8 +176,8 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Title:       "Search Memory Notes",
-		Description: "Search saved Markdown notes across Spaces with `<5 ms` ranking, automatic `<2 ms` live code-drift checks, and optional `[[wikilink]]` graph hops.",
+		Title:       "Search Memory Fragments",
+		Description: "Search saved Memory Fragments across Spaces with `<5 ms` ranking, automatic `<2 ms` Contextual Drift checks, and optional `[[wikilink]]` graph hops.",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -577,7 +578,7 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 			Format:     args.Format,
 			AtRef:      args.AtCommit,
 			Force:      args.Force,
-			Unseal:     false, // MCP agents never unseal Locked Vault secrets onto disk
+			Unseal:     false, // MCP agents never unseal Vault Access Level secrets onto disk
 		})
 	case "graph":
 		return app.SpaceGraph(ctx, sp, args.Branch)
@@ -693,12 +694,7 @@ func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID st
 }
 
 func firstNonEmptyMCP(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return sysutil.FirstNonEmpty(vals...)
 }
 
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {

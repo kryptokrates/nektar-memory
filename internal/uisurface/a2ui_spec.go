@@ -3,7 +3,6 @@ package uisurface
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 const (
@@ -175,38 +174,3 @@ func BuildMemoryDataModelJSON(feed *MemoryFeedResult) string {
 	return string(b)
 }
 
-// FormatMarkdownCards renders a compact, human-readable text card fallback for Claude Code CLI,
-// Hermes, Telegram, Slack, and MCP clients that do not render A2UI or MCP Apps iframes.
-func FormatMarkdownCards(feed *MemoryFeedResult) string {
-	if feed == nil || len(feed.Items) == 0 {
-		return "No active memories in Context or Public yet."
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Nektar Memory** — %d Context · %d Public *(Vault: %d isolated)*\n\n",
-		feed.ContextTotal, feed.PublicTotal, feed.VaultTotal)
-	maxItems := min(len(feed.Items), 15)
-	for i := range maxItems {
-		it := feed.Items[i]
-		verTag := ""
-		if it.Version > 1 {
-			verTag = fmt.Sprintf(" · v%d", it.Version)
-		}
-		authorTag := ""
-		if strings.TrimSpace(it.AuthorLabel) != "" {
-			authorTag = " · " + it.AuthorLabel
-		}
-		humanTag := ""
-		if it.IsHumanTruth {
-			humanTag = " · Human"
-		}
-		snippet := strings.ReplaceAll(it.Text, "\n", " ")
-		if len(snippet) > 160 {
-			snippet = snippet[:160] + "…"
-		}
-		fmt.Fprintf(&b, "- **`%s`** `[%s%s%s%s]` — %s\n", it.ID, it.ZoneLabel, verTag, authorTag, humanTag, snippet)
-	}
-	if len(feed.Items) > maxItems {
-		fmt.Fprintf(&b, "\n*(+%d more)*", len(feed.Items)-maxItems)
-	}
-	return b.String()
-}

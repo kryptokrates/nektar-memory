@@ -27,9 +27,9 @@ type PublicRecallSnippet struct {
 	CommitHash    string `json:"commitHash,omitempty"`
 }
 
-// RecallPublicOnly searches ONLY active, unpaused Public-zone (Level == 0, Public == true)
-// fragments in space using an unprivileged Level-0 external principal. Working Memory (25)
-// and Locked Vault (80) fragments are mathematically and structurally excluded.
+// RecallPublicOnly searches ONLY active, unpaused Public Access Level (Level == 0, Public == true)
+// fragments in space using an unprivileged Level-0 external principal. Context (25)
+// and Vault (80) fragments are mathematically and structurally excluded.
 func RecallPublicOnly(
 	ctx context.Context,
 	deps SpaceTreeDeps,

@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kryptokrates/nektar-core/sysutil"
 	"github.com/kryptokrates/nektar-memory/internal/extract"
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
@@ -201,107 +200,5 @@ func SummarizeAndDiffToolPost(toolName string, toolInput, toolOutput json.RawMes
 }
 
 func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-var skipSnapshotDirs = map[string]bool{
-	".git": true, "node_modules": true, "vendor": true, "dist": true,
-	"build": true, ".next": true, ".svelte-kit": true, "target": true,
-}
-
-func recordSnapshotFile(root *os.Root, absRepo, p string, d fs.DirEntry, maxFileBytes int64, out map[string]string) {
-	info, iErr := d.Info()
-	if iErr != nil || info.Size() > maxFileBytes {
-		return
-	}
-	rel, rErr := filepath.Rel(absRepo, p)
-	if rErr != nil || strings.HasPrefix(rel, "..") {
-		return
-	}
-	f, oErr := root.Open(rel)
-	if oErr != nil {
-		return
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(f, maxFileBytes))
-	_ = f.Close()
-	if readErr != nil || bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
-		return
-	}
-	out[filepath.ToSlash(rel)] = string(raw)
-}
-
-// SnapshotWorkspaceTextFiles captures bounded UTF-8 text files under repoDir via os.OpenRoot
-// so `nektar wrap -- <cmd>` can compute a verified workspace diff transition on exit.
-func SnapshotWorkspaceTextFiles(repoDir string, maxFiles int, maxFileBytes int64) map[string]string {
-	out := make(map[string]string)
-	absRepo, err := filepath.Abs(strings.TrimSpace(repoDir))
-	if err != nil || absRepo == "" {
-		return out
-	}
-	if maxFiles <= 0 {
-		maxFiles = 400
-	}
-	if maxFileBytes <= 0 {
-		maxFileBytes = 128 << 10
-	}
-	root, err := os.OpenRoot(absRepo)
-	if err != nil {
-		return out
-	}
-	defer func() { _ = root.Close() }()
-
-	_ = filepath.WalkDir(absRepo, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr == nil {
-			if d.IsDir() {
-				if skipSnapshotDirs[d.Name()] {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if len(out) < maxFiles && d.Type()&os.ModeSymlink == 0 {
-				recordSnapshotFile(root, absRepo, p, d, maxFileBytes, out)
-			}
-		}
-		return nil
-	})
-	return out
-}
-
-// DiffWorkspaceSnapshots computes a unified multi-file diff between two SnapshotWorkspaceTextFiles maps.
-func DiffWorkspaceSnapshots(before, after map[string]string) (changedFiles []string, unifiedDiff []byte) {
-	paths := make(map[string]bool, len(before)+len(after))
-	for p := range before {
-		paths[p] = true
-	}
-	for p := range after {
-		paths[p] = true
-	}
-	sorted := make([]string, 0, len(paths))
-	for p := range paths {
-		if before[p] != after[p] {
-			sorted = append(sorted, p)
-		}
-	}
-	sort.Strings(sorted)
-	var buf bytes.Buffer
-	for _, p := range sorted {
-		if buf.Len() >= maxDiffPayloadBytes {
-			buf.WriteString("... [workspace diff truncated]\n")
-			break
-		}
-		d := RenderUnifiedLineDiff(p, before[p], after[p])
-		if len(d) > 0 {
-			_, _ = buf.Write(d)
-		}
-	}
-	out := buf.Bytes()
-	if len(out) > maxDiffPayloadBytes {
-		out = out[:maxDiffPayloadBytes]
-	}
-	return sorted, out
+	return sysutil.FirstNonEmpty(vals...)
 }

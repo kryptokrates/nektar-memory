@@ -22,7 +22,7 @@ func (a *App) SpaceTree(ctx context.Context, space, branch string, maxEdits int)
 	return spacesync.BuildSpaceTree(ctx, spacesync.SpaceTreeDeps{Engine: a.Engine, DB: a.DB, Index: a.Index}, space, branch, maxEdits)
 }
 
-// ReadLockedSpaceFile decrypts a Locked Vault file of the Space tree for the local owner in RAM only,
+// ReadLockedSpaceFile decrypts a Vault Access Level file of the Space tree for the local owner in RAM only,
 // enforcing the optional Rules unseal gate and recording the access in the vault audit log.
 func (a *App) ReadLockedSpaceFile(ctx context.Context, space, branch, relPath string) (*SpaceFileView, error) {
 	if a == nil || a.Engine == nil {

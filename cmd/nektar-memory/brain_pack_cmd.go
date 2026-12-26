@@ -24,7 +24,7 @@ func cmdBrainPack(args []string) error {
 	bindGlobalFlags(fs, &g)
 	space := fs.String("space", "personal", "Memory Space name")
 	domains := fs.String("domains", "", "Comma-separated topic Domains to unlock (default: default)")
-	publicOnly := fs.Bool("public-only", false, "Mint KeyRing for Public zone only (omit Working Memory)")
+	publicOnly := fs.Bool("public-only", false, "Mint Clearance KeyRing for Public Access Level only (omit Context)")
 	minEpoch := fs.Uint64("min-epoch", 0, "Minimum GGM epoch")
 	maxEpoch := fs.Uint64("max-epoch", 0, "Maximum GGM epoch")
 	outPath := fs.String("out", "", "Output file path")

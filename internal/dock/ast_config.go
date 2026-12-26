@@ -2,7 +2,6 @@ package dock
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,38 +21,6 @@ func CursorRuleMarkdown() []byte {
 		return b
 	}
 	return []byte("---\ndescription: Use Nektar provable memory\nalwaysApply: true\n---\nCall recall first, route factual answers through groundedAnswer, and keep the nektarr1.* receipt footer verbatim.\n")
-}
-
-// RenderMCPBManifest renders the official MCPB v0.4 manifest.json for a target OS and version.
-func RenderMCPBManifest(version, goos string) ([]byte, error) {
-	tmpl, err := fs.ReadFile(nektar.EmbeddedAdaptersFS, "packaging/mcpb/manifest.json.tmpl")
-	if err != nil {
-		return nil, fmt.Errorf("read embedded mcpb template: %w", err)
-	}
-	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if ver == "" {
-		ver = "0.1.0"
-	}
-	ext := ""
-	platform := "linux"
-	switch strings.ToLower(strings.TrimSpace(goos)) {
-	case "windows", "win32":
-		ext = ".exe"
-		platform = "win32"
-	case "darwin":
-		platform = "darwin"
-	}
-	repl := strings.NewReplacer(
-		"{{VERSION}}", ver,
-		"{{EXT}}", ext,
-		"{{PLATFORM}}", platform,
-	)
-	rendered := []byte(repl.Replace(string(tmpl)))
-	var check map[string]any
-	if err := json.Unmarshal(rendered, &check); err != nil {
-		return nil, fmt.Errorf("validate rendered mcpb manifest: %w", err)
-	}
-	return rendered, nil
 }
 
 // --- Comment-preserving YAML AST helpers (gopkg.in/yaml.v3) ---

@@ -42,7 +42,6 @@ var (
 	reBracketLockedStub   = regexp.MustCompile(`\[LOCKED:\s*([a-zA-Z0-9._/-]+)#([0-9]+)\s+eh:([0-9a-fA-F]+)\]`)
 	reMDStubRef           = regexp.MustCompile("`([a-zA-Z0-9._/-]+)#([0-9]+)`")
 	reMDStubEH            = regexp.MustCompile("`eh:([0-9a-fA-F]+)`")
-	reSlugClean           = regexp.MustCompile(`[^a-z0-9]+`)
 	reLockIdxToken        = regexp.MustCompile(`\{\{NEKTAR_LOCK_IDX:([0-9]+)\}\}`)
 	reLockRefToken        = regexp.MustCompile(`\{\{NEKTAR_LOCK:([a-zA-Z0-9._/-]+)#([0-9]+):([0-9a-fA-F]+):([a-z_]+)(?::([a-zA-Z0-9._/#-]+))?\}\}`)
 )
@@ -165,7 +164,7 @@ func FormatUnsealedLock(syntax, secret string) string {
 }
 
 // ShatterDocumentAtomic keeps the entire document as a single immutable fragment,
-// extracting only inline [!LOCK] spans into Locked Vault child blocks.
+// extracting only inline [!LOCK] spans into Vault Access Level child blocks.
 func ShatterDocumentAtomic(relPath, mediaType, rawText string) ShatteredDoc {
 	return shatterDocument(relPath, mediaType, rawText, false)
 }

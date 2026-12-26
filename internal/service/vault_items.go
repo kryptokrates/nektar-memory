@@ -20,7 +20,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
-// LockedVaultItem describes a Locked Vault encrypted note or siphoned locked block.
+// LockedVaultItem describes a Vault Access Level encrypted fragment or siphoned locked block.
 type LockedVaultItem struct {
 	Space           string `json:"space"`
 	Seq             int64  `json:"seq"`
@@ -53,7 +53,7 @@ type diskStubMatch struct {
 	stub     mdsync.LockedStub
 }
 
-// ListLockedItems returns metadata (no plaintext) for active Locked Vault items in space (or all spaces if empty).
+// ListLockedItems returns metadata (no plaintext) for active Vault Access Level items in space (or all spaces if empty).
 func (a *App) ListLockedItems(ctx context.Context, space string) ([]LockedVaultItem, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("vault: service unavailable")
@@ -127,7 +127,7 @@ func (a *App) lockedItemsInSpace(_ context.Context, sp string) []LockedVaultItem
 	return out
 }
 
-// ReadLockedItem decrypts a single Locked Vault item for the local owner and locates any matching disk stub.
+// ReadLockedItem decrypts a single Vault Access Level item for the local owner and locates any matching disk stub.
 func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*LockedVaultItem, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {
 		return nil, errors.New("vault: service unavailable")
@@ -202,7 +202,7 @@ func (a *App) ReadLockedItem(ctx context.Context, space string, seq int64) (*Loc
 	return item, nil
 }
 
-// UpdateLockedItem saves edited plaintext as a new Locked Vault encrypted revision and updates any
+// UpdateLockedItem saves edited plaintext as a new Vault Access Level encrypted revision and updates any
 // matching `[!LOCKED]` stub in a materialized directory so the disk file never holds plaintext.
 func (a *App) UpdateLockedItem(ctx context.Context, space string, seq int64, newText string) (*LockedVaultItem, error) {
 	if a == nil || a.Engine == nil || a.DB == nil {

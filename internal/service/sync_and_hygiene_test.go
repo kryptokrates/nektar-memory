@@ -57,7 +57,7 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	if _, err := appA.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: space,
 		Path:  "notes/working.md",
-		Text:  "Working Memory fix: HandleStripeWebhook deduplicates retry events.",
+		Text:  "Context fix: HandleStripeWebhook deduplicates retry events.",
 		Level: 25,
 	}); err != nil {
 		t.Fatalf("Remember Working: %v", err)
@@ -65,7 +65,7 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	if _, err := appA.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: space,
 		Path:  "notes/secret.md",
-		Text:  "Private payroll routing IBAN kept in Locked Vault.",
+		Text:  "Private payroll routing IBAN kept in Vault.",
 		Level: memengine.LockedNoteLevel,
 	}); err != nil {
 		t.Fatalf("Remember Locked: %v", err)
@@ -76,7 +76,7 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 		t.Fatalf("expected 1 syncable space %q, got %+v err=%v", space, spaces, err)
 	}
 
-	// Default sync (includeLockedVault=false): Public + Working Memory sync & index immediately; Locked Vault stays local!
+	// Default sync (includeLockedVault=false): Public + Context sync & index immediately; Vault stays local!
 	expDef, err := appA.ExportSpaceSyncCapsule(ctx, space, "", false)
 	if err != nil || expDef.HeadCommit == "" {
 		t.Fatalf("ExportSpaceSyncCapsule(default): %+v err=%v", expDef, err)
@@ -100,10 +100,10 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	}
 	lockedB, _ := appB.ListLockedItems(ctx, space)
 	if len(lockedB) != 0 {
-		t.Fatalf("expected 0 Locked Vault items on Device B under default sync, got %d", len(lockedB))
+		t.Fatalf("expected 0 Vault items on Device B under default sync, got %d", len(lockedB))
 	}
 
-	// Opt-in sync (includeLockedVault=true): Locked Vault item syncs E2E and re-seals locally on Device C.
+	// Opt-in sync (includeLockedVault=true): Vault item syncs E2E and re-seals locally on Device C.
 	expFull, err := appA.ExportSpaceSyncCapsule(ctx, space, "", true)
 	if err != nil {
 		t.Fatalf("ExportSpaceSyncCapsule(opt-in): %v", err)
@@ -114,7 +114,7 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	}
 	lockedC, err := appC.ListLockedItems(ctx, space)
 	if err != nil || len(lockedC) != 1 {
-		t.Fatalf("expected 1 re-sealed Locked Vault item on opted-in Device C, got %+v err=%v", lockedC, err)
+		t.Fatalf("expected 1 re-sealed Vault item on opted-in Device C, got %+v err=%v", lockedC, err)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestBranchAwareHybridFastPathAutoSupersessionAndRepeatUnlockAudit(t *testin
 		t.Fatalf("expected non-main branch recall to use FTS5 fast-path, got %+v err=%v", brHits, err)
 	}
 
-	// 3. Locked Vault repeat disk-unlock warning + permanent vault_audit_log + HygieneSummary.
+	// 3. Vault repeat disk-unlock warning + permanent vault_audit_log + HygieneSummary.
 	lockedRes, err := app.Remember(ctx, "owner", memengine.RememberInput{
 		Shard: space,
 		Path:  "vault/recovery.md",
@@ -231,7 +231,7 @@ func TestHygieneAndSpaceCountsExcludeToolTraces(t *testing.T) {
 		t.Fatalf("HygieneSummary: %v", err)
 	}
 	if sum.WorkingMemoryNotes != 1 {
-		t.Fatalf("expected HygieneSummary to exclude trace rows and count only 1 Working Memory note, got %+v", sum)
+		t.Fatalf("expected HygieneSummary to exclude trace rows and count only 1 Context fragment, got %+v", sum)
 	}
 
 	counts := spacesync.ComputeAllSpaceCounts(ctx, app.DB)

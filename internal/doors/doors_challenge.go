@@ -26,7 +26,7 @@ func BuildDoorUnlockChallengeDigest(space, vault, doorName string, tsUnix int64)
 	if sp == "" {
 		sp = vt
 	}
-	ident := core.NormalizeDoorIdentifier(doorName)
+	ident := core.NormalizeDoorPath(doorName)
 	sum := sha256.Sum256(core.Concat(
 		[]byte(doorUnlockChallengeDomainV1),
 		core.Field([]byte(sp)),
@@ -94,7 +94,7 @@ func (m *Manager) IssueOwnerOTPTicket(ctx context.Context, space, vault, doorNam
 		sp = normVaultName(vault)
 	}
 	vt := normVaultName(vault)
-	ident := core.NormalizeDoorIdentifier(doorName)
+	ident := core.NormalizeDoorPath(doorName)
 	if ident == "" {
 		return "", 0, errors.New("doors: valid door name required for OTP")
 	}

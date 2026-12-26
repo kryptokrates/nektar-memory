@@ -338,7 +338,7 @@ func (a *App) recallWithTrace(
 	hasHybridSignal := strings.TrimSpace(opts.Query) != "" || len(opts.ActiveFiles) > 0 || strings.TrimSpace(opts.CWD) != ""
 	if hasHybridSignal && strings.TrimSpace(opts.AtCommit) == "" && !opts.AnchoredOnly {
 		if fast, ok := a.recallHybridFastPath(ctx, opts, principal, allowedSpaces, ftsRank, limit, sup, sigMap); ok {
-			return fast, nil
+			return a.applyReadPolicyGate(ctx, opts, fast)
 		}
 	}
 	results := a.recallSlowPathSpaces(ctx, spaces, opts, principal, limit, sup)
@@ -351,7 +351,39 @@ func (a *App) recallWithTrace(
 			_ = a.Index.RecordAccess(ctx, memindex.AccessLogRecord{Client: client, Op: "read", Shard: r.Shard, Seq: r.Seq, Tool: "recall"})
 		}
 	}
-	return a.applyRecallFreshnessPolicyTraced(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, results), sup), nil
+	gated, gErr := a.applyReadPolicyGate(ctx, opts, results)
+	if gErr != nil {
+		return nil, gErr
+	}
+	return a.applyRecallFreshnessPolicyTraced(ctx, opts, a.enrichRecalledWithGraphAndSessions(ctx, opts, principal, allowedSpaces, gated), sup), nil
+}
+
+func (a *App) applyReadPolicyGate(ctx context.Context, opts RecallOptions, results []memengine.RecalledFragment) ([]memengine.RecalledFragment, error) {
+	if a.Judge == nil || !a.Judge.PolicyGateEnabled() || opts.OwnerView || opts.IncludeLocked || len(results) == 0 {
+		return results, nil
+	}
+	actor := strings.TrimSpace(opts.ClientID)
+	if actor == "" {
+		actor = "local-client"
+	}
+	refs := make([]judgebridge.FragmentReadRef, 0, len(results))
+	for _, r := range results {
+		refs = append(refs, judgebridge.FragmentReadRef{Space: r.Shard, Seq: r.Seq, Target: fmt.Sprintf("%s#%d", r.Shard, r.Seq)})
+	}
+	denied, dErr := a.Judge.FilterReadableFragments(ctx, actor, refs)
+	if dErr != nil {
+		return nil, dErr
+	}
+	if len(denied) == 0 {
+		return results, nil
+	}
+	kept := make([]memengine.RecalledFragment, 0, len(results))
+	for _, r := range results {
+		if !denied[fmt.Sprintf("%s#%d", r.Shard, r.Seq)] {
+			kept = append(kept, r)
+		}
+	}
+	return kept, nil
 }
 
 func (a *App) resolveCandidateRecallSpaces(ctx context.Context, opts RecallOptions, sup *SuppressedRecallSummary) ([]string, error) {
@@ -496,7 +528,7 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 		return nil, err
 	}
 	a.pruneSupersededFromIndex(ctx, res.Shard, autoSup)
-	a.autoSyncRememberedNoteToJudge(ctx, in, res)
+	a.autoSyncRememberedNoteToJudge(ctx, clientID, in, res)
 	a.recordRememberedEpistemicBasis(ctx, clientID, in, res)
 	if authConflictSeq > 0 {
 		a.recordAuthorityConflict(ctx, res.Shard, res.Seq, authConflictSeq)
@@ -521,7 +553,7 @@ func (a *App) SyncMarkdownFactsToJudge(ctx context.Context, filePath, shardOverr
 	return a.SyncMarkdownFactsToJudgeExt(ctx, "", filePath, shardOverride, anchor)
 }
 
-// SyncMarkdownFactsToJudgeExt accepts an optional Working Memory space name so virtual Space files
+// SyncMarkdownFactsToJudgeExt accepts an optional Context space name so virtual Space files
 // (such as "soul/soul.md" or "memory/policy.md") can be compiled and synced without a local disk checkout.
 func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, shardOverride string, anchor bool) (*judgebridge.SyncFactsResult, *judgebridge.ExtractedMarkdownFacts, error) {
 	if a.Judge == nil || !a.Judge.Configured() {
@@ -693,7 +725,7 @@ func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor strin
 	return rawBytes, res, nil
 }
 
-// ExportFlatMarkdown exports a Space branch as a single readable Markdown document (Public + Working Memory only; never Locked Vault).
+// ExportFlatMarkdown exports a Space branch as a single readable Markdown document (Public + Context only; never Vault).
 func (a *App) ExportFlatMarkdown(ctx context.Context, space, branch string) ([]byte, error) {
 	if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 		if _, err := a.Judge.CheckPolicyGate(ctx, "export", "owner", space, branch); err != nil {
@@ -888,7 +920,7 @@ func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, e
 		},
 		func(hctx context.Context, in memengine.RememberInput, res *memengine.RememberResult) {
 			if in.Class != materialize.LockVaultClass && in.Class != materialize.DocSpineClass && res != nil {
-				a.autoSyncRememberedNoteToJudge(hctx, in, res)
+				a.autoSyncRememberedNoteToJudge(hctx, "ingest", in, res)
 			}
 		},
 	)

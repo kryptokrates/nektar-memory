@@ -28,7 +28,7 @@ func TestSharePreviewScrubsSecretsKeepsPrivateNotesAndVerifiesOffline(t *testing
 	_, err = app.Remember(ctx, "test", memengine.RememberInput{
 		Shard: "project/payments",
 		Path:  "memory/internal-roadmap.md",
-		Text:  "Internal Q4 roadmap — must never appear in shared Proof Card.",
+		Text:  "Internal Q4 roadmap — must never appear in shared Delegated Graph Instance.",
 		Level: memengine.DefaultPrivateNoteLevel,
 	})
 	if err != nil {

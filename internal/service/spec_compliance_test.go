@@ -36,6 +36,22 @@ func TestSpecCompliance_KeyRingEpochZip_UntrustedShield_ZeroConfigDrift_AndJudge
 			syncedFacts = append(syncedFacts, body.Atoms...)
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"shard": "hermes-ops", "seq": 1})
+		case r.URL.Path == "/v1/adjudicate/batch":
+			var req struct {
+				Queries []struct {
+					QueryAtom string `json:"queryAtom"`
+				} `json:"queries"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			results := make([]map[string]any, len(req.Queries))
+			for i, q := range req.Queries {
+				if strings.Contains(q.QueryAtom, `"telegram"`) || strings.Contains(q.QueryAtom, `"web"`) {
+					results[i] = map[string]any{"verdict": "DENIED", "reason": "untrusted channel blocked"}
+				} else {
+					results[i] = map[string]any{"verdict": "PROVEN", "receiptToken": "nektarr1.test"}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case r.URL.Path == "/v1/adjudicate":
 			var req struct {
 				QueryAtom            string `json:"queryAtom"`
@@ -101,21 +117,21 @@ func TestSpecCompliance_KeyRingEpochZip_UntrustedShield_ZeroConfigDrift_AndJudge
 		Text:  vaultSecret,
 		Level: memengine.LockedNoteLevel,
 	}); err != nil {
-		t.Fatalf("Remember Locked Vault secret: %v", err)
+		t.Fatalf("Remember Vault secret: %v", err)
 	}
 
-	// Verify Working Memory note auto-synced to Judge while Locked Vault secret did NOT!
+	// Verify Context fragment auto-synced to Judge while Vault secret did NOT!
 	mu.Lock()
 	joinedFacts := strings.Join(syncedFacts, "\n")
 	mu.Unlock()
 	if !strings.Contains(joinedFacts, `brain_note("memory/epoch1-playbook.md"`) {
-		t.Fatalf("expected Working Memory note auto-synced to Judge LawBook, got %q", joinedFacts)
+		t.Fatalf("expected Context fragment auto-synced to Judge LawBook, got %q", joinedFacts)
 	}
 	if strings.Contains(joinedFacts, "vault/api.md") || strings.Contains(joinedFacts, vaultSecret) {
-		t.Fatalf("SECURITY FAILURE: Locked Vault note leaked across Judge bridge: %q", joinedFacts)
+		t.Fatalf("SECURITY FAILURE: Vault fragment leaked across Judge bridge: %q", joinedFacts)
 	}
 
-	// Mint KeyRing for Epoch [1..1] (refusing Locked Vault requests!).
+	// Mint KeyRing for Epoch [1..1] (refusing Vault Access Level requests!).
 	if _, badErr := app.IssueScopedBrainKeyRing(ctx, ScopedBrainKeyRingInput{
 		Space:        "hermes-ops",
 		AllowedTiers: []int{0, 25, 80},
@@ -131,7 +147,7 @@ func TestSpecCompliance_KeyRingEpochZip_UntrustedShield_ZeroConfigDrift_AndJudge
 		t.Fatalf("IssueScopedBrainKeyRing [1..1]: %v", err)
 	}
 
-	// Rotate to Epoch 2 and commit a new Working Memory note that Epoch-1 KeyRing MUST NOT decrypt!
+	// Rotate to Epoch 2 and commit a new Context fragment that Epoch-1 KeyRing MUST NOT decrypt!
 	newEp, err := app.RotateSpaceEpoch("hermes-ops")
 	if err != nil || newEp < 2 {
 		t.Fatalf("RotateSpaceEpoch: ep=%d err=%v", newEp, err)

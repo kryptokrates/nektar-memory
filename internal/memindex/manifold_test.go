@@ -238,7 +238,7 @@ func TestReindexManifoldSkipsLocked(t *testing.T) {
 	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_shingles WHERE shard = ? AND seq = 2`, space).Scan(&lockedCount)
 	_ = rdb.QueryRowContext(ctx, `SELECT COUNT(*), MAX(manifold_version) FROM memory_shingles WHERE shard = ? AND seq = 1`, space).Scan(&safeCount, &mv)
 	if lockedCount != 0 {
-		t.Fatalf("Locked Vault note seq=2 was indexed into memory_shingles")
+		t.Fatalf("Vault fragment seq=2 was indexed into memory_shingles")
 	}
 	if safeCount != 1 || mv != ShingleManifoldVersion() {
 		t.Fatalf("safe note count=%d mv=%q, want count=1 mv=%q", safeCount, mv, ShingleManifoldVersion())

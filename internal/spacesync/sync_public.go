@@ -42,9 +42,9 @@ func SanitizeLawBookShard(space string) string {
 	return low
 }
 
-// SyncPublicNotes syncs ONLY committed Public-zone (level 0) fragments of space into its Rules shard,
+// SyncPublicNotes syncs ONLY committed Public Access Level (level 0) fragments of space into its Rules shard,
 // emitting real (space, seq, hdp) provenance atoms rather than virtual file paths or hardcoded seq=0.
-// Working Memory and Locked Vault fragments are strictly excluded and never read or transmitted.
+// Context and Vault fragments are strictly excluded and never read or transmitted.
 func SyncPublicNotes(
 	ctx context.Context,
 	deps SpaceTreeDeps,

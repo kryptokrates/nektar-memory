@@ -35,7 +35,7 @@ func TestEverydayConceptClustersAndCamelCaseIdentifierFTS(t *testing.T) {
 		{6, 25, "env/workstation.md", "Configured zsh dotfiles and Obsidian vim keybindings on the new macOS workstation."},
 		{7, 25, "ux/interviews.md", "Early user interviews flagged onboarding friction on the website install card."},
 		{8, 25, "code/auth.md", "Fixed clock-skew validation inside VerifySessionCookie during token rotation."},
-		{9, 80, "vault/secret.md", "Locked Vault [!LOCK] executive salary payroll contract numbers and private travel passport."},
+		{9, 80, "vault/secret.md", "Vault [!LOCK] executive salary payroll contract numbers and private travel passport."},
 	}
 	for _, n := range corpus {
 		if err := idx.IndexFragment(ctx, space, n.seq, n.level, n.path, n.body); err != nil {
@@ -70,7 +70,7 @@ func TestEverydayConceptClustersAndCamelCaseIdentifierFTS(t *testing.T) {
 		found := false
 		for _, h := range hits {
 			if h.Seq == 9 {
-				t.Fatalf("%s: leaked Level-80 Locked Vault note #9!", tc.name)
+				t.Fatalf("%s: leaked Level-80 Vault fragment #9!", tc.name)
 			}
 			if h.Seq == tc.wantSeq {
 				found = true

@@ -35,7 +35,7 @@ type BrainInitReport struct {
 }
 
 // InitBrainDir creates a Mem-Forever compatible folder layout without overwriting existing user files.
-// Secrets placed in `> [!LOCK]` blocks are automatically encrypted in the Locked Vault when synced by mdsync.
+// Secrets placed in `> [!LOCK]` blocks are automatically encrypted in the Vault Access Level when synced by mdsync.
 func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, error) {
 	absRoot, err := filepath.Abs(strings.TrimSpace(rootDir))
 	if err != nil {
@@ -87,7 +87,7 @@ func InitBrainDir(rootDir string, opts BrainInitOptions) (*BrainInitReport, erro
 - **Memory Index:** [memory/MEMORY.md](memory/MEMORY.md)
 - **Local-First (v3.4):** Memory on this machine is authoritative; read remotes second only to cross-check and report remote-only deltas as a sync gap, never overwriting local state.
 - **Zero Second-Copy Drift:** Never store file paths, function behavior, or live server state that `+"`HEAD`"+` holds; keep only irreducible reasoning (`+"`why`"+` chosen/rejected, boundaries), doors, and active handoff.
-- **Vault Note:** Wrap any private secret in a `+"`> [!LOCK]`"+` callout so Nektar encrypts it in your Locked Vault before Git sync.
+- **Vault Note:** Wrap any private secret in a `+"`> [!LOCK]`"+` callout so Nektar encrypts it in your Vault before Git sync.
 `, proj, today, proj),
 		BrainHandoffPath: fmt.Sprintf("# Current Handoff\n\n%s\n\n## Active Context\n\n- Project: %s\n- Status: Ready for multi-agent handoff with verifiable receipts.\n", initProg, proj),
 		BrainSoulPath:    fmt.Sprintf("# Owner Soul\n\n- Owner: %s\n- Principle: Human sets direction; AI executes within deterministic Nektar rules.\n", owner),

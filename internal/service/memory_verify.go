@@ -432,7 +432,7 @@ func finalizeWorkspaceVerifyVerdict(rep *WorkspaceVerifyReport) {
 	}
 }
 
-// VerifyWorkspaceMemory runs a complete offline cryptographic, provenance, trajectory, and live code-drift
+// VerifyWorkspaceMemory runs a complete offline cryptographic, provenance, trajectory, and Contextual Drift
 // audit across the workspace's active Memory Space.
 func (a *App) VerifyWorkspaceMemory(ctx context.Context, cwd, spaceOverride string) (*WorkspaceVerifyReport, error) {
 	if a == nil || a.Engine == nil {

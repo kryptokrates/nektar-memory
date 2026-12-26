@@ -25,7 +25,7 @@ func resolveSimulationKeyRing(ctx context.Context, env Env, req ViewAsRequest) (
 		return nil, denied, nil
 	}
 	if !found {
-		return nil, "", fmt.Errorf("service: Handoff Key %q not found", cr)
+		return nil, "", fmt.Errorf("service: Clearance KeyRing %q not found", cr)
 	}
 	var zones, doms []string
 	_ = json.Unmarshal([]byte(m.AllowedZones), &zones)
@@ -76,10 +76,10 @@ func checkIssuedKeyRingStatus(ctx context.Context, env Env, clearanceRoot string
 
 func issuedKeyRingDeniedReason(m fragstore.IssuedKeyRingMeta, nowUnix int64) string {
 	if m.RevokedUnix > 0 {
-		return "Revoked Handoff Key (ERR_CREDENTIAL_REVOKED)"
+		return "Revoked Clearance KeyRing (ERR_CREDENTIAL_REVOKED)"
 	}
 	if m.ExpiresUnix > 0 && nowUnix > m.ExpiresUnix {
-		return "Expired Handoff Key"
+		return "Expired Clearance KeyRing"
 	}
 	return ""
 }

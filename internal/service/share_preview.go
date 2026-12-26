@@ -132,7 +132,7 @@ func scrubAndHarvestShareMarkdown(
 	}
 
 	// Second pass: run nektar-core/guard.Scrub line-by-line so high-entropy / private-key tokens
-	// outside key=value syntax can never slip through into a shared Proof Card.
+	// outside key=value syntax can never slip through into a shared Delegated Graph Instance.
 	lines := strings.Split(strings.ReplaceAll(work, "\r\n", "\n"), "\n")
 	for i, line := range lines {
 		sr := guard.Scrub(line)
@@ -287,7 +287,7 @@ func (a *App) resolveShareCandidate(ctx context.Context, req ShareRequest) (
 
 // Share builds a transparent two-column preview ("What is shared" vs "What stays private"),
 // scrubs all secrets and `> [!LOCK]` blocks fail-closed, and (when !req.DryRun) mints a signed,
-// self-contained offline `.zip` proof archive.
+// self-contained offline MemoryPacket Delegated Graph Instance.
 func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("share: memory app unavailable")
@@ -426,7 +426,7 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 		return out, nil
 	}
 
-	// Mint a clean, self-contained signed Proof Card archive containing ONLY the approved, scrubbed item
+	// Mint a clean, self-contained signed Delegated Graph Instance containing ONLY the approved, scrubbed item
 	// (or export the whole Space with L25/L80 redacted stubs when WholeSpace is true).
 	exportSpace := space
 	exportBranch := strings.TrimSpace(req.Branch)
@@ -445,7 +445,7 @@ func (a *App) Share(ctx context.Context, req ShareRequest) (*ShareResult, error)
 			Class:         "proof_card",
 			Public:        true,
 			Level:         0,
-			CommitMessage: "Publish verifiable Proof Card: " + out.Title,
+			CommitMessage: "Publish verifiable Delegated Graph Instance: " + out.Title,
 			AutoAnchor:    req.AutoAnchor,
 		})
 		if rErr != nil {

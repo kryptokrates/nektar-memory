@@ -94,11 +94,6 @@ func isCamelOrPascalMultiHump(word string) bool {
 	return hasLower && upperTransitions >= 2
 }
 
-// SplitCodeIdentifier delegates to shingle.SplitCodeIdentifier.
-func SplitCodeIdentifier(ident string) []string {
-	return shingle.SplitCodeIdentifier(ident)
-}
-
 func normalizeRepoCodePath(raw string) string {
 	s := strings.TrimSpace(filepath.ToSlash(raw))
 	s = strings.Trim(s, "`\"'()[]<>:;,. ")

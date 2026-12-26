@@ -186,4 +186,31 @@ func TestDoorsRejectTamperedSecretPushAndEnforceTopDoorOnceGrant(t *testing.T) {
 	if _, err := mgr.EnrollDevice("prod", "not-a-valid-pubkey", "bad"); err == nil {
 		t.Fatal("expected malformed pubkey rejected on EnrollDevice")
 	}
+
+	// 5. Slash-preserving Vault subpaths seal, unlock, rotate, and shred cleanly while rejecting "../" traversal.
+	if _, err := mgr.AddDoor(ctx, AddDoorInput{Vault: "prod", Name: "aws/../prod/KEY", Value: []byte("bad")}); err == nil {
+		t.Fatal("expected traversal subpath aws/../prod/KEY rejected fail-closed")
+	}
+	subDoor, err := mgr.AddDoor(ctx, AddDoorInput{
+		Vault: "prod",
+		Name:  "aws/eu-central/deploy-key",
+		Value: []byte("subpath-secret-payload"),
+		Kind:  "token",
+	})
+	if err != nil {
+		t.Fatalf("AddDoor subpath: %v", err)
+	}
+	if subDoor.Name != "aws/eu-central/DEPLOY_KEY" || subDoor.URI != "bsecret://prod/aws/eu-central/DEPLOY_KEY" {
+		t.Fatalf("unexpected subpath door metadata: %+v", subDoor)
+	}
+	gotSub, _, err := mgr.UnlockDoor(ctx, "prod", "aws/eu-central/deploy-key", "")
+	if err != nil || string(gotSub) != "subpath-secret-payload" {
+		t.Fatalf("UnlockDoor subpath: got %q err=%v", string(gotSub), err)
+	}
+	if err := mgr.DeleteDoor(ctx, "prod", "aws/eu-central/deploy-key"); err != nil {
+		t.Fatalf("DeleteDoor subpath: %v", err)
+	}
+	if _, _, err := mgr.UnlockDoor(ctx, "prod", "aws/eu-central/DEPLOY_KEY", ""); err == nil {
+		t.Fatal("expected shredded subpath door unlock to fail")
+	}
 }

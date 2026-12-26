@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // VerifyBundleResult captures the response from nektar Rules' POST /v1/verify/bundle (§18).
@@ -56,13 +58,7 @@ func (c *Client) VerifyAuditBundle(
 }
 
 // FreshnessCheckRequest queries nektar Rules' POST /v1/freshness/check for SPV/Overlay anchor freshness.
-type FreshnessCheckRequest struct {
-	Shard      string `json:"shard,omitempty"`
-	ShardTag   string `json:"shardTag,omitempty"`
-	OldBatchN  int64  `json:"oldBatchN"`
-	OldLeafHex string `json:"oldLeafHex"`
-	AnchorTxID string `json:"anchorTxid,omitempty"`
-}
+type FreshnessCheckRequest = protocol.FreshnessCheckRequest
 
 // FreshnessCheckResult captures the verdict returned by POST /v1/freshness/check.
 type FreshnessCheckResult struct {

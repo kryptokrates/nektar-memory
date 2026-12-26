@@ -287,17 +287,6 @@ func FullSection(query string) (*CanonDocument, error) {
 	return &out, nil
 }
 
-// Dictionary returns all embedded MIT lexical entries.
-func Dictionary() ([]DictEntry, error) {
-	initCanon()
-	if canonErr != nil {
-		return nil, canonErr
-	}
-	out := make([]DictEntry, len(canonDict))
-	copy(out, canonDict)
-	return out, nil
-}
-
 // LookupTerm searches embedded MIT verbs, modifiers, entities, aliases, and meanings offline.
 func LookupTerm(query string, limit int) ([]DictEntry, error) {
 	initCanon()

@@ -11,7 +11,7 @@ import (
 )
 
 // VaultAuditEntry records one permanent, secret-free audit event behind the Glass Wall
-// (Secret Door seals, unlocks, device revocations, Locked Vault reads, updates, and disk unseals).
+// (Secret Door seals, unlocks, device revocations, Vault Access Level reads, updates, and disk unseals).
 // Secret values and raw command arguments MUST NEVER be passed into any field of VaultAuditEntry.
 type VaultAuditEntry struct {
 	ID          int64  `json:"id"`

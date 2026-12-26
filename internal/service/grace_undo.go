@@ -25,7 +25,7 @@ type PendingUndoItem struct {
 	ExpiresUnix  int64  `json:"expiresAt"`
 }
 
-// UndoResult confirms an auto-saved memory was cleanly removed before timestamping/anchoring.
+// UndoResult confirms an auto-saved Memory Fragment was cleanly removed before Clock Anchoring.
 type UndoResult struct {
 	OK        bool   `json:"ok"`
 	CaptureID string `json:"captureId"`

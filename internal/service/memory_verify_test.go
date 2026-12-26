@@ -120,7 +120,7 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 		t.Fatalf("expected session auto-promotion, got promoted=%v promo=%+v err=%v", promoted, promo, err)
 	}
 
-	// 1. Share Proof Card -> embedded `.zip` MUST carry verified `traces/` (`TracesVerified >= 3`)!
+	// 1. Share Delegated Graph Instance (MemoryPacket) -> MUST carry verified traces!
 	shared, err := app.Share(ctx, ShareRequest{
 		Space:     space,
 		SessionID: sid,
@@ -167,7 +167,7 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 	}
 
 	// ImportSource chokepoint (RC1): importing a plain-text/chat note with inline `[LOCK]...[/LOCK]` must
-	// siphon the secret into the Locked Vault (wire tier 80) and keep plaintext out of Working Memory / FTS5.
+	// siphon the secret into the Vault (wire tier 80) and keep plaintext out of Context / FTS5.
 	secretLiteral := "ZXCVBNM_PHRASE_" + "99421"
 	importTxt := filepath.Join(t.TempDir(), "runbook.txt")
 	_ = os.WriteFile(importTxt, []byte("Rotate deploy keys weekly. [LOCK]"+secretLiteral+"[/LOCK]\n"), 0o600)
@@ -177,14 +177,14 @@ func TestShareAndPRProof_EmbedsAndVerifiesHashChainedTrajectory(t *testing.T) {
 	}
 	wmNotes, err := app.Recall(ctx, RecallOptions{Space: "imported-ops", Query: "Rotate deploy keys"})
 	if err != nil || len(wmNotes) == 0 {
-		t.Fatalf("expected Working Memory note from ImportSource, got %+v (err=%v)", wmNotes, err)
+		t.Fatalf("expected Context fragment from ImportSource, got %+v (err=%v)", wmNotes, err)
 	}
 	if strings.Contains(wmNotes[0].Text, secretLiteral) || !strings.Contains(wmNotes[0].Text, "{{NEKTAR_LOCK:") {
-		t.Fatalf("expected [!LOCK] secret siphoned out of imported Working Memory note, got %q", wmNotes[0].Text)
+		t.Fatalf("expected [!LOCK] secret siphoned out of imported Context fragment, got %q", wmNotes[0].Text)
 	}
 	ftsLeak, err := app.Recall(ctx, RecallOptions{Space: "imported-ops", Query: secretLiteral})
 	if err != nil || len(ftsLeak) != 0 {
-		t.Fatalf("expected zero FTS5/Working Memory hits for siphoned secret, got %+v (err=%v)", ftsLeak, err)
+		t.Fatalf("expected zero FTS5/Context hits for siphoned secret, got %+v (err=%v)", ftsLeak, err)
 	}
 
 	// 3. Forged TraceRoot or invalid step IOSHA256 on a promoted capsule MUST fail VerifyWorkspaceMemory!

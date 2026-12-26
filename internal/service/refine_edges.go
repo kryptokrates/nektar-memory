@@ -16,15 +16,6 @@ type RememberRefineArg struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-func firstNonEmptyRefineStr(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
 // ResolveRememberRefineEdges converts external refine arguments into Fragment DAG RefinementEdges.
 func ResolveRememberRefineEdges(_ context.Context, app *App, defaultSpace string, raw []RememberRefineArg) []core.RefinementEdge {
 	if len(raw) == 0 {
@@ -35,7 +26,7 @@ func ResolveRememberRefineEdges(_ context.Context, app *App, defaultSpace string
 		if r.TargetSeq <= 0 {
 			continue
 		}
-		ts := firstNonEmptyRefineStr(r.TargetSpace, r.TargetShard, defaultSpace)
+		ts := firstNonEmptyStr(r.TargetSpace, r.TargetShard, defaultSpace)
 		kind := core.RefinementKind(strings.ToLower(strings.TrimSpace(r.Kind)))
 		if !core.ValidRefinementKind(kind) {
 			kind = core.RefinementRefines

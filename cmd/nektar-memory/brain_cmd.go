@@ -546,7 +546,7 @@ func cmdBrainExportGit(args []string) error {
 	space := fs.String("space", "", "Space name (required)")
 	branch := fs.String("branch", "main", "Branch name")
 	outDir := fs.String("out", "", "Target directory for pure-Go standard .git workspace (required)")
-	includePrivate := fs.Bool("include-private", false, "Include Working Memory notes (still never plaintext [!LOCK] secrets)")
+	includePrivate := fs.Bool("include-private", false, "Include Context Access Level fragments (still never plaintext [!LOCK] secrets)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

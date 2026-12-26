@@ -21,7 +21,7 @@ import (
 const BlogsLogShard = "__access__"
 
 // BlogsStreamRecord tracks an appended RFC 6962 `blogs` batch (`blb\x01`) and interval anchor (`bla\x01`)
-// for verbatim owner log files (`log/**`) committed as Locked Vault fragments.
+// for verbatim owner log files (`log/**`) committed as Vault Access Level fragments.
 type BlogsStreamRecord struct {
 	Stream        string `json:"stream"`
 	Seq           uint64 `json:"seq"`

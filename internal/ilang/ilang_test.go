@@ -34,9 +34,9 @@ func TestCanonIntegrityAndOfflineLookups(t *testing.T) {
 	if err != nil || len(hits) == 0 || hits[0].Name != "READ" {
 		t.Fatalf("LookupTerm(READ) failed: err=%v hits=%+v", err, hits)
 	}
-	allDict, err := Dictionary()
+	allDict, err := LookupTerm("", 10000)
 	if err != nil || len(allDict) < 100 {
-		t.Fatalf("Dictionary unexpectedly small: len=%d err=%v", len(allDict), err)
+		t.Fatalf("LookupTerm(\"\") unexpectedly small: len=%d err=%v", len(allDict), err)
 	}
 }
 
