@@ -131,9 +131,8 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 		baseClient := effectiveMCPClientID(mcpReq, clientID)
 		effClient := baseClient
 		src := baseClient
-		if orig := strings.TrimSpace(args.Origin); orig != "" {
-			src = orig
-			effClient = orig + ":" + baseClient
+		if orig := strings.TrimSpace(args.Origin); orig != "" && !strings.HasPrefix(strings.ToLower(orig), "owner") && !strings.HasPrefix(strings.ToLower(orig), "human") {
+			src = baseClient + ":" + orig
 		}
 		in := memengine.RememberInput{
 			Shard:         sp,
@@ -185,7 +184,8 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			OpenWorldHint:   new(false),
 		},
 		InputSchema: compactRecallToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
+		effClient := effectiveMCPClientID(mcpReq, clientID)
 		sp := firstNonEmptyMCP(args.Space, args.Memory)
 		now := time.Now()
 		sinceTS, okS := fragstore.ParseFlexibleTimeBound(args.Since, now)
@@ -197,7 +197,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			return nil, nil, fmt.Errorf("recall: invalid until bound %q", args.Until)
 		}
 		rOpts := service.RecallOptions{
-			ClientID:             clientID,
+			ClientID:             effClient,
 			Space:                sp,
 			Domain:               strings.TrimSpace(args.Domain),
 			Query:                args.Query,
@@ -431,7 +431,7 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 		if act == "" || act == "feed" || act == "ui" {
 			feed, err := uisurface.BuildMemoryFeed(ctx, app, uisurface.RPCRequest{
 				Space: args.effectiveSpace(), Zone: args.Zone, Domain: args.Domain,
-				Search: args.Query, Limit: args.Limit, IsOwner: effClient == "owner" || effClient == "mcp" || effClient == "",
+				Search: args.Query, Limit: args.Limit, IsOwner: false, Caller: effClient,
 			})
 			if err != nil {
 				return nil, nil, wrapMCPErrorHint("spaces", "feed", err)
@@ -456,14 +456,24 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 
 func execSpacesAction(ctx context.Context, app *service.App, clientID string, args brainActionArgs) (any, error) {
 	act := strings.ToLower(strings.TrimSpace(args.Action))
-	sp := args.effectiveSpace()
-	switch act {
-	case "list":
+	sp := firstNonEmptyMCP(args.effectiveSpace(), memengine.PersonalSpace)
+	if act == "list" {
 		repos, err := app.Engine.ListRepos(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"count": len(repos), "spaces": repos}, nil
+		filtered := repos[:0]
+		for _, repo := range repos {
+			if app.ClientAllowsSpace(clientID, repo.Repo) {
+				filtered = append(filtered, repo)
+			}
+		}
+		return map[string]any{"count": len(filtered), "spaces": filtered}, nil
+	}
+	if !app.ClientAllowsSpace(clientID, sp) {
+		return nil, fmt.Errorf("spaces: access denied to space %q for client %q", sp, clientID)
+	}
+	switch act {
 	case "log":
 		commits, err := app.Engine.RepoLog(ctx, sp, args.Branch, 50)
 		if err != nil {
@@ -510,6 +520,10 @@ func execSpacesAction(ctx context.Context, app *service.App, clientID string, ar
 }
 
 func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, clientID, act, sp string, args brainActionArgs) (any, error) {
+	sp = firstNonEmptyMCP(sp, memengine.PersonalSpace)
+	if !app.ClientAllowsSpace(clientID, sp) {
+		return nil, fmt.Errorf("spaces: access denied to space %q for client %q", sp, clientID)
+	}
 	switch act {
 	case "ingest":
 		src := firstNonEmptyMCP(args.FolderPath, args.Path)
@@ -538,11 +552,14 @@ func execSpacesTransferOrSessionAction(ctx context.Context, app *service.App, cl
 	case "lineage", "explore":
 		return app.InspectFragmentLineage(ctx, sp, args.Seq)
 	case "history":
+		if !app.ClientAllowsSpace(clientID, sp) {
+			return nil, fmt.Errorf("spaces: access denied to space %q for client %q", sp, clientID)
+		}
 		return uisurface.Dispatch(ctx, app, uisurface.RPCRequest{
 			Op:      "memory.history",
 			Space:   firstNonEmptyMCP(sp, memengine.PersonalSpace),
 			Seq:     args.Seq,
-			IsOwner: true,
+			IsOwner: false,
 			Caller:  clientID,
 		})
 	case "pin_authority":

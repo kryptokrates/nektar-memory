@@ -44,8 +44,9 @@ func (s *Server) handleParameterlessRPC(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	req.IsOwner = true
-	req.Caller = inferOwnerRPCClient(r)
+	caller := uisurface.InferOwnerRPCClient(r)
+	req.Caller = caller
+	req.IsOwner = uisurface.IsTrustedOwnerUIClient(caller)
 	res, err := uisurface.Dispatch(r.Context(), s.App, req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -57,26 +58,6 @@ func (s *Server) handleParameterlessRPC(w http.ResponseWriter, r *http.Request) 
 		out["a2ui"] = json.RawMessage(uisurface.BuildMemoryDataModelJSON(feed))
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-func inferOwnerRPCClient(r *http.Request) string {
-	if r == nil {
-		return "owner"
-	}
-	if raw := strings.TrimSpace(r.Header.Get("X-Nektar-Client")); raw != "" {
-		low := strings.ToLower(raw)
-		if low == "owner" || strings.HasPrefix(low, "owner:") || low == "human" || strings.HasPrefix(low, "human:") {
-			return raw
-		}
-	}
-	orig := strings.ToLower(strings.TrimSpace(r.Header.Get("Origin")))
-	switch {
-	case strings.HasPrefix(orig, "app://obsidian.md"):
-		return "owner:obsidian"
-	case strings.Contains(orig, ":18420") || strings.Contains(orig, ":18430"):
-		return "owner:desktop"
-	}
-	return "owner"
 }
 
 func (s *Server) isPairedUIOrigin(origin string) bool {
@@ -232,11 +213,16 @@ func registerUniversalUIMCPResources(srv *mcp.Server) {
 
 func formatUniversalUIToolResult(op string, out any) (*mcp.CallToolResult, any, error) {
 	if strings.EqualFold(strings.TrimSpace(op), "vault.reveal") {
+		redacted := map[string]any{
+			"ok":               false,
+			"redactedForModel": true,
+			"error":            "ERR_VAULT_PROTECTED: Vault secret reveal is strictly unavailable over MCP tools",
+		}
+		b, _ := json.Marshal(redacted)
 		return &mcp.CallToolResult{
-			Content: []mcp.Content{
-				&mcp.TextContent{Text: `{"ok":true,"redactedForModel":true,"note":"Secret revealed in UI for 30s (withheld from LLM context)"}`},
-			},
-			StructuredContent: out,
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(b)}},
+			StructuredContent: redacted,
+			IsError:           true,
 		}, nil, nil
 	}
 	b, err := json.Marshal(out)
@@ -268,12 +254,12 @@ func execSpacesUIRPC(ctx context.Context, app *service.App, clientID string, raw
 		b, _ := json.Marshal(rawRPC)
 		_ = json.Unmarshal(b, &req)
 	}
-	isHumanApp := clientID == "" || clientID == "mcp" || clientID == "owner" || clientID == "cli"
-	req.IsOwner = isHumanApp
-	if isHumanApp {
-		req.Caller = "owner"
+	// MCP tool calls come from AI agent sessions and must NEVER receive owner Vault reveal privileges.
+	req.IsOwner = false
+	if strings.TrimSpace(clientID) == "" {
+		req.Caller = "mcp"
 	} else {
-		req.Caller = clientID
+		req.Caller = strings.TrimSpace(clientID)
 	}
 	out, err := uisurface.Dispatch(ctx, app, req)
 	if err != nil {

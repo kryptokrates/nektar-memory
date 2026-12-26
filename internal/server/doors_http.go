@@ -12,6 +12,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 func (s *Server) doorsManager() *doors.Manager {
@@ -188,25 +189,35 @@ func (s *Server) handleDoorsUnlock(w http.ResponseWriter, r *http.Request) {
 		space = "brain"
 	}
 	var in struct {
-		DoorName       string   `json:"doorName"`
-		Branch         string   `json:"branch"`
-		CallerPubHex   string   `json:"callerPubHex"`
-		RequestedScope []string `json:"requestedScope"`
-		ApprovalTicket string   `json:"approvalTicket"`
+		DoorName           string   `json:"doorName"`
+		Branch             string   `json:"branch"`
+		CallerPubHex       string   `json:"callerPubHex"`
+		CallerChallengeTs  int64    `json:"callerChallengeTs"`
+		CallerChallengeSig string   `json:"callerChallengeSig"`
+		RequestedScope     []string `json:"requestedScope"`
+		ApprovalTicket     string   `json:"approvalTicket"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	caller := strings.TrimSpace(r.Header.Get("X-Nektar-Client"))
+	clientLabel := "http"
+	if caller != "" && !uisurface.IsTrustedOwnerUIClient(caller) {
+		clientLabel = caller
+	}
 	res, err := s.App.UnlockDoorGoverned(r.Context(), service.GovernedDoorUnlockRequest{
-		Space:          space,
-		Branch:         in.Branch,
-		Vault:          space,
-		DoorName:       in.DoorName,
-		CallerPubHex:   in.CallerPubHex,
-		RequestedScope: in.RequestedScope,
-		ApprovalTicket: in.ApprovalTicket,
-		ClientID:       "http",
+		Space:              space,
+		Branch:             in.Branch,
+		Vault:              space,
+		DoorName:           in.DoorName,
+		CallerPubHex:       in.CallerPubHex,
+		CallerChallengeTs:  in.CallerChallengeTs,
+		CallerChallengeSig: in.CallerChallengeSig,
+		RequireCallerAuth:  true,
+		RequestedScope:     in.RequestedScope,
+		ApprovalTicket:     in.ApprovalTicket,
+		ClientID:           clientLabel,
 	})
 	if errors.Is(err, service.ErrDoorEscalatedPending) && res != nil {
 		writeJSON(w, http.StatusAccepted, res)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 func (s *Server) registerSyncAndHygieneRoutes() {
@@ -56,14 +57,16 @@ func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 50
 	}
+	clientID, isOwnerUI := uisurface.ResolveHTTPMemoryCaller(r.Header.Get("X-Nektar-Client"), "", s.hasVerifiedOwnerOriginOrSession(r))
 	items, err := s.App.Recall(r.Context(), service.RecallOptions{
+		ClientID:             clientID,
 		Space:                space,
 		Query:                q,
 		Branch:               branch,
 		Limit:                limit,
-		AllowUnanchoredDraft: true,
-		IncludeLocked:        true,
-		OwnerView:            true,
+		AllowUnanchoredDraft: isOwnerUI,
+		IncludeLocked:        false, // Never expose Locked Vault items via /v1/spaces/{space}/notes
+		OwnerView:            isOwnerUI,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)

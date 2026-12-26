@@ -2,7 +2,6 @@ package fraglaw
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -306,47 +305,6 @@ func buildSimViewerCtx(ctx context.Context, env Env, sp, vk string, req *ViewAsR
 		out.ViewerLabel = "You (Owner)"
 	}
 	return sv, kr, nil
-}
-
-func resolveSimulationKeyRing(ctx context.Context, env Env, req ViewAsRequest) (*lattice.KeyRing, string, error) {
-	if req.KeyRing != nil {
-		if !isSimulationKeyRingSignatureValid(req.KeyRing) {
-			return nil, "KeyRing expired or invalid signature", nil
-		}
-		return req.KeyRing, "", nil
-	}
-	cr := strings.ToLower(strings.TrimSpace(req.ClearanceRoot))
-	if cr == "" || env.DB == nil {
-		return nil, "", errors.New("service: clearanceRoot or keyRing required for keyring view simulation")
-	}
-	for _, m := range fragstore.ListIssuedKeyRings(ctx, env.DB, "") {
-		if !strings.EqualFold(m.ClearanceRoot, cr) {
-			continue
-		}
-		if m.RevokedUnix > 0 {
-			return nil, "Revoked Handoff Key (ERR_CREDENTIAL_REVOKED)", nil
-		}
-		if m.ExpiresUnix > 0 && time.Now().Unix() > m.ExpiresUnix {
-			return nil, "Expired Handoff Key", nil
-		}
-		var zones, doms []string
-		_ = json.Unmarshal([]byte(m.AllowedZones), &zones)
-		_ = json.Unmarshal([]byte(m.Domains), &doms)
-		pubOnly := len(zones) == 1 && strings.EqualFold(zones[0], "Public")
-		minted, err := IssueScopedBrainKeyRing(ctx, env, ScopedBrainKeyRingInput{
-			Space: m.Space, PublicOnly: pubOnly, AllowedDomains: doms,
-			MinEpoch: m.MinEpoch, MaxEpoch: m.MaxEpoch, ExpiresAt: m.ExpiresUnix,
-		}, false, "")
-		if err != nil {
-			return nil, "", err
-		}
-		return minted, "", nil
-	}
-	return nil, "", fmt.Errorf("service: Handoff Key %q not found", cr)
-}
-
-func isSimulationKeyRingSignatureValid(kr *lattice.KeyRing) bool {
-	return lattice.VerifyKeyRingSignatureAt(kr, "", time.Now().Unix()) == nil
 }
 
 func simulateSingleFragment(ctx context.Context, env Env, sv simViewerCtx, r store.FragmentRecord) FragmentViewRow {
@@ -727,7 +685,7 @@ func RevokeScopedBrainKeyRing(ctx context.Context, env Env, callerClientID, spac
 		OK:               true,
 		Space:            sp,
 		ClearanceRoot:    cr,
-		OfflineZipNotice: "Live queries and child delegations are blocked immediately; future fragments encrypt under the new epoch. Any .zip snapshot already downloaded offline retains read access to historical epochs Min..Max.",
+		OfflineZipNotice: "Live queries and child delegations are blocked immediately; future fragments encrypt under the new epoch. Any nektar-lawbook/json snapshot already exported offline retains read access to historical epochs Min..Max.",
 	}
 	if rotateEpoch && env.Engine != nil && env.Engine.Lattice() != nil {
 		if ep, rErr := env.Engine.Lattice().RotateEpoch(sp); rErr == nil {

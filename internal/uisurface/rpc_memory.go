@@ -219,6 +219,9 @@ func BuildMemoryFeed(ctx context.Context, app *service.App, req RPCRequest) (*Me
 	query := memoryFeedQuery{zoneAllow: zoneAllow, domLow: domLow, qLow: qLow}
 	var allCards []MemoryCard
 	for _, sp := range allSpaces {
+		if !req.IsOwner && strings.TrimSpace(req.Caller) != "" && !app.ClientAllowsSpace(req.Caller, sp) {
+			continue
+		}
 		query.space = sp
 		query.includeCards = len(selectedSet) == 0 || selectedSet[sp]
 		chip, cards := collectSpaceActiveMemoryCards(ctx, app, query)
@@ -229,8 +232,10 @@ func BuildMemoryFeed(ctx context.Context, app *service.App, req RPCRequest) (*Me
 		res.PublicTotal += chip.PublicCount
 		allCards = append(allCards, cards...)
 	}
-	if vList, vErr := BuildVaultList(ctx, app, RPCRequest{IsOwner: req.IsOwner}); vErr == nil && vList != nil {
-		res.VaultTotal = vList.TotalCount
+	if req.IsOwner {
+		if vList, vErr := BuildVaultList(ctx, app, RPCRequest{IsOwner: req.IsOwner}); vErr == nil && vList != nil {
+			res.VaultTotal = vList.TotalCount
+		}
 	}
 
 	res.Items, res.NextCursor = sortAndPageMemoryCards(allCards, req.Cursor, req.Limit)
@@ -615,6 +620,9 @@ func buildMemoryHistory(ctx context.Context, app *service.App, req RPCRequest) (
 	sp := strings.TrimSpace(req.Space)
 	if sp == "" || req.Seq <= 0 {
 		return nil, errors.New("memory.history: space and seq > 0 are required")
+	}
+	if !req.IsOwner && strings.TrimSpace(req.Caller) != "" && !app.ClientAllowsSpace(req.Caller, sp) {
+		return nil, fmt.Errorf("memory.history: access denied to space %q for client %q", sp, req.Caller)
 	}
 	frags, err := app.DB.ListFragments(sp)
 	if err != nil {

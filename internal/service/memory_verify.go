@@ -32,7 +32,7 @@ func (a *App) checkPathlessWriteGovernance(ctx context.Context, in *memengine.Re
 	if space == "" {
 		space = memengine.PersonalSpace
 	}
-	if isTrustedHumanOrSystemWriter(in.Source) && (in.Class == "proof_card" || strings.HasPrefix(strings.ToLower(space), "proof-")) {
+	if isTrustedHumanOrSystemWriter(in.Source) && in.Class == "proof_card" {
 		return nil
 	}
 

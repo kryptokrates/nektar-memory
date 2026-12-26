@@ -18,6 +18,7 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 func (s *Server) registerUXRoutes() {
@@ -437,8 +438,11 @@ func (s *Server) handleRemember(w http.ResponseWriter, r *http.Request) {
 			in.Blob = nil
 		}
 	}
-	actor := firstNonEmptyMCP(req.ClientID, r.Header.Get("X-Nektar-Client"), "http")
-	if strings.TrimSpace(in.Source) == "" {
+	actor, isVerifiedUI := uisurface.ResolveHTTPMemoryCaller(r.Header.Get("X-Nektar-Client"), req.ClientID, s.hasVerifiedOwnerOriginOrSession(r))
+	if isVerifiedUI {
+		actor = firstNonEmptyMCP(r.Header.Get("X-Nektar-Client"), "owner")
+	}
+	if strings.TrimSpace(in.Source) == "" || (!isVerifiedUI && (strings.HasPrefix(strings.ToLower(strings.TrimSpace(in.Source)), "owner") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(in.Source)), "human"))) {
 		in.Source = actor
 	}
 	if req.DryRun {
@@ -469,6 +473,8 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := req.RecallOptions
+	opts.OwnerView = false
+	opts.IncludeLocked = false
 	now := time.Now()
 	if opts.SinceUnix == 0 && strings.TrimSpace(req.Since) != "" {
 		ts, ok := fragstore.ParseFlexibleTimeBound(req.Since, now)
@@ -486,9 +492,7 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		}
 		opts.UntilUnix = ts
 	}
-	if opts.ClientID == "" {
-		opts.ClientID = "http"
-	}
+	opts.ClientID, _ = uisurface.ResolveHTTPMemoryCaller(r.Header.Get("X-Nektar-Client"), opts.ClientID, s.hasVerifiedOwnerOriginOrSession(r))
 	if opts.Explain {
 		det, err := s.App.RecallDetailed(r.Context(), opts)
 		if err != nil {

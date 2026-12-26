@@ -194,10 +194,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			if f.Forgotten || len(f.Data) == 0 {
 				continue
 			}
-			if len(f.Provenance) > 0 {
-				if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
-					continue
-				}
+			if len(f.Provenance) == 0 {
+				continue
+			}
+			if hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP)); hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) || !core.VerifyProvenanceSignature(f.Data, f.Provenance, "") {
+				continue
 			}
 			var env struct {
 				Kind        string `json:"kind"`

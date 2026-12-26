@@ -10,20 +10,11 @@ import (
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 func effectiveMCPClientID(req *mcp.CallToolRequest, clientID string) string {
-	cid := strings.TrimSpace(clientID)
-	if cid != "" && !strings.EqualFold(cid, "mcp") && !strings.EqualFold(cid, "http") {
-		return cid
-	}
-	if name := mcpSessionClientName(req); name != "" {
-		return name
-	}
-	if cid != "" {
-		return cid
-	}
-	return "mcp"
+	return uisurface.EffectiveMCPClientID(clientID, mcpSessionClientName(req))
 }
 
 func mcpSessionClientName(req *mcp.CallToolRequest) string {

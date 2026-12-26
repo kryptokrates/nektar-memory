@@ -526,8 +526,10 @@ func reviewHandoffProgress(
 	if requiredFloor > 0 && candProg.HandoffSeq == 0 && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
 		rev.Rejects = append(rev.Rejects, fmt.Sprintf("%v: signed ::PROGRESS missing handoff_seq (floor %d)", core.ErrHandoffSeqReplay, requiredFloor))
 	}
-	if strings.TrimSpace(opts.OwnerPubHex) != "" && (candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By)) {
-		if _, vErr := core.VerifyFreshSignedHandoffProgress(opts.OwnerPubHex, opts.Space, candProgDoc.Parsed.Raw, requiredFloor, nowUnix); vErr != nil {
+	if candProg.SigHex != "" || core.IsOwnerProvenanceSource(candProg.By) {
+		if strings.TrimSpace(opts.OwnerPubHex) == "" {
+			rev.Rejects = append(rev.Rejects, "signed or @OWNER ::PROGRESS requires configured OwnerPubHex (fail closed)")
+		} else if _, vErr := core.VerifyFreshSignedHandoffProgress(opts.OwnerPubHex, opts.Space, candProgDoc.Parsed.Raw, requiredFloor, nowUnix); vErr != nil {
 			rev.Rejects = append(rev.Rejects, fmt.Sprintf("invalid or replayed signed ::PROGRESS: %v", vErr))
 		} else {
 			rev.HandoffOwnerValid = true

@@ -8,9 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/store"
 )
 
 func TestAdoptMemoryPacketOnlyAndRejectsReceiptAndLegacy(t *testing.T) {
@@ -95,5 +98,43 @@ func TestAdoptMemoryPacketOnlyAndRejectsReceiptAndLegacy(t *testing.T) {
 	}
 	if gotPayload["oldLeafHex"] == "" {
 		t.Fatalf("expected freshness request to include oldLeafHex, got %+v", gotPayload)
+	}
+
+	// 6. Paper §6 receiver AllowSenders + Paper Limit #6 mined-vs-unspent offline notice + MaxOfflineAgeSec.
+	if !strings.Contains(res.FreshnessWarn, "mined != unspent") {
+		t.Fatalf("expected explicit Limit #6 mined!=unspent notice in FreshnessWarn, got %q", res.FreshnessWarn)
+	}
+	if _, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{
+		Source:       pktPath,
+		Space:        "buyer/inbox-blocked-sender",
+		Offline:      true,
+		AllowSenders: []string{"02" + strings.Repeat("aa", 32)},
+	}); !errors.Is(err, ErrAdoptSenderNotAllowed) {
+		t.Fatalf("expected disallowed sender rejected with ErrAdoptSenderNotAllowed, got %v", err)
+	}
+	if resAllowed, err := buyer.AdoptMemoryPacket(ctx, AdoptRequest{
+		Source:       pktPath,
+		Space:        "buyer/inbox-allowed-sender",
+		Offline:      true,
+		AllowSenders: []string{res.OriginSignerPub},
+	}); err != nil || !resAllowed.OK {
+		t.Fatalf("expected matching AllowSenders %s to adopt cleanly, got err=%v res=%+v", res.OriginSignerPub, err, resAllowed)
+	}
+
+	// Untrusted intermediary hop MUST fail closed under AllowSenders even if OriginSignerPub is allowed.
+	hopPkt := &memrepo.MemoryPacket{
+		Origins: []memrepo.PacketOriginEntry{{
+			OriginSignerPub: res.OriginSignerPub,
+			Hops:            []memrepo.TransferHop{{FromPub: "02" + strings.Repeat("bb", 32), ToPub: res.OriginSignerPub}},
+		}},
+	}
+	if err := enforcePacketSenderAllowlist(hopPkt, []string{res.OriginSignerPub}); !errors.Is(err, ErrAdoptSenderNotAllowed) {
+		t.Fatalf("expected untrusted intermediate hop FromPub rejected, got %v", err)
+	}
+
+	// Missing CreatedAt (0) on non-forgotten fragment MUST fail closed under MaxOfflineAgeSec > 0.
+	undatedPkt := &memrepo.MemoryPacket{Fragments: []store.FragmentRecord{{Seq: 1, CreatedAt: 0}}}
+	if err := enforceOfflinePacketAgeWindow(undatedPkt, 3600, 10_000); !errors.Is(err, ErrAdoptOfflineStale) {
+		t.Fatalf("expected undated fragment (CreatedAt=0) rejected under MaxOfflineAgeSec > 0, got %v", err)
 	}
 }

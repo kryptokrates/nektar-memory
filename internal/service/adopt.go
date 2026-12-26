@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
@@ -35,16 +36,24 @@ var (
 
 	// ErrAdoptFreshnessUnavailable fails closed when online freshness verification cannot reach nektar Rules (:18420).
 	ErrAdoptFreshnessUnavailable = errors.New("adopt: online freshness check unavailable — start 'nektar up' or pass --offline to import unchecked into quarantine")
+
+	// ErrAdoptSenderNotAllowed rejects packets whose OriginSignerPub / forwarding signer is outside receiver AllowSenders.
+	ErrAdoptSenderNotAllowed = errors.New("adopt: packet signer is not in receiver allowSenders grant (Paper §6)")
+
+	// ErrAdoptOfflineStale rejects offline packets older than the caller's MaxOfflineAgeSec freshness bound.
+	ErrAdoptOfflineStale = errors.New("adopt: offline packet exceeds maxOfflineAgeSec anchor window")
 )
 
 // AdoptRequest configures verified import of a canonical MemoryPacket ("nektar-memory-packet").
 type AdoptRequest struct {
-	Source  string `json:"source"`            // path to a nektar-memory-packet JSON file
-	Space   string `json:"space,omitempty"`   // target Space (auto-detected from CWD or defaults to "personal")
-	Branch  string `json:"branch,omitempty"`  // target branch (default "main")
-	CWD     string `json:"cwd,omitempty"`     // workspace directory for Space resolution
-	DryRun  bool   `json:"dryRun,omitempty"`  // verify & preview without importing into Space
-	Offline bool   `json:"offline,omitempty"` // skip online Overlay/SPV freshness lookup (reports UNCHECKED_OFFLINE warning)
+	Source           string   `json:"source"`                     // path to a nektar-memory-packet JSON file
+	Space            string   `json:"space,omitempty"`            // target Space (auto-detected from CWD or defaults to "personal")
+	Branch           string   `json:"branch,omitempty"`           // target branch (default "main")
+	CWD              string   `json:"cwd,omitempty"`              // workspace directory for Space resolution
+	DryRun           bool     `json:"dryRun,omitempty"`           // verify & preview without importing into Space
+	Offline          bool     `json:"offline,omitempty"`          // skip online Overlay/SPV freshness lookup (reports UNCHECKED_OFFLINE warning)
+	AllowSenders     []string `json:"allowSenders,omitempty"`     // optional receiver-side pubkey allowlist (Paper §6 Interest)
+	MaxOfflineAgeSec int64    `json:"maxOfflineAgeSec,omitempty"` // optional max fragment age when Offline=true (Paper Limit #6)
 }
 
 // AdoptResult summarizes a verified MemoryPacket imported with full immutable Origin and per-fragment TransferHop lineage.
@@ -164,12 +173,21 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 	if err := screenIncomingMemoryPacket(pkt); err != nil {
 		return nil, err
 	}
+	if err := enforcePacketSenderAllowlist(pkt, req.AllowSenders); err != nil {
+		return nil, err
+	}
 	targetSpace := resolveAdoptTargetSpace(req.Space, req.CWD)
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		branch = "main"
 	}
-	freshStatus, freshWarn, fErr := a.checkPacketFreshness(ctx, pkt, req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1")
+	offlineMode := req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1"
+	if offlineMode && req.MaxOfflineAgeSec > 0 {
+		if aErr := enforceOfflinePacketAgeWindow(pkt, req.MaxOfflineAgeSec, time.Now().Unix()); aErr != nil {
+			return nil, aErr
+		}
+	}
+	freshStatus, freshWarn, fErr := a.checkPacketFreshness(ctx, pkt, offlineMode)
 	if fErr != nil {
 		return nil, fErr
 	}
@@ -198,7 +216,7 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 
 func (a *App) checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offline bool) (status, warning string, err error) {
 	if offline {
-		return "UNCHECKED_OFFLINE", "Freshness check skipped (--offline); verify online before relying on this packet.", nil
+		return "UNCHECKED_OFFLINE", "Freshness and UTXO unspentness skipped (--offline; Paper Limit #6: mined != unspent); verify online via 'nektar up' before relying on this packet.", nil
 	}
 	jc := a.resolveJudgeOrEnv()
 	if jc == nil {
@@ -245,4 +263,69 @@ func (a *App) checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacke
 		return "", "", ErrAdoptFreshnessUnavailable
 	}
 	return status, "", nil
+}
+
+func enforcePacketSenderAllowlist(pkt *memrepo.MemoryPacket, allowSenders []string) error {
+	if len(allowSenders) == 0 || pkt == nil {
+		return nil
+	}
+	allowed := make(map[string]bool, len(allowSenders))
+	for _, pub := range allowSenders {
+		norm := strings.ToLower(strings.TrimSpace(pub))
+		if norm != "" {
+			allowed[norm] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	if len(pkt.Origins) == 0 {
+		return fmt.Errorf("%w: packet has zero provenance origins", ErrAdoptSenderNotAllowed)
+	}
+	for _, orig := range pkt.Origins {
+		originSigner := strings.ToLower(strings.TrimSpace(orig.OriginSignerPub))
+		if originSigner == "" {
+			return fmt.Errorf("%w: missing originSignerPub", ErrAdoptSenderNotAllowed)
+		}
+		if len(orig.Hops) == 0 {
+			if !allowed[originSigner] {
+				return fmt.Errorf("%w: origin signer %q not permitted", ErrAdoptSenderNotAllowed, originSigner)
+			}
+			continue
+		}
+		if !allowed[originSigner] {
+			return fmt.Errorf("%w: origin signer %q not permitted", ErrAdoptSenderNotAllowed, originSigner)
+		}
+		for i, hop := range orig.Hops {
+			fromPub := strings.ToLower(strings.TrimSpace(hop.FromPub))
+			if fromPub == "" || !allowed[fromPub] {
+				return fmt.Errorf("%w: hop[%d] sender %q not permitted", ErrAdoptSenderNotAllowed, i, fromPub)
+			}
+		}
+	}
+	return nil
+}
+
+func enforceOfflinePacketAgeWindow(pkt *memrepo.MemoryPacket, maxAgeSec, nowUnix int64) error {
+	if pkt == nil || maxAgeSec <= 0 {
+		return nil
+	}
+	if nowUnix <= 0 {
+		nowUnix = time.Now().Unix()
+	}
+	for _, f := range pkt.Fragments {
+		if f.Forgotten {
+			continue
+		}
+		if f.CreatedAt <= 0 {
+			return fmt.Errorf("%w: seq=%d missing createdAt under maxOfflineAgeSec", ErrAdoptOfflineStale, f.Seq)
+		}
+		if nowUnix-f.CreatedAt < -300 {
+			return fmt.Errorf("%w: seq=%d createdAt too far in the future", ErrAdoptOfflineStale, f.Seq)
+		}
+		if nowUnix-f.CreatedAt > maxAgeSec {
+			return fmt.Errorf("%w: seq=%d age=%ds > max=%ds", ErrAdoptOfflineStale, f.Seq, nowUnix-f.CreatedAt, maxAgeSec)
+		}
+	}
+	return nil
 }

@@ -2,12 +2,14 @@ package spacesync
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -24,19 +26,14 @@ type ClientSpaceGrant struct {
 }
 
 // NormalizeGrantClientID maps raw MCP/hook client labels to canonical agent IDs.
-// Returns "" for human owner/CLI/system callers, which are never Space-restricted.
+// Returns "" for verified human owner/CLI/system callers; never strips arbitrary prefix colons (e.g. "foo:owner").
 func NormalizeGrantClientID(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
 		return ""
 	}
-	if idx := strings.LastIndexByte(s, ':'); idx >= 0 && idx+1 < len(s) {
-		if s[:idx] != "import" {
-			s = s[idx+1:]
-		}
-	}
 	switch s {
-	case "owner", "local", "cli", "system", "nektar":
+	case "owner", "owner:obsidian", "owner:desktop", "owner:hermes", "owner:ui", "local", "cli", "system", "nektar":
 		return ""
 	case "claude", "claude_code", "claudecode":
 		return "claude-code"
@@ -51,6 +48,17 @@ func NormalizeGrantClientID(raw string) string {
 	}
 }
 
+func isValidSignedSystemStateFragment(f store.FragmentRecord) bool {
+	if len(f.Provenance) == 0 {
+		return false
+	}
+	hdpBytes, err := hex.DecodeString(strings.TrimSpace(f.HDP))
+	if err != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+		return false
+	}
+	return core.VerifyProvenanceSignature(f.Data, f.Provenance, "")
+}
+
 // ListClientSpaceGrants replays per-agent Space restrictions from __policies__ fragments.
 func ListClientSpaceGrants(db *store.DB) map[string]ClientSpaceGrant {
 	out := make(map[string]ClientSpaceGrant)
@@ -62,7 +70,7 @@ func ListClientSpaceGrants(db *store.DB) map[string]ClientSpaceGrant {
 		return out
 	}
 	for _, f := range frags {
-		if f.Forgotten || len(f.Data) == 0 {
+		if f.Forgotten || len(f.Data) == 0 || !isValidSignedSystemStateFragment(f) {
 			continue
 		}
 		var env struct {

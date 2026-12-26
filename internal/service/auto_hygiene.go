@@ -26,6 +26,11 @@ func (a *App) filterClientSpaces(clientID string, ownerView bool, spaces []strin
 func (a *App) clientAllowsSpace(clientID, space string, ownerView bool) bool {
 	return spacesync.ClientAllowsSpace(a.DB, clientID, space, ownerView)
 }
+
+// ClientAllowsSpace reports whether a non-owner client grant permits access to space.
+func (a *App) ClientAllowsSpace(clientID, space string) bool {
+	return a.clientAllowsSpace(clientID, space, false)
+}
 func (a *App) attachAutoSupersessionEdges(ctx context.Context, clientID string, in *memengine.RememberInput) []int64 {
 	return spacesync.AttachAutoSupersessionEdges(ctx, a.Engine, a.DB, a.Index, clientID, in)
 }

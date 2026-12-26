@@ -468,6 +468,10 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: verify release sig: %v\n", err)
 			return
 		}
+		if r.Exp > 0 && time.Now().UnixMilli() > r.Exp {
+			_, _ = fmt.Fprintf(os.Stderr, "git-remote-nektar: release %s expired at %d\n", r.ReleaseID, r.Exp)
+			return
+		}
 		rootHex := strings.ToLower(strings.TrimSpace(r.BstoreHashHex))
 		if len(rootHex) != 64 {
 			rootHex = strings.ToLower(strings.TrimSpace(r.RulesRoot))
@@ -551,11 +555,9 @@ func parseLookupAnswerSpaceHeads(raw []byte, expectedShardDomain string) []remot
 		extractFromBEEF(o.Beef, int(o.OutputIndex))
 	}
 	for _, item := range env.Result {
-		before := len(out)
 		if len(item.BEEF) > 0 {
 			extractFromBEEF(item.BEEF, int(item.Vout))
-		}
-		if len(out) == before && len(item.Payload.Body) > 0 {
+		} else if len(item.Payload.Body) > 0 {
 			tryPayload(item.Payload)
 		}
 	}

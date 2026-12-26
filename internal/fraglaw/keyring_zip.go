@@ -263,8 +263,14 @@ func OpenFragmentWithKeyRing(r store.FragmentRecord, sess *lattice.KeyRingSessio
 			plain = r.Ciphertext
 		}
 	case len(r.KeyedMeta) > 0:
+		if !allowedTierSet[r.Level] {
+			return nil, false
+		}
 		var env lattice.SealedEnvelope
 		if json.Unmarshal(r.KeyedMeta, &env) != nil {
+			return nil, false
+		}
+		if env.Level >= memengine.LockedNoteLevel || !allowedTierSet[env.Level] {
 			return nil, false
 		}
 		opened, ok, err := sess.Open(&env)

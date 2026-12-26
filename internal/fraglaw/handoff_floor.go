@@ -2,9 +2,11 @@ package fraglaw
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -26,6 +28,13 @@ func ReadHandoffSeqFloor(db *store.DB, space string) uint64 {
 	}
 	var maxFloor uint64
 	for _, f := range frags {
+		if len(f.Provenance) == 0 {
+			continue
+		}
+		hdpBytes, err := hex.DecodeString(strings.TrimSpace(f.HDP))
+		if err != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) || !core.VerifyProvenanceSignature(f.Data, f.Provenance, "") {
+			continue
+		}
 		var env struct {
 			Kind   string `json:"kind"`
 			Space  string `json:"space"`

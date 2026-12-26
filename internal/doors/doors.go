@@ -30,7 +30,6 @@ import (
 const (
 	// DoorStaleSeconds flags doors unverified for > 90 days as physically stale (Mem-Forever §3.0).
 	DoorStaleSeconds = 90 * 24 * 3600
-	doorOTPDomainV1  = "nektar:door-otp:v1"
 )
 
 // ErrPlaintextSecretRefused is returned fail-closed when a Git push includes env/ledger.env or raw secrets.
@@ -247,15 +246,31 @@ func (m *Manager) loadHall(vault string) *HallState {
 		Devices: make(map[string]DeviceRecord),
 		Doors:   make(map[string]DoorEntry),
 	}
+	expectedSigner := ""
+	if m != nil && m.port != nil {
+		if spHex, err := m.port.SigningPubKeyHex(context.Background()); err == nil {
+			expectedSigner = strings.ToLower(strings.TrimSpace(spHex))
+		}
+	}
+	loadedSigned := false
 	if frags, err := m.db.ListFragments(doorsHallShard); err == nil {
 		for i := len(frags) - 1; i >= 0; i-- {
 			f := frags[i]
-			if f.Forgotten || f.Class != "doors-hall" || len(f.Data) == 0 {
+			if f.Forgotten || f.Class != "doors-hall" || len(f.Data) == 0 || len(f.Provenance) == 0 {
+				continue
+			}
+			hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(f.HDP))
+			if hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(f.Data, f.Provenance, hdpBytes) {
+				continue
+			}
+			prov, pErr := core.ParseProvenance(f.Provenance)
+			if pErr != nil || (expectedSigner != "" && !strings.EqualFold(strings.TrimSpace(prov.SignerPub), expectedSigner)) {
 				continue
 			}
 			var cand HallState
 			if json.Unmarshal(f.Data, &cand) == nil && normVaultName(cand.Vault) == v {
 				st = &cand
+				loadedSigned = true
 				break
 			}
 		}
@@ -266,14 +281,16 @@ func (m *Manager) loadHall(vault string) *HallState {
 	if st.Doors == nil {
 		st.Doors = make(map[string]DoorEntry)
 	}
-	if ownerPub := strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex())); ownerPub != "" {
-		if _, exists := st.Devices[ownerPub]; !exists {
-			st.Devices[ownerPub] = DeviceRecord{
-				PubHex:    ownerPub,
-				Label:     "local-owner",
-				Active:    true,
-				Epoch:     st.Epoch,
-				UpdatedAt: time.Now().Unix(),
+	if !loadedSigned && m != nil && m.port != nil {
+		if ownerPub := strings.ToLower(strings.TrimSpace(m.port.IdentityPubHex())); ownerPub != "" {
+			if _, exists := st.Devices[ownerPub]; !exists {
+				st.Devices[ownerPub] = DeviceRecord{
+					PubHex:    ownerPub,
+					Label:     "local-owner",
+					Active:    true,
+					Epoch:     st.Epoch,
+					UpdatedAt: time.Now().Unix(),
+				}
 			}
 		}
 	}
@@ -682,38 +699,4 @@ func (m *Manager) RecordDoorVerified(vault, doorName string, verifiedAtUnix int6
 	de.Stale = false
 	st.Doors[normName] = de
 	return m.saveHall(st)
-}
-
-// IssueOwnerOTPTicket signs a single-use, time-bounded `nktotp1.<expires>.<nonce>.<sigHex>` Owner OTP ticket
-// for a crown-jewel Top Door using the node's BRC-100 provenance key (`Protocol: "nektar provenance"`).
-func (m *Manager) IssueOwnerOTPTicket(ctx context.Context, space, vault, doorName string, ttl time.Duration, nonceHex string) (string, int64, error) {
-	if m == nil || m.port == nil {
-		return "", 0, errors.New("doors: BRC-100 port unavailable for OTP signing")
-	}
-	if ttl <= 0 {
-		ttl = 15 * time.Minute
-	}
-	expUnix := time.Now().Add(ttl).Unix()
-	sp := strings.ToLower(strings.TrimSpace(space))
-	if sp == "" {
-		sp = normVaultName(vault)
-	}
-	vt := normVaultName(vault)
-	ident := core.NormalizeDoorIdentifier(doorName)
-	if ident == "" {
-		return "", 0, errors.New("doors: valid door name required for OTP")
-	}
-	digest := sha256.Sum256(core.Concat(
-		[]byte(doorOTPDomainV1),
-		core.Field([]byte(sp)),
-		core.Field([]byte(vt)),
-		core.Field([]byte(ident)),
-		core.Field([]byte(strings.TrimSpace(nonceHex))),
-		core.U64LE(uint64(expUnix)), // #nosec G115 -- positive unix expiry
-	))
-	sigDER, err := m.port.SignDigest(ctx, digest[:])
-	if err != nil {
-		return "", 0, err
-	}
-	return fmt.Sprintf("nktotp1.%d.%s.%s", expUnix, nonceHex, strings.ToLower(hex.EncodeToString(sigDER))), expUnix, nil
 }
