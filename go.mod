@@ -7,7 +7,7 @@ require (
 	github.com/bsv-blockchain/go-sdk v1.7.13
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/gofrs/flock v0.13.2
-	github.com/kryptokrates/nektar-core v1.3.0-rc.3.0.20261226145654-3b835a6ed7d5
+	github.com/kryptokrates/nektar-core v1.3.0-rc.3.0.20261227122857-0842f121d2eb
 	github.com/lightwebinc/bcommon v0.69.0
 	github.com/lightwebinc/borg v0.17.0
 	github.com/mattn/go-isatty v0.0.24
@@ -38,7 +38,7 @@ require (
 	github.com/lightwebinc/bstore v0.50.1 // indirect
 	github.com/lightwebinc/interest-relay v0.4.1 // indirect
 	github.com/lightwebinc/overlay-bridge v0.26.2 // indirect
-	github.com/lightwebinc/shard-common v0.33.0 // indirect
+	github.com/lightwebinc/shard-common v0.34.0 // indirect
 	github.com/mrz1836/go-whatsonchain v1.4.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

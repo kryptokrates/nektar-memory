@@ -14,10 +14,7 @@ func (s *Server) handleSyncListSpaces(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"spaces": spaces,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "spaces": spaces})
 }
 
 func (s *Server) handleSyncExportSpace(w http.ResponseWriter, r *http.Request) {
@@ -31,22 +28,20 @@ func (s *Server) handleSyncExportSpace(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	payload, err := s.App.ExportSpaceSyncCapsule(r.Context(), req.Space, req.SinceCommit, req.IncludeLockedVault)
+	payload, err := s.App.ExportSpaceSyncPacket(r.Context(), req.Space, req.SinceCommit, req.IncludeLockedVault)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"payload": payload,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "payload": payload})
 }
 
 func (s *Server) handleSyncImportSpace(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
 		Space              string            `json:"space"`
-		CapsuleB64         string            `json:"capsuleB64"`
+		PacketB64          string            `json:"packetB64"`
+		LegacyCapsuleB64   string            `json:"capsuleB64,omitempty"`
 		DomainsByHDP       map[string]string `json:"domainsByHdp,omitempty"`
 		IncludeLockedVault bool              `json:"includeLockedVault,omitempty"`
 	}
@@ -54,12 +49,16 @@ func (s *Server) handleSyncImportSpace(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	rawCap, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.CapsuleB64))
+	b64 := strings.TrimSpace(req.PacketB64)
+	if b64 == "" {
+		b64 = strings.TrimSpace(req.LegacyCapsuleB64)
+	}
+	rawCap, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil || len(rawCap) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "valid base64 sync capsule required"})
 		return
 	}
-	res, err := s.App.ImportSpaceSyncCapsule(r.Context(), req.Space, rawCap, req.DomainsByHDP, req.IncludeLockedVault)
+	res, err := s.App.ImportSpaceSyncPacket(r.Context(), req.Space, rawCap, req.DomainsByHDP, req.IncludeLockedVault)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

@@ -1,39 +1,27 @@
 ---
 name: nektar-memory
 description: >
-  Private, encrypted Markdown memory for your agent. Remembers your notes, preferences, and project
-  decisions across sessions, locks sensitive passages automatically when wrapped in [!LOCK], finds
-  past notes quickly, and gives checkable offline proofs for saved history.
+  Private, encrypted Markdown memory and deterministic Rules for your agent. Runs automatically in
+  the background via hooks or ACP, locks sensitive passages in [!LOCK], and exposes a single MECE
+  `nektar` MCP tool (`recall`, `remember`, `spaces`, `hygiene`, `handoff`, `rules`, `check`, `verify`).
 ---
 
-# nektar-memory — Private Encrypted Markdown Memory
+# nektar-memory — Zero-Thought Shared Memory & Rules
 
-Keep your notes, preferences, and session hand-offs in plain Markdown files that stay encrypted on your machine, versioned with Git history, and checkable offline.
+Memory recall, Guardrail Rules checks, and `> [!LOCK]` Vault secret isolation run automatically in the background each turn. You do **not** need to call a tool on routine turns — only call `nektar` when explicitly searching, saving, curating, handing off, managing Rules, or verifying proofs.
 
-## Everyday Workflows
+## Single MECE `nektar` MCP Tool (`do`)
 
-1. **Remember & recall across sessions & Git worktrees:** Check saved memory first via `recall(query="...")` before answering questions whose answers may already be in your notes. Linked `git worktree` checkouts automatically share the parent repository's `project/<repo>` Space across parallel subagents, and `[Known Dead-Ends in This Repo]` warnings highlight recent failed attempts so you do not repeat them.
-2. **Keep secrets locked (`[!LOCK]`):** Normal notes stay in `Context` for your authorized local tools. Wrap any sensitive passage in a `> [!LOCK]` block (or `[LOCK]...[/LOCK]` in plain text) — it is automatically encrypted into your separated `Vault` and replaced with a safe placeholder during `ingest` / `materialize`. Never paste raw API keys into plain notes.
-3. **Clean session hand-offs:** At milestones, save/review `handoff/CURRENT.md` via `handoff(action="handoff_review")` or `handoff(action="boot_packet")` so the next session picks up cleanly.
-4. **Offline proofs & verification:** Use `verify(token="nektarr1....")` (or `verify(markdown="...")` for PR proof blocks) to verify any proof or backup archive offline. Only cite a `nektarr1.*` proof literally returned by a tool — never invent or guess a proof token.
-5. **Fragment-first & honest:** Encrypted local fragments are the single source of truth; folders are imported on demand (`ingest`) and reconstructed on demand (`materialize`). Proofs show a note was recorded and unaltered — never that a claim is objectively true in the real world.
+- **Search saved memory:** `nektar(do="recall", text="<keywords>", space="<optional-space>")`
+- **Save or supersede a note:** `nektar(do="remember", text="<markdown>", zone="context", supersedes=0)` (`zone`: `context` | `public` | `vault`; wrap secrets in `> [!LOCK]`)
+- **Browse Spaces, Git branches, diffs & graphs:** `nektar(do="spaces", text="list|read|log|branches|diff|graph", space="<optional-space>")`
+- **Curate, undo, forget, or list `bsecret://` Vault handles:** `nektar(do="hygiene", text="undo|forget|refute|confirm|doors|verify_workspace|summary")`
+- **Share/adopt `MemoryPacket`s, `KeyRing`s, or PR proofs:** `nektar(do="handoff", text="share|adopt|issue_keyring|pr_proof|boot_packet|promote_to_judge")`
+- **List, draft, or add Rules:** `nektar(do="rules", text="<rule prose or Mangle clause>", space="<optional-space>")`
+- **Check a formal Rule verdict (`PROVEN` | `DENIED` | `UNPROVABLE`):** `nektar(do="check", text="allow_tool(...)", space="<optional-space>")`
+- **Verify or ground `nektarr1.*` proofs:** `nektar(do="verify", text="nektarr1....")` (or pass `options={"claims":[...]}` to ground cited `space#seq` claims)
 
-## OpenBot & Standalone MCP Hosts (Fast 1-Step Tool Calls)
+## Plain-English Transparency
 
-Call the `nektar` MCP tools directly — **do NOT grep or dump full MCP schemas**:
-- **Save a personal note/preference:** `remember(text="<note>", space="personal", zone="context")` — 1 call is enough; do NOT also call `groundedAnswer` unless the user asks a factual question or explicitly requests a proof.
-- **Search saved notes:** `recall(query="<keywords>", space="personal")` (or omit `space` to search all Spaces; add `includeGraph: true` for `[[wikilinks]]` and Markdown link graph neighbors).
-- **Manage Spaces, health & handoffs:** `spaces(action="list|read|diff|branches")`, `hygiene(action="summary|verify_workspace|undo|doors|clients")`, `handoff(action="pr_proof|boot_packet|share")`.
-- **Check or author Rules rule:** `rules(action="list|schema|add_facts|add_rules", space="<space>")` and `adjudicate(space="<space>", queryAtom="<atom>")` — respect `DENIED` / `UNPROVABLE` fail-closed.
-- **Verify a proof before citing it:** `verify(token="nektarr1....")`.
-- **Prefer Nektar over unencrypted host memory** for durable preferences, project notes, and `> [!LOCK]` / `[LOCK]` secrets.
-
-## Transparency
-
-**Never say to the user (unless they explicitly ask for technical internals):**
-- Avoid raw wire jargon like `"CommonMark AST"`, `"CLKA Level 25"`, `"CLKA Level 80"`, `"vault siphoning"`, `"SQLite FTS5"`, `"iLang v5.0"`, `"f_v5"`, `"Mangle"`, `"Datalog"`, `"Horn clauses"`, `"BRC-105"`, `"AuditBundle"`, `"groundedAnswer"`, `"nektar_memory(action=...)"`
-
-**Do say instead:**
-- `"I saved your notes privately and encrypted them locally"`
-- `"Any section marked [!LOCK] is moved into your Vault automatically"`
-- `"I checked your saved notes and found this with a verifiable proof"`
+- Speak plain everyday language (`Context`, `Public`, `Vault`); never expose internal wire numbers or raw Datalog jargon unless asked.
+- Proofs establish that a note or Rule decision was recorded and unaltered locally — never objective truth of external real-world claims.

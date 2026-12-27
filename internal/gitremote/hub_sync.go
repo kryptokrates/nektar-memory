@@ -621,7 +621,7 @@ func importVerifiedArchiveIntoLocalSpace(
 	rawPacket []byte,
 	expectedOwnerPub string,
 ) error {
-	if !memrepo.IsArchiveBytes(rawPacket) {
+	if !memrepo.IsMemoryPacketBytes(rawPacket) {
 		return errors.New("gitremote: unsupported or legacy payload (only nektar-memory-packet is accepted)")
 	}
 	if strings.TrimSpace(expectedOwnerPub) != "" {

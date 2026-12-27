@@ -77,14 +77,14 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	}
 
 	// Default sync (includeLockedVault=false): Public + Context sync & index immediately; Vault stays local!
-	expDef, err := appA.ExportSpaceSyncCapsule(ctx, space, "", false)
+	expDef, err := appA.ExportSpaceSyncPacket(ctx, space, "", false)
 	if err != nil || expDef.HeadCommit == "" {
-		t.Fatalf("ExportSpaceSyncCapsule(default): %+v err=%v", expDef, err)
+		t.Fatalf("ExportSpaceSyncPacket(default): %+v err=%v", expDef, err)
 	}
-	rawDef := mustDecodeSyncCapB64(t, expDef.CapsuleB64)
-	impDef, err := appB.ImportSpaceSyncCapsule(ctx, space, rawDef, expDef.DomainsByHDP, false)
+	rawDef := mustDecodeSyncCapB64(t, expDef.PacketB64)
+	impDef, err := appB.ImportSpaceSyncPacket(ctx, space, rawDef, expDef.DomainsByHDP, false)
 	if err != nil {
-		t.Fatalf("ImportSpaceSyncCapsule(default): %v", err)
+		t.Fatalf("ImportSpaceSyncPacket(default): %v", err)
 	}
 	if impDef.ImportedFrags != 2 {
 		t.Fatalf("expected 2 unlocked fragments on Device B, got %d", impDef.ImportedFrags)
@@ -104,13 +104,13 @@ func TestSpaceSyncFilteredDefaultExcludesLockedAndReindexesFTS(t *testing.T) {
 	}
 
 	// Opt-in sync (includeLockedVault=true): Vault item syncs E2E and re-seals locally on Device C.
-	expFull, err := appA.ExportSpaceSyncCapsule(ctx, space, "", true)
+	expFull, err := appA.ExportSpaceSyncPacket(ctx, space, "", true)
 	if err != nil {
-		t.Fatalf("ExportSpaceSyncCapsule(opt-in): %v", err)
+		t.Fatalf("ExportSpaceSyncPacket(opt-in): %v", err)
 	}
-	rawFull := mustDecodeSyncCapB64(t, expFull.CapsuleB64)
-	if _, err := appC.ImportSpaceSyncCapsule(ctx, space, rawFull, expFull.DomainsByHDP, true); err != nil {
-		t.Fatalf("ImportSpaceSyncCapsule(opt-in): %v", err)
+	rawFull := mustDecodeSyncCapB64(t, expFull.PacketB64)
+	if _, err := appC.ImportSpaceSyncPacket(ctx, space, rawFull, expFull.DomainsByHDP, true); err != nil {
+		t.Fatalf("ImportSpaceSyncPacket(opt-in): %v", err)
 	}
 	lockedC, err := appC.ListLockedItems(ctx, space)
 	if err != nil || len(lockedC) != 1 {

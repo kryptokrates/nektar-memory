@@ -19,6 +19,7 @@ import (
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/discovery"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
@@ -304,6 +305,12 @@ type RecallOptions struct {
 	SinceUnix            int64    `json:"sinceUnix,omitempty"`
 	UntilUnix            int64    `json:"untilUnix,omitempty"`
 	Explain              bool     `json:"explain,omitempty"`
+	Stratum              string   `json:"stratum,omitempty"`            // all (default) | primary | verified | agent
+	Mode                 string   `json:"mode,omitempty"`               // focused (default) | exhaustive
+	Cursor               string   `json:"cursor,omitempty"`             // opaque snapshot-pinned cursor for mode=exhaustive
+	Partition            string   `json:"partition,omitempty"`          // optional k/K deterministic subagent partition
+	PageBytes            int      `json:"pageBytes,omitempty"`          // byte budget per exhaustive page (default 32768)
+	IncludeAnnotations   bool     `json:"includeAnnotations,omitempty"` // attach linked agent/verified notes under primary hits
 }
 
 // Recall performs fast FTS5-assisted keyword recall combined with verifiable memengine decryption
@@ -420,7 +427,7 @@ func (a *App) recallSlowPathSpaces(
 	principal guard.Principal, limit int, sup *SuppressedRecallSummary,
 ) []memengine.RecalledFragment {
 	var results []memengine.RecalledFragment
-	needsFragMeta := a.DB != nil && (opts.SinceUnix > 0 || opts.UntilUnix > 0 || strings.TrimSpace(opts.Domain) != "")
+	needsFragMeta := a.DB != nil && (opts.SinceUnix > 0 || opts.UntilUnix > 0 || strings.TrimSpace(opts.Domain) != "" || (strings.TrimSpace(opts.Stratum) != "" && !strings.EqualFold(strings.TrimSpace(opts.Stratum), "all")))
 	for _, sh := range spaces {
 		recalled, err := a.Engine.Recall(ctx, memengine.RecallInput{
 			Shard: sh, Branch: opts.Branch, AtCommit: opts.AtCommit, Query: opts.Query,
@@ -456,6 +463,9 @@ func (a *App) acceptSlowPathItem(ctx context.Context, item memengine.RecalledFra
 			if !checkFragmentDomainAndTime(rec, opts, sup) {
 				return false
 			}
+			if !a.matchesRequestedStratum(ctx, rec, opts.Stratum) {
+				return false
+			}
 		}
 	}
 	return true
@@ -488,11 +498,20 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	if strings.TrimSpace(in.Class) == "" && !isTrustedHumanOrSystemWriter(clientID) && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(clientID)), "import:") {
 		in.Class = "agent_note"
 	}
+	if in.Class == "agent_note" && strings.TrimSpace(in.Path) == "" {
+		in.PreserveTree = true
+	}
 	in.Level = memengine.ResolveUserNoteLevel(in.Level, in.Public, in.BorgGroup, in.Level >= memengine.LockedNoteLevel)
 	if in.Level >= memengine.LockedNoteLevel {
 		in.PreserveTree = true
 	}
 	if err := a.enforceUntrustedChannelShield(clientID, &in); err != nil {
+		return nil, err
+	}
+	if err := a.enforceRememberPrimarySupersedeGuard(ctx, clientID, &in); err != nil {
+		return nil, err
+	}
+	if err := a.enforcePrimaryPathShadowGuard(ctx, clientID, &in); err != nil {
 		return nil, err
 	}
 	if err := a.checkAndNormalizeBrainWrite(ctx, &in); err != nil {
@@ -523,13 +542,14 @@ func (a *App) Remember(ctx context.Context, clientID string, in memengine.Rememb
 	if strings.TrimSpace(in.Source) == "" && strings.TrimSpace(clientID) != "" {
 		in.Source = strings.TrimSpace(clientID)
 	}
+	a.stampCanonicalEpistemicModality(clientID, &in)
 	res, err := a.Engine.Remember(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	a.pruneSupersededFromIndex(ctx, res.Shard, autoSup)
-	a.autoSyncRememberedNoteToJudge(ctx, clientID, in, res)
 	a.recordRememberedEpistemicBasis(ctx, clientID, in, res)
+	a.autoSyncRememberedNoteToJudge(ctx, clientID, in, res)
 	if authConflictSeq > 0 {
 		a.recordAuthorityConflict(ctx, res.Shard, res.Seq, authConflictSeq)
 		a.logDefenseEvent(ctx, res.Shard, clientID, "authority_prose_conflict", fmt.Sprintf("fragment %s#%d flagged against Authority #%d", res.Shard, res.Seq, authConflictSeq), false)
@@ -698,8 +718,8 @@ func (a *App) SyncMarkdownFactsToJudgeExt(ctx context.Context, space, filePath, 
 
 // ExportSpaceArchive exports a Space branch as a canonical "nektar-memory-packet" (with full
 // per-fragment origins, parent refs, and signed TransferHop lineage), stored in CHIRP as well.
-func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor string, includePrivate bool) ([]byte, *memengine.CapsuleExportResult, error) {
-	principal := memengine.ShareableCapsulePrincipal()
+func (a *App) ExportSpaceArchive(ctx context.Context, space, branch, actor string, includePrivate bool) ([]byte, *memengine.PacketExportResult, error) {
+	principal := memengine.ShareablePacketPrincipal()
 	if includePrivate {
 		if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 			if actor == "" {
@@ -771,9 +791,9 @@ type VerifyResult struct {
 	TruthNote        string                           `json:"truthNote"`
 }
 
-// VerifyArchiveBytes verifies a standard JSON shard bundle offline using memrepo.VerifyCapsuleStream.
+// VerifyArchiveBytes verifies a standard JSON shard bundle offline using memrepo.VerifyMemoryPacketStream.
 func (a *App) VerifyArchiveBytes(ctx context.Context, rawBytes []byte) (*VerifyResult, error) {
-	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(rawBytes), memrepo.CapsuleVerifyOpts{
+	_, rep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(rawBytes), memrepo.PacketVerifyOpts{
 		MemoryMode: true,
 	})
 	if err != nil || rep == nil || !rep.OK {
@@ -912,6 +932,7 @@ func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, e
 				}
 			}
 			if in.Class != materialize.LockVaultClass && in.Class != materialize.DocSpineClass {
+				in.Modality = epistemic.EpistemicModality(epistemic.StratumPrimary)
 				if err := a.harvestInlineDoorsOnRemember(hctx, in); err != nil {
 					return err
 				}
@@ -920,6 +941,7 @@ func (a *App) Ingest(ctx context.Context, req ingest.Request) (*ingest.Result, e
 		},
 		func(hctx context.Context, in memengine.RememberInput, res *memengine.RememberResult) {
 			if in.Class != materialize.LockVaultClass && in.Class != materialize.DocSpineClass && res != nil {
+				a.recordRememberedEpistemicBasis(hctx, "ingest", in, res)
 				a.autoSyncRememberedNoteToJudge(hctx, "ingest", in, res)
 			}
 		},

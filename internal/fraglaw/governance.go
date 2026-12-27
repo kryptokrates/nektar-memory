@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memengine"
@@ -28,6 +29,7 @@ type ViewAsRequest struct {
 	Query         string           `json:"query,omitempty"`
 	Domain        string           `json:"domain,omitempty"`
 	Zone          string           `json:"zone,omitempty"`
+	Stratum       string           `json:"stratum,omitempty"`
 	Limit         int              `json:"limit,omitempty"`
 }
 
@@ -39,6 +41,10 @@ type FragmentViewRow struct {
 	Domain               string `json:"domain"`
 	Epoch                uint64 `json:"epoch"`
 	Class                string `json:"class,omitempty"`
+	Stratum              string `json:"stratum"`
+	IsHumanTruth         bool   `json:"isHumanTruth"`
+	Author               string `json:"author,omitempty"`
+	AuthorLabel          string `json:"authorLabel,omitempty"`
 	Path                 string `json:"path,omitempty"`
 	CreatedAt            int64  `json:"createdAt"`
 	AnchorTxID           string `json:"anchorTxid,omitempty"`
@@ -253,6 +259,11 @@ func isSkippedSimulationRecord(r store.FragmentRecord, sup map[int64]int64) bool
 }
 
 func matchesSimulationRowFilters(row FragmentViewRow, req ViewAsRequest) bool {
+	if strings.TrimSpace(req.Stratum) != "" {
+		if wantSt, err := epistemic.NormalizeStratum(req.Stratum); err == nil && wantSt != epistemic.StratumAll && row.Stratum != wantSt {
+			return false
+		}
+	}
 	if domFilter := strings.ToLower(strings.TrimSpace(req.Domain)); domFilter != "" && strings.ToLower(row.Domain) != domFilter {
 		return false
 	}
@@ -318,14 +329,35 @@ func simulateSingleFragment(ctx context.Context, env Env, sv simViewerCtx, r sto
 	hasGate := fragstore.HasActiveLawGate(ctx, env.DB, sp, r.Seq)
 	authConf := fragstore.GetAuthorityConflictSeq(ctx, env.DB, sp, r.Seq)
 	notePaused := env.Index != nil && env.Index.IsNotePaused(ctx, sp, r.Seq)
-	var frStatus, basis string
-	if env.Index != nil && r.Level < memengine.LockedNoteLevel {
-		frStatus = string(env.Index.EvaluateNoteFreshness(ctx, sp, r.Seq, r.CreatedAt, "").Status)
-		basis, _, _ = env.Index.GetNoteEpistemicBasis(ctx, sp, r.Seq)
+	var frStatus, storedBasis string
+	var writers map[int64]string
+	if env.Index != nil {
+		writers = env.Index.NoteWriters(ctx, sp)
+		if r.Level < memengine.LockedNoteLevel {
+			frStatus = string(env.Index.EvaluateNoteFreshness(ctx, sp, r.Seq, r.CreatedAt, "").Status)
+			storedBasis, _, _ = env.Index.GetNoteEpistemicBasis(ctx, sp, r.Seq)
+		}
 	}
+	author := fragstore.ResolveFragmentAuthor(r, writers)
+	var mod *core.Modality
+	if len(r.Provenance) > 0 {
+		if prov, pErr := core.ParseProvenance(r.Provenance); pErr == nil {
+			mod = prov.Modality
+		}
+	}
+	stratum, basis := epistemic.Resolve(epistemic.Input{
+		Modality:    mod,
+		StoredBasis: storedBasis,
+		Author:      author,
+		NoteClass:   r.Class,
+		IsAuthority: isAuth,
+		Tainted:     r.Tainted,
+	})
 	row := FragmentViewRow{
 		Space: sp, Seq: r.Seq, HDP: r.HDP, AccessZone: AccessZoneName(r.Level),
-		Domain: dom, Epoch: ep, Class: r.Class, Path: r.Path, CreatedAt: r.CreatedAt,
+		Domain: dom, Epoch: ep, Class: r.Class, Stratum: stratum, IsHumanTruth: stratum == epistemic.StratumPrimary,
+		Author: author, AuthorLabel: fragstore.FormatAuthorLabel(author),
+		Path: r.Path, CreatedAt: r.CreatedAt,
 		AnchorTxID: r.AnchorTxID, Paused: notePaused, IsAuthority: isAuth,
 		AuthorityConflictSeq: authConf, EnforcedGate: hasGate, FreshnessStatus: frStatus, EpistemicBasis: basis,
 	}
@@ -356,7 +388,7 @@ func applyOwnerSimVisibility(ctx context.Context, env Env, r store.FragmentRecor
 }
 
 func applyAgentSimVisibility(ctx context.Context, env Env, sv simViewerCtx, r store.FragmentRecord, row *FragmentViewRow) {
-	row.CanSupersede = !row.IsAuthority && !row.EnforcedGate && !env.IsProtectedPath(r.Path)
+	row.CanSupersede = row.Stratum != epistemic.StratumPrimary && !row.IsAuthority && !row.EnforcedGate && !env.IsProtectedPath(r.Path)
 	switch {
 	case !sv.agentAllowedSpace:
 		row.SealReason = fmt.Sprintf("Hidden: Space %q not granted to %s", sv.space, sv.clientID)

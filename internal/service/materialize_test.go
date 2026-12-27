@@ -197,11 +197,28 @@ func TestMaterialize_SlotEvolution_HistoricalTimeTravel_Formats_AndAntiClobber(t
 		t.Fatalf("could not locate limits slot fragment in %+v", frags)
 	}
 
+	// Non-owner AI agents cannot supersede an ingested Primary document slot.
 	if _, err := app.Remember(ctx, "codex", memengine.RememberInput{
 		Shard: "evo-space",
 		Path:  limitsSlotPath,
 		Class: materialize.DocSlotClass,
-		Text:  "## Limits\n\nMax timeout is 30s (updated by agent fragment).",
+		Text:  "## Limits\n\nUnauthorized AI rewrite.",
+		Refines: []core.RefinementEdge{{
+			Kind:        core.RefinementSupersedes,
+			TargetShard: "evo-space",
+			TargetSeq:   limitsSlotSeq,
+			Reason:      "slot-update",
+		}},
+	}); !errors.Is(err, ErrBrainProvenanceRejected) {
+		t.Fatalf("expected ErrBrainProvenanceRejected when non-owner codex supersedes ingested Primary slot, got %v", err)
+	}
+
+	// Owner supersedes ONLY that single Primary slot via Remember (zero disk files involved!).
+	if _, err := app.Remember(ctx, "owner", memengine.RememberInput{
+		Shard: "evo-space",
+		Path:  limitsSlotPath,
+		Class: materialize.DocSlotClass,
+		Text:  "## Limits\n\nMax timeout is 30s (updated by owner slot fragment).",
 		Refines: []core.RefinementEdge{{
 			Kind:        core.RefinementSupersedes,
 			TargetShard: "evo-space",

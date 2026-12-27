@@ -11,6 +11,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-core/sysutil"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
@@ -32,6 +33,7 @@ type RPCRequest struct {
 	Zones   []string `json:"zones,omitempty"`
 	Zone    string   `json:"zone,omitempty"`
 	Domain  string   `json:"domain,omitempty"`
+	Stratum string   `json:"stratum,omitempty"`
 	Search  string   `json:"search,omitempty"`
 	Text    string   `json:"text,omitempty"`
 	Name    string   `json:"name,omitempty"`
@@ -71,9 +73,12 @@ type MemoryCard struct {
 	Version           int    `json:"version"`
 	HasHistory        bool   `json:"hasHistory"`
 	IsHumanTruth      bool   `json:"isHumanTruth"`
-	EpistemicBasis    string `json:"epistemicBasis"`
-	FreshnessStatus   string `json:"freshnessStatus,omitempty"`
-	CanEdit           bool   `json:"canEdit"`
+	Stratum           string `json:"stratum,omitempty"`
+	EpistemicBasis    string                       `json:"epistemicBasis"`
+	FreshnessStatus   string                       `json:"freshnessStatus,omitempty"`
+	Tainted           bool                         `json:"tainted,omitempty"`
+	Provenance        *memrepo.CrossUserProvenance `json:"provenance,omitempty"`
+	CanEdit           bool                         `json:"canEdit"`
 	CanMakePublic     bool   `json:"canMakePublic"`
 	PublicBlockReason string `json:"publicBlockReason,omitempty"`
 }
@@ -130,6 +135,15 @@ func Dispatch(ctx context.Context, app *service.App, req RPCRequest) (any, error
 		feed, err := BuildMemoryFeed(ctx, app, req)
 		if err == nil && feed != nil {
 			EnrichMemoryCards(ctx, app, feed.Items)
+			if wantSt, sErr := memindex.NormalizeStratum(req.Stratum); sErr == nil && wantSt != memindex.StratumAll {
+				filtered := feed.Items[:0]
+				for _, it := range feed.Items {
+					if it.Stratum == wantSt {
+						filtered = append(filtered, it)
+					}
+				}
+				feed.Items = filtered
+			}
 		}
 		return feed, err
 	case "memory.add", "add":

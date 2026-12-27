@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
@@ -19,6 +23,8 @@ import (
 	"github.com/kryptokrates/nektar-core/receipt"
 
 	"github.com/kryptokrates/nektar-memory/internal/judgebridge"
+	"github.com/kryptokrates/nektar-memory/internal/materialize"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
 var (
@@ -46,12 +52,15 @@ var (
 
 // AdoptRequest configures verified import of a canonical MemoryPacket ("nektar-memory-packet").
 type AdoptRequest struct {
-	Source           string   `json:"source"`                     // path to a nektar-memory-packet JSON file
+	Source           string   `json:"source,omitempty"`           // path to a nektar-memory-packet JSON file, "base64:<...>", or "inbox"
 	Space            string   `json:"space,omitempty"`            // target Space (auto-detected from CWD or defaults to "personal")
 	Branch           string   `json:"branch,omitempty"`           // target branch (default "main")
 	CWD              string   `json:"cwd,omitempty"`              // workspace directory for Space resolution
 	DryRun           bool     `json:"dryRun,omitempty"`           // verify & preview without importing into Space
 	Offline          bool     `json:"offline,omitempty"`          // skip online Overlay/SPV freshness lookup (reports UNCHECKED_OFFLINE warning)
+	Inbox            bool     `json:"inbox,omitempty"`            // drain & adopt incoming LightBSV bbox envelopes
+	HubURL           string   `json:"hubUrl,omitempty"`           // optional Overlay Hub URL or "dir:<path>" for Inbox=true
+	BboxOffice       string   `json:"bboxOffice,omitempty"`       // optional bbox office filter
 	AllowSenders     []string `json:"allowSenders,omitempty"`     // optional receiver-side pubkey allowlist (Paper §6 Interest)
 	MaxOfflineAgeSec int64    `json:"maxOfflineAgeSec,omitempty"` // optional max fragment age when Offline=true (Paper Limit #6)
 }
@@ -67,8 +76,9 @@ type AdoptResult struct {
 	OriginSignerPub string `json:"originSignerPub,omitempty"`
 	HopCount        int    `json:"hopCount,omitempty"`
 	ImportedFrags   int    `json:"importedFrags"`
+	InboxDrained    int    `json:"inboxDrained,omitempty"`
 	UnbundledRefs   int    `json:"unbundledRefs,omitempty"`
-	FreshnessStatus string `json:"freshnessStatus"` // FRESH | UNCHECKED_OFFLINE | UNCHECKED_NO_DAEMON | SUPERSEDED | ...
+	FreshnessStatus string `json:"freshnessStatus"` // FRESH | UNCHECKED_OFFLINE | SUPERSEDED | ...
 	FreshnessWarn   string `json:"freshnessWarning,omitempty"`
 	TruthNote       string `json:"truthNote"`
 }
@@ -104,16 +114,27 @@ func detectReceiptOnlyJSON(raw []byte) bool {
 	return peek.Format == "" && (strings.TrimSpace(peek.ReceiptToken) != "" || len(peek.Receipt) > 0)
 }
 
-func screenIncomingMemoryPacket(pkt *memrepo.MemoryPacket) error {
+func screenIncomingMemoryPacket(pkt *memrepo.MemoryPacket, selfPubHex, idPubHex string) error {
+	vaultAttested := pkt != nil && pkt.VaultRelease != nil &&
+		((selfPubHex != "" && memrepo.VerifyPacketOwnerVaultRelease(pkt, selfPubHex) == nil) ||
+			(idPubHex != "" && idPubHex != selfPubHex && memrepo.VerifyPacketOwnerVaultRelease(pkt, idPubHex) == nil))
 	for _, f := range pkt.Fragments {
 		if f.Forgotten {
 			continue
 		}
-		if f.Level >= memengine.LockedNoteLevel {
+		if f.Level >= memengine.LockedNoteLevel && !vaultAttested {
 			return fmt.Errorf("%w: %w (seq=%d)", ErrAdoptInvalidProof, memengine.ErrMemoryPacketLockedVaultForbidden, f.Seq)
 		}
 		if len(f.Data) > 0 {
-			if reasons := guard.ScanExternalMarkdownForPoison(string(f.Data)); len(reasons) > 0 {
+			var reasons []string
+			if vaultAttested {
+				// Recipient-attested OwnerVaultRelease may carry released secret values,
+				// but MUST still fail closed on prompt injection, boundary overrides, or security downgrades.
+				reasons = guard.ScanExternalMarkdownForPromptPoison(string(f.Data))
+			} else {
+				reasons = guard.ScanExternalMarkdownForPoison(string(f.Data))
+			}
+			if len(reasons) > 0 {
 				return fmt.Errorf("%w: seq=%d (%s)", ErrAdoptPoisonBlocked, f.Seq, strings.Join(reasons, ","))
 			}
 		}
@@ -138,26 +159,44 @@ func summarizePacketOrigin(pkt *memrepo.MemoryPacket) (firstSigner string, maxHo
 	return firstSigner, maxHops, unbundled
 }
 
-// AdoptMemoryPacket strictly verifies and imports a canonical "nektar-memory-packet".
-// It is the sole cross-user transfer entry point: .receipt.json is verify-only, legacy formats fail closed,
-// anti-poisoning screening runs fail-closed without mutating signed bytes, and SPV/Overlay freshness runs
-// by default when online (explicit --offline reports UNCHECKED_OFFLINE).
+// AdoptMemoryPacket strictly verifies and imports a canonical "nektar-memory-packet" from disk,
+// inline `base64:<...>`, or an incoming LightBSV `bbox` inbox (`Inbox: true` or `Source: "inbox"`).
 func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptResult, error) {
 	if a == nil || a.Engine == nil {
 		return nil, errors.New("adopt: memory app unavailable")
 	}
 	src := strings.TrimSpace(req.Source)
+	if req.Inbox || strings.EqualFold(src, "inbox") {
+		return a.adoptFromBboxInbox(ctx, req)
+	}
 	if src == "" {
-		return nil, errors.New("adopt: MemoryPacket file path is required")
+		return nil, errors.New("adopt: MemoryPacket file path or base64:<packet> is required")
 	}
-	raw, err := os.ReadFile(filepath.Clean(src)) //nolint:gosec // operator-selected MemoryPacket file path
-	if err != nil {
-		return nil, fmt.Errorf("adopt: read MemoryPacket %q: %w", src, err)
+
+	var raw []byte
+	var err error
+	if b64, isB64 := strings.CutPrefix(src, "base64:"); isB64 {
+		raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid base64 packet: %w", ErrAdoptInvalidProof, err)
+		}
+	} else {
+		if strings.HasSuffix(strings.ToLower(src), ".receipt.json") {
+			return nil, ErrAdoptReceiptVerifyOnly
+		}
+		raw, err = os.ReadFile(filepath.Clean(src)) //nolint:gosec // operator-selected MemoryPacket file path
+		if err != nil {
+			return nil, fmt.Errorf("adopt: read MemoryPacket %q: %w", src, err)
+		}
 	}
-	if strings.HasSuffix(strings.ToLower(src), ".receipt.json") || detectReceiptOnlyJSON(raw) {
+	return a.adoptRawMemoryPacket(ctx, raw, req)
+}
+
+func (a *App) adoptRawMemoryPacket(ctx context.Context, raw []byte, req AdoptRequest) (*AdoptResult, error) {
+	if detectReceiptOnlyJSON(raw) {
 		return nil, ErrAdoptReceiptVerifyOnly
 	}
-	if !memrepo.IsArchiveBytes(raw) {
+	if !memrepo.IsMemoryPacketBytes(raw) {
 		return nil, fmt.Errorf("%w: unsupported or legacy format", ErrAdoptInvalidProof)
 	}
 	pkt, rep, err := a.Engine.InspectMemoryPacket(ctx, raw)
@@ -170,18 +209,27 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 		}
 		return nil, fmt.Errorf("%w: %s", ErrAdoptInvalidProof, detail)
 	}
-	if err := screenIncomingMemoryPacket(pkt); err != nil {
+	selfPub := a.OwnerProvenancePubHex(ctx)
+	idPub := ""
+	if a.Port != nil {
+		idPub = a.Port.IdentityPubHex()
+	}
+	if selfPub == "" {
+		selfPub = idPub
+	}
+	if err := screenIncomingMemoryPacket(pkt, selfPub, idPub); err != nil {
 		return nil, err
 	}
 	if err := enforcePacketSenderAllowlist(pkt, req.AllowSenders); err != nil {
 		return nil, err
 	}
 	targetSpace := resolveAdoptTargetSpace(req.Space, req.CWD)
-	branch := strings.TrimSpace(req.Branch)
-	if branch == "" {
-		branch = "main"
-	}
+	branch := firstNonEmptyStr(req.Branch, "main")
 	offlineMode := req.Offline || strings.TrimSpace(os.Getenv("NEKTAR_OFFLINE")) == "1"
+	if !offlineMode && len(pkt.Anchors) == 0 && strings.HasPrefix(strings.TrimSpace(req.Source), "base64:") {
+		// Unanchored local/dev market packets adopted over loopback have no L1 UTXO batch yet.
+		offlineMode = true
+	}
 	if offlineMode && req.MaxOfflineAgeSec > 0 {
 		if aErr := enforceOfflinePacketAgeWindow(pkt, req.MaxOfflineAgeSec, time.Now().Unix()); aErr != nil {
 			return nil, aErr
@@ -210,8 +258,124 @@ func (a *App) AdoptMemoryPacket(ctx context.Context, req AdoptRequest) (*AdoptRe
 	}
 	if imp != nil {
 		res.ImportedFrags = imp.ImportedFrags
+		a.indexAdoptedPacketFragments(ctx, targetSpace, imp.ImportedSeqs)
 	}
 	return res, nil
+}
+
+func (a *App) indexAdoptedPacketFragments(ctx context.Context, targetSpace string, seqs []int64) {
+	if a == nil || a.Index == nil || a.DB == nil || a.Engine == nil || len(seqs) == 0 {
+		return
+	}
+	owner := memengine.OwnerPrincipal()
+	for _, seq := range seqs {
+		rec, err := a.DB.GetFragment(targetSpace, seq)
+		if err != nil || rec.Seq == 0 || rec.Forgotten || rec.Level >= memengine.LockedNoteLevel || rec.Class == materialize.DocSpineClass || rec.Class == "retraction" {
+			continue
+		}
+		plain, ok := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: owner})
+		if !ok || len(plain) == 0 {
+			continue
+		}
+		var provSrc string
+		var mod *core.Modality
+		if len(rec.Provenance) > 0 {
+			if prov, pErr := core.ParseProvenance(rec.Provenance); pErr == nil {
+				provSrc = strings.TrimSpace(prov.Source)
+				mod = prov.Modality
+			}
+		}
+		body := string(plain)
+		_ = a.Index.IndexFragment(ctx, targetSpace, rec.Seq, rec.Level, rec.Path, body)
+		a.Index.ClassifyAndRecordNoteBasis(ctx, memindex.EpistemicClassifyInput{
+			Shard:            targetSpace,
+			Seq:              rec.Seq,
+			RelPath:          rec.Path,
+			Body:             body,
+			ClientID:         firstNonEmptyStr(provSrc, "adopt"),
+			NoteClass:        rec.Class,
+			Modality:         mod,
+			Tainted:          true,
+			HasForeignOrigin: true,
+		})
+	}
+}
+
+func (a *App) readLocalBboxInboxFiles(ctx context.Context, inboxDir string) ([]*bstack.OpenedBboxHandoff, []string) {
+	if inboxDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(inboxDir)
+	if err != nil {
+		return nil, nil
+	}
+	var opened []*bstack.OpenedBboxHandoff
+	var localFiles []string
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(strings.ToLower(ent.Name()), ".cbor") {
+			continue
+		}
+		full := filepath.Join(inboxDir, ent.Name())
+		rawCBOR, rErr := os.ReadFile(full) //nolint:gosec // local DataDir/inbox CBOR envelope
+		if rErr != nil {
+			continue
+		}
+		op, oErr := bstack.OpenBboxHandoffEnvelope(ctx, a.Port.WalletInterface(), rawCBOR)
+		if oErr != nil || len(op.PacketBytes) == 0 {
+			continue
+		}
+		opened = append(opened, op)
+		localFiles = append(localFiles, full)
+	}
+	return opened, localFiles
+}
+
+func (a *App) adoptFromBboxInbox(ctx context.Context, req AdoptRequest) (*AdoptResult, error) {
+	if a.Port == nil || a.Port.WalletInterface() == nil {
+		return nil, errors.New("adopt: local wallet decrypter unavailable for bbox inbox")
+	}
+	hubTarget := strings.TrimSpace(req.HubURL)
+	inboxDir := ""
+	if dirPath, isDir := strings.CutPrefix(hubTarget, "dir:"); isDir {
+		inboxDir = filepath.Clean(strings.TrimSpace(dirPath))
+	} else if a.DataDir != "" {
+		inboxDir = filepath.Join(a.DataDir, "inbox")
+	}
+	opened, localFiles := a.readLocalBboxInboxFiles(ctx, inboxDir)
+	if hubTarget != "" && !strings.HasPrefix(hubTarget, "dir:") {
+		af := authhttp.New(a.Port.WalletInterface())
+		remoteItems, rErr := bstack.DrainBboxFastlaneInbox(ctx, a.Port.WalletInterface(), af, hubTarget, req.BboxOffice, !req.DryRun)
+		if rErr != nil && len(opened) == 0 {
+			return nil, rErr
+		}
+		for _, op := range remoteItems {
+			if len(op.PacketBytes) > 0 {
+				opened = append(opened, op)
+			}
+		}
+	}
+	targetSpace := resolveAdoptTargetSpace(req.Space, req.CWD)
+	if len(opened) == 0 {
+		return &AdoptResult{OK: true, DryRun: req.DryRun, Kind: "memory-packet", TargetSpace: targetSpace, TruthNote: receipt.TruthNote}, nil
+	}
+	var agg *AdoptResult
+	for i, op := range opened {
+		subRes, sErr := a.adoptRawMemoryPacket(ctx, op.PacketBytes, req)
+		if sErr != nil {
+			return nil, sErr
+		}
+		if !req.DryRun && i < len(localFiles) {
+			_ = os.Remove(localFiles[i])
+		}
+		if agg == nil {
+			agg = subRes
+		} else {
+			agg.ImportedFrags += subRes.ImportedFrags
+			agg.UnbundledRefs += subRes.UnbundledRefs
+		}
+		agg.InboxDrained++
+	}
+	return agg, nil
 }
 
 func (a *App) checkPacketFreshness(ctx context.Context, pkt *memrepo.MemoryPacket, offline bool) (status, warning string, err error) {
@@ -284,16 +448,7 @@ func enforcePacketSenderAllowlist(pkt *memrepo.MemoryPacket, allowSenders []stri
 	}
 	for _, orig := range pkt.Origins {
 		originSigner := strings.ToLower(strings.TrimSpace(orig.OriginSignerPub))
-		if originSigner == "" {
-			return fmt.Errorf("%w: missing originSignerPub", ErrAdoptSenderNotAllowed)
-		}
-		if len(orig.Hops) == 0 {
-			if !allowed[originSigner] {
-				return fmt.Errorf("%w: origin signer %q not permitted", ErrAdoptSenderNotAllowed, originSigner)
-			}
-			continue
-		}
-		if !allowed[originSigner] {
+		if originSigner == "" || !allowed[originSigner] {
 			return fmt.Errorf("%w: origin signer %q not permitted", ErrAdoptSenderNotAllowed, originSigner)
 		}
 		for i, hop := range orig.Hops {

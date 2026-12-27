@@ -1,9 +1,15 @@
 package dock
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/speakeasy-api/agenthooks"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // DockClientForProvider maps an agenthooks.Provider back to Nektar's canonical dock client ID.
@@ -125,5 +131,91 @@ func geminiHookEntriesForExe(exePath string) map[string]hookEventEntry {
 		"AfterTool":    {cmd: cmd, nested: true},
 		"PreCompress":  {cmd: cmd, nested: true},
 		"AfterAgent":   {cmd: cmd, nested: true},
+	}
+}
+
+func applyGeminiExtras(settingsPath, exePath string, opts Options, res *ApplyResult) {
+	if hChanged, hErr := wireGeminiHooks(settingsPath, exePath, opts.Dry, opts.Uninstall || opts.DisableHooks); hErr != nil {
+		res.Notes = append(res.Notes, "hooks error: "+hErr.Error())
+	} else if hChanged {
+		res.Changed = true
+		res.Notes = append(res.Notes, "hooks (SessionStart/AfterAgent) -> "+settingsPath)
+	}
+}
+
+func devinHooksEnabled(cfgPath string) bool {
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(cfgPath), "hooks.v1.json")) //nolint:gosec // user Devin hooks.v1.json
+	if err != nil {
+		return false
+	}
+	low := strings.ToLower(string(raw))
+	return strings.Contains(low, "nektar") && (strings.Contains(low, "hook") || strings.Contains(low, "gate"))
+}
+
+func wireDevinHooks(hooksPath, exePath string, dry, uninstall bool) (bool, error) {
+	root := make(map[string]any)
+	raw, err := os.ReadFile(hooksPath) //nolint:gosec // user Devin hooks.v1.json
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if jErr := json.Unmarshal(sysutil.StripJSONC(raw), &root); jErr != nil {
+			return false, jErr
+		}
+	} else if uninstall {
+		return false, nil
+	}
+	existing, _ := root["PreToolUse"].([]any)
+	var kept []any
+	for _, it := range existing {
+		if !isNektarHookItem(it, true) {
+			kept = append(kept, it)
+		}
+	}
+	if uninstall {
+		return finishDevinHooksUninstall(hooksPath, raw, root, kept, dry)
+	}
+	cmd := quoteHookCommand(exePath, "hook --client devin")
+	if !isUnifiedNektarHookExe(exePath) {
+		cmd = FormatHookRunCommand(exePath, agenthooks.ProviderClaudeCode)
+	}
+	entry := map[string]any{
+		"matcher": ".*",
+		"hooks":   []map[string]any{{"type": "command", "command": cmd}},
+	}
+	root["PreToolUse"] = append([]any{entry}, kept...)
+	return writeJSONIfChanged(hooksPath, raw, root, dry)
+}
+
+func finishDevinHooksUninstall(hooksPath string, raw []byte, root map[string]any, kept []any, dry bool) (bool, error) {
+	if len(kept) == 0 {
+		delete(root, "PreToolUse")
+	} else {
+		root["PreToolUse"] = kept
+	}
+	if len(root) > 0 {
+		return writeJSONIfChanged(hooksPath, raw, root, dry)
+	}
+	if dry {
+		return len(raw) > 0, nil
+	}
+	if !fileExists(hooksPath) {
+		return false, nil
+	}
+	return true, os.Remove(hooksPath)
+}
+
+func applyDevinExtras(home, cfgPath, exePath string, opts Options, res *ApplyResult) {
+	hooksPath := filepath.Join(filepath.Dir(cfgPath), "hooks.v1.json")
+	if hChanged, hErr := wireDevinHooks(hooksPath, exePath, opts.Dry, opts.Uninstall || opts.DisableHooks); hErr != nil {
+		res.Notes = append(res.Notes, "hooks error: "+hErr.Error())
+	} else if hChanged {
+		res.Changed = true
+		res.Files = append(res.Files, hooksPath)
+		res.Notes = append(res.Notes, "hooks (PreToolUse) -> "+hooksPath)
+	}
+	devinSkill := filepath.Join(home, ".config", "devin", "skills", "nektar-memory", "SKILL.md")
+	if sChanged, sErr := installEmbeddedSkill(devinSkill, opts.Dry, opts.Uninstall); sErr == nil && sChanged {
+		res.Changed = true
+		res.Files = append(res.Files, devinSkill)
+		res.Notes = append(res.Notes, "skill -> "+devinSkill)
 	}
 }

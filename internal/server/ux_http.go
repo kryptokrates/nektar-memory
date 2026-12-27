@@ -173,6 +173,7 @@ func (s *Server) handlePromoteActiveLaw(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("rules", "promoted", map[string]any{"space": in.Space, "seq": in.Seq})
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -297,6 +298,7 @@ func (s *Server) handleAddDoorSkipRule(w http.ResponseWriter, r *http.Request) {
 			"kind": "door-skip-rule", "action": "add", "rule": sr,
 		}, false)
 	}
+	s.publishEvent("doors", "skip_rule_added", map[string]any{"space": space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rule": sr})
 }
 
@@ -322,6 +324,7 @@ func (s *Server) handleDeleteDoorSkipRule(w http.ResponseWriter, r *http.Request
 			"matchKind": in.MatchKind, "matchValue": in.MatchValue,
 		}, false)
 	}
+	s.publishEvent("doors", "skip_rule_removed", map[string]any{"space": space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "space": space})
 }
 
@@ -493,6 +496,16 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		opts.UntilUnix = ts
 	}
 	opts.ClientID, _ = uisurface.ResolveHTTPMemoryCaller(r.Header.Get("X-Nektar-Client"), opts.ClientID, s.hasVerifiedOwnerOriginOrSession(r))
+	s.publishClientActivity("access", "recall", opts.ClientID, map[string]any{"space": opts.Space})
+	if strings.EqualFold(strings.TrimSpace(opts.Mode), "exhaustive") || strings.TrimSpace(opts.Cursor) != "" || strings.TrimSpace(opts.Partition) != "" {
+		exRes, err := s.App.RecallExhaustive(r.Context(), opts)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, exRes)
+		return
+	}
 	if opts.Explain {
 		det, err := s.App.RecallDetailed(r.Context(), opts)
 		if err != nil {
@@ -501,7 +514,7 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"count":        len(det.Notes),
-			"notes":        s.App.EnrichRecallItems(r.Context(), det.Notes),
+			"notes":        s.App.EnrichRecallItemsWithOptions(r.Context(), det.Notes, opts.IncludeAnnotations),
 			"explanations": det.Explanations,
 			"suppressed":   det.Suppressed,
 		})
@@ -512,7 +525,7 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	enriched := s.App.EnrichRecallItems(r.Context(), items)
+	enriched := s.App.EnrichRecallItemsWithOptions(r.Context(), items, opts.IncludeAnnotations)
 	writeJSON(w, http.StatusOK, map[string]any{"count": len(enriched), "notes": enriched})
 }
 

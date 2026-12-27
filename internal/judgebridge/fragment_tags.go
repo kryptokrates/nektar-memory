@@ -76,6 +76,7 @@ type FragmentABoxSpec struct {
 	Zone        string
 	Domain      string
 	Source      string
+	Stratum     string
 	Tainted     bool
 	CreatedUnix int64
 	Tags        []string
@@ -104,8 +105,11 @@ func BuildFragmentABoxAtoms(in FragmentABoxSpec) []string {
 	if in.Tainted {
 		tStr = "true"
 	}
-	out := make([]string, 0, 1+len(in.Tags))
+	out := make([]string, 0, 2+len(in.Tags))
 	out = append(out, fmt.Sprintf("fragment(%q, %d, %q, %q, %q, %q, %d)", sp, in.Seq, z, dom, src, tStr, in.CreatedUnix))
+	if st := strings.ToLower(strings.TrimSpace(in.Stratum)); st != "" {
+		out = append(out, fmt.Sprintf("fragment_stratum(%q, %d, %q)", sp, in.Seq, st))
+	}
 	for _, tag := range in.Tags {
 		if slug := normalizeTagSlug(tag); slug != "" {
 			out = append(out, fmt.Sprintf("fragment_tag(%q, %d, %q)", sp, in.Seq, slug))

@@ -84,6 +84,7 @@ func (s *Server) handleDoorsImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("doors", "imported", map[string]any{"space": space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "report": rep})
 }
 
@@ -105,6 +106,7 @@ func (s *Server) handleDoorsEnroll(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("doors", "enrolled", map[string]any{"space": space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hall": st})
 }
 
@@ -125,6 +127,7 @@ func (s *Server) handleDoorsRevoke(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("doors", "revoked", map[string]any{"space": space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hall": st})
 }
 
@@ -180,6 +183,7 @@ func (s *Server) handleDoorsAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("doors", "added", map[string]any{"space": space, "name": in.Name})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "door": de})
 }
 
@@ -231,6 +235,7 @@ func (s *Server) handleDoorsUnlock(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
+	s.publishEvent("doors", "unseal", map[string]any{"space": space, "client": clientLabel, "name": in.DoorName})
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -253,6 +258,9 @@ func (s *Server) handleDoorsHarvest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if !in.DryRun {
+		s.publishEvent("doors", "harvested", map[string]any{"space": space})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "report": rep})
 }

@@ -177,7 +177,7 @@ func runDemoScenes(ctx context.Context, tmpData, outZip string, _ bool, _ func(s
 	if err != nil {
 		return Summary{}, err
 	}
-	_, verRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(shared.ArchiveBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	_, verRep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(shared.ArchiveBytes), memrepo.PacketVerifyOpts{MemoryMode: true})
 	offlineOK := err == nil && verRep != nil && verRep.OK
 	savedZip := saveDemoArchive(shared, outZip)
 

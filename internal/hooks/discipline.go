@@ -15,8 +15,11 @@ import (
 
 	"github.com/speakeasy-api/agenthooks"
 
+	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/sysutil"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -544,13 +547,24 @@ func CompactNotePreviewAndBadge(n PrefetchNote) (badge, compact string) {
 		}
 	}
 	compact = strings.Join(strings.Fields(strings.Join(kept, " · ")), " ")
-	switch {
-	case n.Class == "work_proof":
+	switch strings.ToLower(strings.TrimSpace(n.Stratum)) {
+	case epistemic.StratumPrimary:
+		badge = "[PRIMARY]"
+	case epistemic.StratumVerified:
 		badge = "[VERIFIED]"
-	case n.Class == "agent_note" || strings.Contains(n.Text, "by:agent_inferred") || strings.Contains(n.Text, "conf:tentative"):
-		badge = "[INFERRED]"
+	case epistemic.StratumAgent:
+		badge = "[UNVERIFIED]"
 	default:
-		badge = "[CONFIRMED]"
+		switch {
+		case n.Class == "active_law":
+			badge = "[PRIMARY]"
+		case epistemic.IsVerifiedFragmentClass(n.Class):
+			badge = "[VERIFIED]"
+		case n.Class == "agent_note" || strings.Contains(n.Text, "by:agent_inferred") || strings.Contains(n.Text, "conf:tentative"):
+			badge = "[UNVERIFIED]"
+		default:
+			badge = "[PRIMARY]"
+		}
 	}
 	return badge, compact
 }
@@ -576,4 +590,33 @@ func FormatInjectedContextWithDeadEnds(notes []PrefetchNote, deadEnds []string) 
 		sb.WriteString(line)
 	}
 	return strings.TrimSpace(sb.String())
+}
+
+func (b *InProcessBackend) resolveInProcessPrefetchStratum(ctx context.Context, shard string, seq int64, noteClass string) string {
+	if b == nil || b.Index == nil || seq <= 0 {
+		return epistemic.StratumPrimary
+	}
+	var mod *core.Modality
+	var author string
+	var tainted, isAuth bool
+	if db := b.Index.StoreDB(); db != nil {
+		isAuth = fragstore.IsAuthorityFragment(ctx, db, shard, seq)
+		if rec, gErr := db.GetFragment(shard, seq); gErr == nil && rec.Seq > 0 {
+			tainted = rec.Tainted
+			author = fragstore.ResolveFragmentAuthor(rec, nil)
+			if prov, pErr := core.ParseProvenance(rec.Provenance); len(rec.Provenance) > 0 && pErr == nil {
+				mod = prov.Modality
+			}
+		}
+	}
+	basis, _, _ := b.Index.GetNoteEpistemicBasis(ctx, shard, seq)
+	stratum, _ := epistemic.Resolve(epistemic.Input{
+		Modality:    mod,
+		StoredBasis: basis,
+		Author:      author,
+		NoteClass:   noteClass,
+		IsAuthority: isAuth,
+		Tainted:     tainted,
+	})
+	return stratum
 }

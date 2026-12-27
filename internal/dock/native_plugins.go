@@ -46,18 +46,19 @@ func stripLegacyHermesMemoryProviderAST(root *yaml.Node) {
 }
 
 type hermesWireSpec struct {
-	exePath       string
-	liveURL       string
-	tok           string
-	enableMarket  bool
-	disableHooks  bool
-	excludeVerify bool
-	dry           bool
-	uninstall     bool
+	exePath      string
+	hookCmd      string
+	hookEvents   []hermesHookEventSpec
+	liveURL      string
+	tok          string
+	enableMarket bool
+	disableHooks bool
+	dry          bool
+	uninstall    bool
 }
 
-// wireHermesConfigYaml merges or removes mcp_servers.nektar-memory in Hermes config.yaml via comment-preserving yaml.v3 AST,
-// preserving any co-located mcp_servers.nektar (Rules) entry and any memory.provider setting.
+// wireHermesConfigYaml merges or removes canonical mcp_servers.nektar and native `hooks:` in Hermes config.yaml
+// via comment-preserving yaml.v3 AST, retiring duplicate mcp_servers.nektar-memory and Python plugin entries.
 func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	if err != nil && !os.IsNotExist(err) {
@@ -74,20 +75,23 @@ func wireHermesConfigYaml(cfgPath string, spec hermesWireSpec) (bool, error) {
 	}
 	root := doc.Content[0]
 	stripLegacyHermesMemoryProviderAST(root)
+	stripLegacyHermesPluginsAST(root)
 
 	if spec.uninstall {
 		if idx := yamlMapFind(root, "mcp_servers"); idx >= 0 {
 			ms := root.Content[idx]
+			yamlMapDelete(ms, "nektar")
 			yamlMapDelete(ms, "nektar-memory")
 			if len(ms.Content) == 0 {
 				yamlMapDelete(root, "mcp_servers")
 			}
 		}
-		wireHermesPluginEnabledAST(root, false)
+		wireHermesHooksAST(root, "", nil, true)
 	} else {
 		ms := yamlEnsureSubMap(root, "mcp_servers")
-		yamlMapSet(ms, "nektar-memory", buildHermesNektarNode(spec))
-		wireHermesPluginEnabledAST(root, !spec.disableHooks)
+		yamlMapDelete(ms, "nektar-memory")
+		yamlMapSet(ms, "nektar", buildHermesNektarNode(spec))
+		wireHermesHooksAST(root, spec.hookCmd, spec.hookEvents, spec.disableHooks || !isLoopbackURL(spec.liveURL))
 	}
 
 	out, err := encodeYAMLDoc(doc)
@@ -159,42 +163,48 @@ func buildHermesNektarNode(spec hermesWireSpec) *yaml.Node {
 			yamlMapSet(node, "headers", yamlKVNode("Authorization", yamlQuotedStrNode("Bearer "+tok)))
 		}
 	}
-	if spec.excludeVerify {
-		yamlMapSet(node, "tools", yamlKVNode("exclude", yamlStrSeqNode([]string{"verify"}, true)))
-	}
 	return node
 }
 
 func dockHermes(home, hermesDir, exePath, liveURL string, opts Options) ApplyResult {
 	skillDst := filepath.Join(hermesDir, "skills", "nektar-memory", "SKILL.md")
 	cfgPath := filepath.Join(hermesDir, "config.yaml")
+	level := "L3"
+	if opts.DisableHooks || !isLoopbackURL(liveURL) {
+		level = "L2"
+	}
 	res := ApplyResult{
 		Client: "hermes",
 		Label:  "Hermes Agent",
-		Level:  "L1",
+		Level:  level,
 		Files:  []string{cfgPath, skillDst},
 	}
-	// Only clean the obsolete pre-v0.4 shim directory; NEVER touch active plugins/nektar (Rules)
-	// or plugins/nektar-memory (native MemoryProvider).
-	legacy := filepath.Join(hermesDir, "plugins", "hermes-memory-nektar")
-	if dirExists(legacy) {
-		if !opts.Dry {
-			_ = os.RemoveAll(legacy)
-		}
+	if cleaned, removedPaths := cleanLegacyHermesPlugins(hermesDir, opts.Dry); cleaned {
 		res.Changed = true
-		res.Notes = append(res.Notes, "cleaned legacy plugin -> "+legacy)
+		for _, p := range removedPaths {
+			res.Notes = append(res.Notes, "retired legacy Hermes plugin -> "+p)
+		}
 	}
-	hasNektarJudgePlugin := fileExists(filepath.Join(hermesDir, "plugins", "nektar", "plugin.yaml"))
-	mcpExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
+	if dotHermes := filepath.Join(home, ".hermes"); !strings.EqualFold(filepath.Clean(dotHermes), filepath.Clean(hermesDir)) && dirExists(dotHermes) {
+		if cleaned, removedPaths := cleanLegacyHermesPlugins(dotHermes, opts.Dry); cleaned {
+			res.Changed = true
+			for _, p := range removedPaths {
+				res.Notes = append(res.Notes, "retired legacy ~/.hermes plugin -> "+p)
+			}
+		}
+	}
+	mcpExe := sanitizeHermesMemoryExecutable(hermesDir, resolveMCPBridgeCommand(home, exePath, opts.PinExe))
+	absHookExe, hookCmd, hookEvents := resolveHermesShellHookCommand(hermesDir, mcpExe)
 	spec := hermesWireSpec{
-		exePath:       sanitizeHermesMemoryExecutable(hermesDir, mcpExe),
-		liveURL:       liveURL,
-		tok:           opts.Token,
-		enableMarket:  opts.EnableMarket,
-		disableHooks:  opts.DisableHooks,
-		excludeVerify: hasNektarJudgePlugin,
-		dry:           opts.Dry,
-		uninstall:     opts.Uninstall,
+		exePath:      mcpExe,
+		hookCmd:      hookCmd,
+		hookEvents:   hookEvents,
+		liveURL:      liveURL,
+		tok:          opts.Token,
+		enableMarket: opts.EnableMarket,
+		disableHooks: opts.DisableHooks,
+		dry:          opts.Dry,
+		uninstall:    opts.Uninstall,
 	}
 	if cChanged, cErr := wireHermesConfigYaml(cfgPath, spec); cErr != nil {
 		res.Error = cErr.Error()
@@ -203,36 +213,28 @@ func dockHermes(home, hermesDir, exePath, liveURL string, opts Options) ApplyRes
 	} else if cChanged {
 		res.Changed = true
 		if opts.Uninstall {
-			res.Notes = append(res.Notes, "removed mcp_servers.nektar-memory from "+cfgPath)
+			res.Notes = append(res.Notes, "removed mcp_servers.nektar & hooks from "+cfgPath)
 		} else {
-			res.Notes = append(res.Notes, "mcp_servers.nektar-memory -> "+cfgPath)
+			res.Notes = append(res.Notes, "mcp_servers.nektar + shell hooks -> "+cfgPath)
 		}
 	} else if !opts.Uninstall {
 		res.Notes = append(res.Notes, cfgPath)
 	}
+	removeHooks := opts.Uninstall || opts.DisableHooks || !isLoopbackURL(liveURL)
+	if aChanged, allowPath, aErr := syncHermesHooksAllowlist(hermesDir, absHookExe, hookCmd, hookEvents, opts.Dry, removeHooks); aErr != nil {
+		res.Notes = append(res.Notes, "allowlist error: "+aErr.Error())
+	} else if aChanged {
+		res.Changed = true
+		res.Files = append(res.Files, allowPath)
+		if removeHooks {
+			res.Notes = append(res.Notes, "removed Nektar shell hooks from "+allowPath)
+		} else {
+			res.Notes = append(res.Notes, "shell-hooks-allowlist -> "+allowPath)
+		}
+	}
 	if sChanged, sErr := installEmbeddedSkill(skillDst, opts.Dry, opts.Uninstall); sErr == nil && sChanged {
 		res.Changed = true
 		res.Notes = append(res.Notes, "skill -> "+skillDst)
-	}
-	if pChanged, pFiles, pErr := installHermesMemoryPlugin(hermesDir, liveURL, opts.Dry, opts.Uninstall || opts.DisableHooks); pErr != nil {
-		res.Notes = append(res.Notes, "plugin error: "+pErr.Error())
-	} else {
-		if !opts.Uninstall && !opts.DisableHooks {
-			res.Level = "L3"
-		}
-		if pChanged {
-			res.Changed = true
-			res.Files = append(res.Files, pFiles...)
-			if opts.Uninstall || opts.DisableHooks {
-				res.Notes = append(res.Notes, "removed native pre_llm_call plugin -> "+filepath.Join(hermesDir, "plugins", "nektar-memory"))
-			} else {
-				res.Notes = append(res.Notes, "native pre_llm_call memory plugin -> "+filepath.Join(hermesDir, "plugins", "nektar-memory"))
-				if !opts.Dry && tryRestartHermesGateway(hermesDir) {
-					res.RequiresRestart = false
-					res.Notes = append(res.Notes, "restarted Hermes Gateway automatically")
-				}
-			}
-		}
 	}
 	return res
 }

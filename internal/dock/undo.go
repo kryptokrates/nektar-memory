@@ -113,7 +113,10 @@ func (s *dockBackupSession) captureSpec(home string, t TargetSpec) {
 		s.capturePath(filepath.Join(home, ".gemini", "antigravity", "skills", "nektar-memory", "SKILL.md"))
 	case "continue":
 		s.capturePath(filepath.Join(home, ".continue", "mcpServers", "nektar.json"))
-	case "hermes", "openclaw":
+	case "hermes":
+		s.capturePath(filepath.Join(filepath.Dir(t.Path), "shell-hooks-allowlist.json"))
+		s.capturePath(filepath.Join(filepath.Dir(t.Path), "skills", "nektar-memory", "SKILL.md"))
+	case "openclaw":
 		s.capturePath(filepath.Join(filepath.Dir(t.Path), "skills", "nektar-memory", "SKILL.md"))
 	}
 }

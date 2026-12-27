@@ -122,6 +122,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuthAndCSRF(w, r) {
 		return
 	}
+	if s.etagHandler != nil {
+		s.etagHandler.ServeHTTP(w, r)
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

@@ -26,6 +26,7 @@ type TargetSpec struct {
 func AllTargets(home string) []TargetSpec {
 	appData := resolveAppData(home)
 	claudeDesktop := filepath.Join(home, ".config", "Claude", "claude_desktop_config.json")
+	devinMCP := filepath.Join(home, ".config", "devin", "mcp_config.json")
 	vscodeMCP := filepath.Join(home, ".config", "Code", "User", "mcp.json")
 	zedSettings := filepath.Join(home, ".config", "zed", "settings.json")
 	rooMCP := filepath.Join(home, ".config", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "mcp_settings.json")
@@ -36,6 +37,7 @@ func AllTargets(home string) []TargetSpec {
 		rooMCP = filepath.Join(home, "Library", "Application Support", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "mcp_settings.json")
 	case "windows":
 		claudeDesktop = filepath.Join(appData, "Claude", "claude_desktop_config.json")
+		devinMCP = filepath.Join(appData, "devin", "mcp_config.json")
 		vscodeMCP = filepath.Join(appData, "Code", "User", "mcp.json")
 		zedSettings = filepath.Join(appData, "Zed", "settings.json")
 		rooMCP = filepath.Join(appData, "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "mcp_settings.json")
@@ -49,6 +51,7 @@ func AllTargets(home string) []TargetSpec {
 	return []TargetSpec{
 		{ID: "claude", Label: "Claude Code", Tier: "L3", TierLabel: "MCP + Hooks + Skill", Summary: "Adds Nektar MCP tools, auto-recall hooks, Stop receipt verifier, and SKILL.md (deduplicates if Claude plugin is installed).", Kind: "json", Path: filepath.Join(home, ".claude.json"), RootKey: "mcpServers", Mode: "stdio", OneClick: true},
 		{ID: "claude-desktop", Label: "Claude Desktop", Tier: "L1", TierLabel: "MCP Tools (.mcpb / JSON)", Summary: "Gives Claude Desktop encrypted memory, recall, and verifiable receipts (or install nektar.mcpb in 1 click).", Kind: "json", Path: claudeDesktop, RootKey: "mcpServers", Mode: "stdio", OneClick: true, RequiresRestart: true},
+		{ID: "devin", Label: "Devin", Tier: "L2", TierLabel: "MCP + Hooks + Skill", Summary: "Connects Devin Desktop & CLI via Nektar's 1-tool stdio MCP bridge, hooks.v1.json PreToolUse guardrails, and SKILL.md.", Kind: "json", Path: devinMCP, RootKey: "mcpServers", Mode: "stdio", OneClick: true, RequiresRestart: true, UniversalSkill: true},
 		{ID: "cursor", Label: "Cursor", Tier: "L3", TierLabel: "MCP + Full Hooks + Rule", Summary: "Wires Nektar MCP server, automatic work-proof hooks (sessionStart, beforeSubmitPrompt, preToolUse, postToolUse, preCompact, stop), and alwaysApply rule into Cursor.", Kind: "json", Path: filepath.Join(home, ".cursor", "mcp.json"), RootKey: "mcpServers", Mode: "stdio", OneClick: true, RequiresRestart: true, UniversalSkill: true},
 		{ID: "vscode", Label: "VS Code", Tier: "L1", TierLabel: "MCP Tools", Summary: "Connects VS Code Copilot/MCP via nektar stdio bridge (auto-discovers live daemon).", Kind: "json", Path: vscodeMCP, RootKey: "servers", Mode: "vscode", OneClick: true, RequiresRestart: true},
 		{ID: "windsurf", Label: "Windsurf", Tier: "L1", TierLabel: "MCP Tools", Summary: "Adds Nektar MCP tools to Windsurf.", Kind: "json", Path: filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), RootKey: "mcpServers", Mode: "stdio", OneClick: true, RequiresRestart: true, UniversalSkill: true},
@@ -61,7 +64,7 @@ func AllTargets(home string) []TargetSpec {
 		{ID: "copilot", Label: "GitHub Copilot CLI", Tier: "L1", TierLabel: "MCP + Skill", Summary: "Adds Nektar stdio MCP server to ~/.copilot/mcp-config.json and installs SKILL.md.", Kind: "json", Path: filepath.Join(home, ".copilot", "mcp-config.json"), RootKey: "mcpServers", Mode: "stdio", OneClick: true, UniversalSkill: true},
 		{ID: "continue", Label: "Continue", Tier: "L1", TierLabel: "MCP Tools (YAML v1)", Summary: "Adds Nektar stdio MCP server in Continue v1 YAML format (.continue/mcpServers/nektar.yaml).", Kind: "continue", Path: filepath.Join(home, ".continue", "mcpServers", "nektar.yaml"), OneClick: true, RequiresRestart: true},
 		{ID: "codex", Label: "Codex CLI", Tier: "L2", TierLabel: "MCP + Hooks + Skill", Summary: "Adds Nektar MCP server, native .codex/hooks.json (SessionStart + UserPromptSubmit), notify receipt check, and SKILL.md.", Kind: "codex", Path: filepath.Join(home, ".codex", "config.toml"), OneClick: true, UniversalSkill: true},
-		{ID: "hermes", Label: "Hermes Agent", Tier: "L1", TierLabel: "MCP + Skill (or Native MemoryProvider)", Summary: "Adds mcp_servers.nektar-memory via comment-preserving YAML AST and SKILL.md to Hermes Agent without clobbering nektar Rules.", Kind: "hermes", Path: hermesCfg, OneClick: true},
+		{ID: "hermes", Label: "Hermes Agent", Tier: "L3", TierLabel: "MCP + Native Shell Hooks + Skill", Summary: "Connects Hermes Agent directly to Nektar via mcp_servers.nektar, native config.yaml shell hooks (pre_tool_call, pre_llm_call, post_tool_call, on_session_end), and SKILL.md.", Kind: "hermes", Path: hermesCfg, OneClick: true},
 		{ID: "openclaw", Label: "OpenClaw", Tier: "L2", TierLabel: "MCP + Skill (or Native Slot)", Summary: "Wires conflict-free mcp.servers.nektar + SKILL.md in openclaw.json (pass --native-slot for exclusive plugins.slots.memory).", Kind: "openclaw", Path: ocCfg, OneClick: true, RequiresRestart: true},
 		{ID: "goose", Label: "Goose", Tier: "L1", TierLabel: "MCP Extension", Summary: "Adds Nektar as a stdio MCP extension in Goose config.yaml via comment-preserving YAML AST.", Kind: "goose", Path: gooseCfg, OneClick: true, RequiresRestart: true},
 		{ID: "openbot", Label: "OpenBot", Tier: "L2", TierLabel: "Per-Agent MCP + Hooks + Skill", Summary: "Wires nektar-memory skills, per-agent .mcp.json, and automatic work-proof hooks across ~/OpenBot/Agents/* workspaces.", Kind: "openbot", Path: filepath.Join(home, ".nektar", "openbot-mcp.json"), OneClick: true, RequiresRestart: true},

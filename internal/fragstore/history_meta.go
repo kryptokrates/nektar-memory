@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
@@ -34,16 +35,9 @@ func ResolveFragmentAuthor(r store.FragmentRecord, writers map[int64]string) str
 	return "local"
 }
 
-// IsHumanAuthor reports whether author identifies a local human owner surface rather than an AI agent.
+// IsHumanAuthor delegates to the single canonical local-primary author check in nektar-core/epistemic.
 func IsHumanAuthor(author string) bool {
-	a := strings.ToLower(strings.TrimSpace(author))
-	return a == "owner" ||
-		strings.HasPrefix(a, "owner:") ||
-		a == "human" ||
-		strings.HasPrefix(a, "human:") ||
-		a == "cli" ||
-		a == "obsidian" ||
-		a == "desktop"
+	return epistemic.IsLocalPrimaryAuthor(author)
 }
 
 // FormatAuthorLabel renders a compact, human-readable "Who said it" label from a stored author ID.
@@ -61,6 +55,8 @@ func FormatAuthorLabel(author string) string {
 		return "You (Desktop)"
 	case "owner:cli", "human:cli", "cli":
 		return "You (CLI)"
+	case "ingest", "import:file", "import":
+		return "You (Ingest)"
 	case "hermes", "mcp:hermes", "agent:hermes", "hermes-agent":
 		return "Hermes"
 	case "claude", "claude-code", "mcp:claude", "mcp:claude-code":

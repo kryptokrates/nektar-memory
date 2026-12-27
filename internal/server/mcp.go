@@ -17,8 +17,8 @@ import (
 	"github.com/kryptokrates/nektar-core/sysutil"
 
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
-	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/ingest"
+	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
 	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
@@ -89,23 +89,29 @@ type rememberArgs struct {
 }
 
 type recallArgs struct {
-	Query           string `json:"query,omitempty"`
-	Space           string `json:"space,omitempty"`
-	Memory          string `json:"memory,omitempty"`
-	Domain          string `json:"domain,omitempty"`
-	Since           string `json:"since,omitempty"`
-	Until           string `json:"until,omitempty"`
-	Branch          string `json:"branch,omitempty"`
-	AtCommit        string `json:"atCommit,omitempty"`
-	Limit           int    `json:"limit,omitempty"`
-	IncludeGraph    bool   `json:"includeGraph,omitempty"`
-	IncludeSessions bool   `json:"includeSessions,omitempty"`
-	ExcludeStale    bool   `json:"excludeStale,omitempty"`
-	SkipDriftCheck  bool   `json:"skipDriftCheck,omitempty"`
-	AnchoredOnly    bool   `json:"anchoredOnly,omitempty"`
-	Explain         bool   `json:"explain,omitempty"`
-	RuledOutOnly    bool   `json:"ruledOutOnly,omitempty"`
-	CWD             string `json:"cwd,omitempty"`
+	Query              string `json:"query,omitempty"`
+	Space              string `json:"space,omitempty"`
+	Memory             string `json:"memory,omitempty"`
+	Domain             string `json:"domain,omitempty"`
+	Stratum            string `json:"stratum,omitempty"`
+	Mode               string `json:"mode,omitempty"`
+	Cursor             string `json:"cursor,omitempty"`
+	Partition          string `json:"partition,omitempty"`
+	PageBytes          int    `json:"pageBytes,omitempty"`
+	IncludeAnnotations bool   `json:"includeAnnotations,omitempty"`
+	Since              string `json:"since,omitempty"`
+	Until              string `json:"until,omitempty"`
+	Branch             string `json:"branch,omitempty"`
+	AtCommit           string `json:"atCommit,omitempty"`
+	Limit              int    `json:"limit,omitempty"`
+	IncludeGraph       bool   `json:"includeGraph,omitempty"`
+	IncludeSessions    bool   `json:"includeSessions,omitempty"`
+	ExcludeStale       bool   `json:"excludeStale,omitempty"`
+	SkipDriftCheck     bool   `json:"skipDriftCheck,omitempty"`
+	AnchoredOnly       bool   `json:"anchoredOnly,omitempty"`
+	Explain            bool   `json:"explain,omitempty"`
+	RuledOutOnly       bool   `json:"ruledOutOnly,omitempty"`
+	CWD                string `json:"cwd,omitempty"`
 }
 
 func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, clientID string) {
@@ -119,7 +125,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			IdempotentHint:  false,
 			OpenWorldHint:   new(false),
 		},
-		InputSchema: compactRememberToolSchema(),
+		InputSchema: uisurface.CompactRememberToolSchema(),
 	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args rememberArgs) (*mcp.CallToolResult, any, error) {
 		lvl, isPub, zErr := resolvePlainZoneToLevel(args.Zone, args.Public, args.Locked)
 		if zErr != nil {
@@ -184,7 +190,7 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
-		InputSchema: compactRecallToolSchema(),
+		InputSchema: uisurface.CompactRecallToolSchema(),
 	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args recallArgs) (*mcp.CallToolResult, any, error) {
 		effClient := effectiveMCPClientID(mcpReq, clientID)
 		sp := firstNonEmptyMCP(args.Space, args.Memory)
@@ -197,10 +203,21 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 		if !okU {
 			return nil, nil, fmt.Errorf("recall: invalid until bound %q", args.Until)
 		}
+		if strings.TrimSpace(args.Stratum) != "" {
+			if _, sErr := memindex.NormalizeStratum(args.Stratum); sErr != nil {
+				return nil, nil, fmt.Errorf("recall: invalid stratum %q (want all|primary|verified|agent)", args.Stratum)
+			}
+		}
 		rOpts := service.RecallOptions{
 			ClientID:             effClient,
 			Space:                sp,
 			Domain:               strings.TrimSpace(args.Domain),
+			Stratum:              strings.TrimSpace(args.Stratum),
+			Mode:                 strings.TrimSpace(args.Mode),
+			Cursor:               strings.TrimSpace(args.Cursor),
+			Partition:            strings.TrimSpace(args.Partition),
+			PageBytes:            args.PageBytes,
+			IncludeAnnotations:   args.IncludeAnnotations,
 			Query:                args.Query,
 			CWD:                  args.CWD,
 			Branch:               args.Branch,
@@ -223,19 +240,26 @@ func registerRememberAndRecallMCPTools(srv *mcp.Server, app *service.App, client
 			}
 			return jsonToolResult(map[string]any{"count": len(cards), "ruledOut": cards})
 		}
+		if strings.EqualFold(strings.TrimSpace(args.Mode), "exhaustive") || strings.TrimSpace(args.Cursor) != "" || strings.TrimSpace(args.Partition) != "" {
+			exRes, exErr := app.RecallExhaustive(ctx, rOpts)
+			if exErr != nil {
+				return nil, nil, wrapMCPErrorHint("recall", "exhaustive", exErr)
+			}
+			return jsonToolResult(exRes)
+		}
 		if args.Explain {
 			det, dErr := app.RecallDetailed(ctx, rOpts)
 			if dErr != nil {
 				return nil, nil, wrapMCPErrorHint("recall", "explain", dErr)
 			}
-			notes := app.EnrichRecallItems(ctx, det.Notes)
+			notes := app.EnrichRecallItemsWithOptions(ctx, det.Notes, args.IncludeAnnotations)
 			return jsonToolResult(map[string]any{"count": len(notes), "notes": notes, "explanations": det.Explanations, "suppressed": det.Suppressed})
 		}
 		items, err := app.Recall(ctx, rOpts)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("recall", "", err)
 		}
-		notes := app.EnrichRecallItems(ctx, items)
+		notes := app.EnrichRecallItemsWithOptions(ctx, items, args.IncludeAnnotations)
 		return jsonToolResult(map[string]any{"count": len(notes), "notes": notes})
 	})
 }
@@ -251,9 +275,10 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 		Citations []groundedCitation `json:"citations"`
 	}
 	type groundedArgs struct {
-		Claims               []groundedClaim `json:"claims"`
-		AllowUnanchoredDraft *bool           `json:"allowUnanchoredDraft,omitempty"`
-		AutoAnchor           bool            `json:"autoAnchor,omitempty"`
+		Claims               []groundedClaim         `json:"claims"`
+		AllowUnanchoredDraft *bool                   `json:"allowUnanchoredDraft,omitempty"`
+		AutoAnchor           bool                    `json:"autoAnchor,omitempty"`
+		SweepScope           *service.SweepScopeInput `json:"sweepScope,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "groundedAnswer",
@@ -293,9 +318,19 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 					},
 				},
 				"allowUnanchoredDraft": map[string]any{"type": "boolean", "description": "Allow citing unanchored local notes before background anchoring finishes (default: true; set false for strict anchored-only §5 grounding)"},
+				"sweepScope": map[string]any{
+					"type":        "object",
+					"description": "Optional completeness gate requiring 100% exhaustive sweep of space/stratum before minting proof",
+					"properties": map[string]any{
+						"space":     map[string]any{"type": "string"},
+						"domain":    map[string]any{"type": "string"},
+						"stratum":   map[string]any{"type": "string", "enum": []string{"primary", "verified", "agent", "all"}},
+						"setDigest": map[string]any{"type": "string"},
+					},
+				},
 			},
 		},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args groundedArgs) (*mcp.CallToolResult, any, error) {
 		allowDraft := !args.AutoAnchor
 		if args.AllowUnanchoredDraft != nil {
 			allowDraft = *args.AllowUnanchoredDraft
@@ -317,18 +352,29 @@ func registerGroundedAndVerifyMCPTools(srv *mcp.Server, app *service.App, client
 				Quotes: quotes,
 			})
 		}
-		res, err := app.Engine.GroundedAnswer(ctx, memengine.GroundedAnswerInput{
+		effClient := effectiveMCPClientID(mcpReq, clientID)
+		out, err := app.GroundedAnswerWithSweep(ctx, service.GroundedAnswerWithSweepRequest{
+			ClientID:             effClient,
+			Principal:            guard.Principal{Type: "Agent", ID: "mcp:" + effClient, Level: memengine.DefaultPrivateNoteLevel},
 			Claims:               claims,
-			Principal:            guard.Principal{Type: "Agent", ID: "mcp:" + clientID, Level: memengine.DefaultPrivateNoteLevel},
 			AllowUnanchoredDraft: allowDraft,
 			AutoAnchor:           args.AutoAnchor,
+			SweepScope:           args.SweepScope,
 		})
 		if err != nil {
-			return nil, nil, wrapMCPErrorHint("groundedAnswer", "", err)
+			sub := ""
+			if args.SweepScope != nil {
+				sub = "sweepScope"
+			}
+			return nil, nil, wrapMCPErrorHint("groundedAnswer", sub, err)
 		}
-		return jsonToolResult(res)
+		return jsonToolResult(out)
 	})
 
+	registerVerifyMCPTool(srv, app)
+}
+
+func registerVerifyMCPTool(srv *mcp.Server, app *service.App) {
 	type verifyArgs struct {
 		Token string `json:"token,omitempty"`
 	}
@@ -407,6 +453,12 @@ type brainActionArgs struct {
 	Force                bool              `json:"force,omitempty"`
 	Unseal               bool              `json:"unseal,omitempty"`
 	AutoAnchor           bool              `json:"autoAnchor,omitempty"`
+	Deliver              bool              `json:"deliver,omitempty"`
+	Inbox                bool              `json:"inbox,omitempty"`
+	HubURL               string            `json:"hubUrl,omitempty"`
+	OfferID              string            `json:"offerId,omitempty"`
+	PriceSats            uint64            `json:"priceSats,omitempty"`
+	ProductKind          string            `json:"productKind,omitempty"`
 }
 
 func (a brainActionArgs) effectiveSpace() string {
@@ -425,7 +477,7 @@ func registerSpacesMCPTool(srv *mcp.Server, app *service.App, clientID string) {
 			IdempotentHint:  false,
 			OpenWorldHint:   new(false),
 		},
-		InputSchema: compactSpacesToolSchema(),
+		InputSchema: uisurface.CompactSpacesToolSchema(),
 	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
 		effClient := effectiveMCPClientID(mcpReq, clientID)
 		act := strings.ToLower(strings.TrimSpace(args.Action))
@@ -634,68 +686,12 @@ func execSpaceMergeAction(ctx context.Context, app *service.App, clientID, sp st
 	return mRes, mErr
 }
 
-func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, clientID string) {
-	type ilangArgs struct {
-		Action     string             `json:"action"`
-		Text       string             `json:"text,omitempty"`
-		Query      string             `json:"query,omitempty"`
-		Strict     bool               `json:"strict,omitempty"`
-		Limit      int                `json:"limit,omitempty"`
-		Space      string             `json:"space,omitempty"`
-		Branch     string             `json:"branch,omitempty"`
-		AutoAnchor bool               `json:"autoAnchor,omitempty"`
-		Vector     map[string]float64 `json:"vector,omitempty"`
-	}
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "ilang",
-		Title:       "iLang Offline Tools",
-		Description: "Offline iLang v5.0 validator, lookup, and deterministic f_v5 evaluator.",
-		Annotations: &mcp.ToolAnnotations{
-			ReadOnlyHint:    false,
-			DestructiveHint: new(false),
-			IdempotentHint:  true,
-			OpenWorldHint:   new(false),
-		},
-		InputSchema: compactILangToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
-		act := strings.ToLower(strings.TrimSpace(args.Action))
-		var (
-			out any
-			err error
-		)
-		switch act {
-		case "manifest":
-			out, err = ilang.VerifyCanonIntegrity()
-		case "runtime":
-			out, err = ilang.Runtime()
-		case "full":
-			out, err = ilang.FullSection(args.Query)
-		case "validate":
-			out, err = ilang.Validate(args.Text, args.Strict)
-		case "lookup":
-			hits, lErr := ilang.LookupTerm(args.Query, args.Limit)
-			out, err = map[string]any{"count": len(hits), "entries": hits}, lErr
-		case "soul":
-			out, err = ilang.Soul()
-		case "source_book":
-			out, err = ilang.SourceBook()
-		case "fv5":
-			out = ilang.EvalFV5Traced(args.Vector)
-		case "confirm_exclude":
-			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
-		default:
-			return nil, nil, fmt.Errorf("ilang: unsupported action %q", args.Action)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		return jsonToolResult(out)
-	})
-}
-
 func firstNonEmptyMCP(vals ...string) string {
 	return sysutil.FirstNonEmpty(vals...)
 }
+
+func compactHygieneToolSchema() map[string]any { return uisurface.CompactHygieneToolSchema() }
+func compactHandoffToolSchema() map[string]any { return uisurface.CompactHandoffToolSchema() }
 
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
 	b, err := json.Marshal(v)

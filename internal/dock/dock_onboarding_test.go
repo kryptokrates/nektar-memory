@@ -64,10 +64,13 @@ func TestDockAntigravityAndOpenAISDKIdempotentAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing Antigravity SKILL.md: %v", err)
 	}
-	for _, verb := range []string{"remember", "recall", "groundedAnswer", "verify", "memory"} {
+	for _, verb := range []string{"recall", "remember", "spaces", "hygiene", "handoff", "rules", "check", "verify", "memory"} {
 		if !strings.Contains(string(skillRaw), verb) {
 			t.Fatalf("embedded SKILL.md missing %q", verb)
 		}
+	}
+	if strings.Contains(string(skillRaw), "--legacy-tools") {
+		t.Fatalf("embedded SKILL.md must not reference retired --legacy-tools flag")
 	}
 
 	openaiEnvRaw, err := os.ReadFile(filepath.Join(home, ".nektar", "openai.env"))

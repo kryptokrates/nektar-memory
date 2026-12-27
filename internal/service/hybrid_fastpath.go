@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
+	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
 
@@ -65,10 +68,39 @@ func (a *App) tryOpenFastPathHit(
 	if !checkFragmentDomainAndTime(rec, opts, sup) {
 		return memengine.RecalledFragment{}, false
 	}
+	if !a.matchesRequestedStratum(ctx, rec, opts.Stratum) {
+		return memengine.RecalledFragment{}, false
+	}
 	plain, opened := a.Engine.OpenFragmentPlaintext(ctx, rec, memengine.OpenPlaintextOpts{Principal: principal})
 	if !opened {
 		return memengine.RecalledFragment{}, false
 	}
+	var refines []core.RefinementEdge
+	if len(rec.Provenance) > 0 {
+		if prov, pErr := core.ParseProvenance(rec.Provenance); pErr == nil {
+			refines = prov.Refines
+		}
+	}
+	crossProv := memrepo.BuildCrossUserProvenance(rec, refines, func(shard string, seq int64, hdp string) (store.FragmentRecord, bool) {
+		if a.DB == nil || shard == "" {
+			return store.FragmentRecord{}, false
+		}
+		if seq > 0 {
+			if pf, gErr := a.DB.GetFragment(shard, seq); gErr == nil && !pf.Forgotten {
+				return pf, true
+			}
+		}
+		if len(hdp) == 64 {
+			if all, lErr := a.DB.ListFragments(shard); lErr == nil {
+				for _, pf := range all {
+					if !pf.Forgotten && strings.EqualFold(pf.HDP, hdp) {
+						return pf, true
+					}
+				}
+			}
+		}
+		return store.FragmentRecord{}, false
+	})
 	return memengine.RecalledFragment{
 		Shard:        rec.Shard,
 		Seq:          rec.Seq,
@@ -81,7 +113,10 @@ func (a *App) tryOpenFastPathHit(
 		Class:        rec.Class,
 		Public:       rec.Public,
 		LatticeEpoch: rec.LatticeEpoch,
+		Refines:      refines,
 		AnchorTxID:   rec.AnchorTxID,
+		Tainted:      rec.Tainted,
+		Provenance:   crossProv,
 		MatchMode:    "fts5",
 		CreatedAt:    rec.CreatedAt,
 	}, true

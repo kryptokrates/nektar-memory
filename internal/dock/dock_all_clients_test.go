@@ -17,7 +17,7 @@ import (
 func TestDockAll19ClientsSchemaIdempotencyAndUninstall(t *testing.T) {
 	home := t.TempDir()
 	allIDs := []string{
-		"claude", "claude-desktop", "cursor", "vscode", "windsurf",
+		"claude", "claude-desktop", "devin", "cursor", "vscode", "windsurf",
 		"zed", "cline", "roo-code", "opencode", "gemini", "antigravity",
 		"copilot", "continue", "codex", "hermes", "openclaw", "goose",
 		"openbot", "openai", "open-webui", "postman",
@@ -110,7 +110,7 @@ func TestDockAll19ClientsSchemaIdempotencyAndUninstall(t *testing.T) {
 
 func validateJSONClients(t *testing.T, resMap map[string]ApplyResult, exe string) {
 	t.Helper()
-	stdMCP := []string{"claude", "claude-desktop", "cursor", "windsurf", "cline", "roo-code", "gemini", "antigravity", "copilot"}
+	stdMCP := []string{"claude", "claude-desktop", "devin", "cursor", "windsurf", "cline", "roo-code", "gemini", "antigravity", "copilot"}
 	for _, id := range stdMCP {
 		raw, err := os.ReadFile(resMap[id].Files[0])
 		if err != nil {

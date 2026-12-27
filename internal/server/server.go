@@ -30,12 +30,40 @@ import (
 // Server serves the headless universal REST API, Streamable HTTP MCP (`/mcp`), and SSE live feed (`/events`)
 // for nektar-memory.
 type Server struct {
-	App        *service.App
-	Version    string
-	AuthToken  string
-	mux        *http.ServeMux
-	uiSessions sync.Map
-	mcpServers sync.Map
+	App            *service.App
+	Version        string
+	AuthToken      string
+	mux            *http.ServeMux
+	etagHandler    http.Handler
+	uiSessions     sync.Map
+	mcpServers     sync.Map
+	lastClientEvt  sync.Map
+}
+
+func (s *Server) publishEvent(topic, kind string, payload any) {
+	if s == nil || s.App == nil || s.App.Bus == nil {
+		return
+	}
+	s.App.Bus.Publish(topic, kind, payload)
+}
+
+func (s *Server) publishClientActivity(topic, kind, client string, extra map[string]any) {
+	if s == nil || s.App == nil || s.App.Bus == nil {
+		return
+	}
+	key := topic + "|" + strings.ToLower(strings.TrimSpace(client))
+	now := time.Now().UnixMilli()
+	if prev, ok := s.lastClientEvt.Load(key); ok {
+		if prevMs, ok2 := prev.(int64); ok2 && now-prevMs < 1000 {
+			return
+		}
+	}
+	s.lastClientEvt.Store(key, now)
+	payload := map[string]any{"client": client, "atUnix": now / 1000}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	s.App.Bus.Publish(topic, kind, payload)
 }
 
 // New constructs the hardened headless HTTP/MCP server backed by app.
@@ -53,6 +81,7 @@ func New(app *service.App, version string) *Server {
 		mux:       http.NewServeMux(),
 	}
 	s.registerRoutes()
+	s.etagHandler = sysutil.WithHeldAnswersETag(s.mux)
 	return s
 }
 
@@ -137,6 +166,7 @@ func (s *Server) registerSpaceAndCoreRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /v1/spaces", s.handleListSpaces)
+	s.mux.HandleFunc("POST /v1/spaces", s.handleCreateSpace)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/notes", s.handleListSpaceNotes)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/commits", s.handleSpaceLog)
 	s.mux.HandleFunc("GET /v1/spaces/{space}/branches", s.handleSpaceBranches)
@@ -158,6 +188,7 @@ func (s *Server) registerSpaceAndCoreRoutes() {
 	s.mux.HandleFunc("POST /v1/import", s.handleImport)
 	s.mux.HandleFunc("POST /v1/ingest", s.handleIngest)
 
+	s.mux.HandleFunc("POST /v1/hooks/event", s.handleHookEvent)
 	s.mux.HandleFunc("POST /v1/hooks/trace", s.handleHookAppendTrace)
 	s.mux.HandleFunc("POST /v1/hooks/autocapture", s.handleHookAutoCapture)
 	s.mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
@@ -168,6 +199,7 @@ func (s *Server) registerSpaceAndCoreRoutes() {
 	s.mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleDeleteSession)
 
 	s.mux.HandleFunc("GET /v1/traces", s.handleListTraces)
+	s.mux.HandleFunc("POST /v1/traces/compact", s.handleTraceCompact)
 	s.mux.HandleFunc("GET /v1/access-log", s.handleAccessLog)
 	s.mux.HandleFunc("GET /v1/dock/clients", s.handleDockClients)
 	s.mux.HandleFunc("POST /v1/dock/apply", s.handleDockApply)
@@ -261,6 +293,7 @@ func (s *Server) handleSetDockGrant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("dock", "grant_updated", map[string]any{"client": req.ClientID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grant": g, "grants": s.App.ListClientSpaceGrants()})
 }
 
@@ -355,6 +388,7 @@ func (s *Server) handleSetSpaceState(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("spaces", "state_updated", map[string]any{"space": space, "state": body.State})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "space": space, "state": body.State})
 }
 
@@ -402,19 +436,23 @@ func (s *Server) handleExportMarkdown(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGround(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Claims               []receipt.Claim `json:"claims"`
-		AllowUnanchoredDraft bool            `json:"allowUnanchoredDraft"`
-		AutoAnchor           bool            `json:"autoAnchor"`
+		Claims               []receipt.Claim          `json:"claims"`
+		AllowUnanchoredDraft bool                     `json:"allowUnanchoredDraft"`
+		AutoAnchor           bool                     `json:"autoAnchor"`
+		SweepScope           *service.SweepScopeInput `json:"sweepScope,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.App.Engine.GroundedAnswer(r.Context(), memengine.GroundedAnswerInput{
-		Claims:               in.Claims,
+	clientID := firstNonEmptyMCP(strings.TrimSpace(r.Header.Get("X-Nektar-Client")), "http")
+	res, err := s.App.GroundedAnswerWithSweep(r.Context(), service.GroundedAnswerWithSweepRequest{
+		ClientID:             clientID,
 		Principal:            guard.Principal{Type: "Agent", ID: "http", Level: memengine.DefaultPrivateNoteLevel},
+		Claims:               in.Claims,
 		AllowUnanchoredDraft: in.AllowUnanchoredDraft,
 		AutoAnchor:           in.AutoAnchor,
+		SweepScope:           in.SweepScope,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -441,28 +479,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
-// handleIngest is implemented in ux_http.go.
-
-func (s *Server) handleListTraces(w http.ResponseWriter, r *http.Request) {
-	space := strings.TrimSpace(r.URL.Query().Get("space"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 50
-	}
-	var traces []memengine.TraceView
-	if space != "" {
-		traces, _ = s.App.Engine.ListSpaceTraceViews(r.Context(), space, false, limit, memengine.OwnerPrincipal())
-	} else {
-		spaces, _ := s.App.Engine.ListUserShards()
-		for _, sh := range spaces {
-			tv, err := s.App.Engine.ListSpaceTraceViews(r.Context(), sh, false, 20, memengine.OwnerPrincipal())
-			if err == nil {
-				traces = append(traces, tv...)
-			}
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"traces": traces})
-}
+// handleIngest is implemented in ux_http.go; handleListTraces and handleTraceCompact live in sessions_graph_http.go.
 
 func (s *Server) handleAccessLog(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -511,10 +528,12 @@ func (s *Server) handleDockApply(w http.ResponseWriter, r *http.Request) {
 	opts := dock.Options{Home: home, ExePath: exe, Dry: in.DryRun, Uninstall: in.Uninstall}
 	if strings.TrimSpace(in.ProjectDir) != "" {
 		res := dock.ApplyProjectMemory(in.ProjectDir, opts)
+		s.publishEvent("dock", "applied", map[string]any{"projectDir": in.ProjectDir})
 		writeJSON(w, http.StatusOK, map[string]any{"results": []dock.ApplyResult{res}})
 		return
 	}
 	results := dock.Apply(opts, in.Clients)
+	s.publishEvent("dock", "applied", map[string]any{"clients": in.Clients})
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 

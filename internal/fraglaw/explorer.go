@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 
@@ -28,6 +29,9 @@ type FragmentExploreNode struct {
 	Domain         string `json:"domain"`
 	Epoch          uint64 `json:"epoch"`
 	Class          string `json:"class,omitempty"`
+	Stratum        string `json:"stratum,omitempty"`
+	EpistemicBasis string `json:"epistemicBasis,omitempty"`
+	IsHumanTruth   bool   `json:"isHumanTruth,omitempty"`
 	Path           string `json:"path,omitempty"`
 	CommitHash     string `json:"commitHash,omitempty"`
 	TransitionHash string `json:"transitionHash,omitempty"`
@@ -122,12 +126,32 @@ func buildExploreNode(env Env, sp string, seq int64, includeFullText bool) Fragm
 	node.BatchN = rec.BatchN
 	node.AnchorTxID = rec.AnchorTxID
 	var writers map[int64]string
+	var storedBasis string
 	if env.Index != nil {
 		writers = env.Index.NoteWriters(context.Background(), sp)
+		storedBasis, _, _ = env.Index.GetNoteEpistemicBasis(context.Background(), sp, seq)
 	}
 	author := fragstore.ResolveFragmentAuthor(rec, writers)
+	isAuth := fragstore.IsAuthorityFragment(context.Background(), env.DB, sp, seq)
+	var mod *core.Modality
+	if len(rec.Provenance) > 0 {
+		if prov, pErr := core.ParseProvenance(rec.Provenance); pErr == nil {
+			mod = prov.Modality
+		}
+	}
+	st, basis := epistemic.Resolve(epistemic.Input{
+		Modality:    mod,
+		StoredBasis: storedBasis,
+		Author:      author,
+		NoteClass:   rec.Class,
+		IsAuthority: isAuth,
+		Tainted:     rec.Tainted,
+	})
 	node.Author = author
 	node.AuthorLabel = fragstore.FormatAuthorLabel(author)
+	node.Stratum = st
+	node.EpistemicBasis = basis
+	node.IsHumanTruth = st == epistemic.StratumPrimary
 	ver := 1
 	if list, lErr := env.DB.ListFragments(sp); lErr == nil {
 		if d := fragstore.ResolveSpaceVersionDepths(list, sp)[seq]; d > ver {

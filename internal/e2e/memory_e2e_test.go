@@ -174,7 +174,7 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 		t.Fatalf("VerifyMarkdownFile failed: ver=%+v err=%v", mdVer, err)
 	}
 
-	// 5. Anchor & export standard JSON shard bundle, then verify offline via memrepo.VerifyCapsuleStream!
+	// 5. Anchor & export standard JSON shard bundle, then verify offline via memrepo.VerifyMemoryPacketStream!
 	if _, err := app.Engine.AnchorShard(ctx, "project/treasury"); err != nil {
 		t.Fatalf("AnchorShard: %v", err)
 	}
@@ -185,9 +185,9 @@ All EUR treasury transfers cap at 5000 EUR per settlement window.
 	if bytes.Contains(bundleBytes, []byte("DE89-SECRET-VAULT-42")) {
 		t.Fatal("PRIVACY LEAK: Locked secret leaked into shareable JSON bundle")
 	}
-	_, arcVer, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	_, arcVer, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(bundleBytes), memrepo.PacketVerifyOpts{MemoryMode: true})
 	if err != nil || arcVer == nil || !arcVer.OK {
-		t.Fatalf("offline memrepo.VerifyCapsuleStream failed: rep=%+v err=%v", arcVer, err)
+		t.Fatalf("offline memrepo.VerifyMemoryPacketStream failed: rep=%+v err=%v", arcVer, err)
 	}
 
 	// 6. Sync structured YAML frontmatter facts to nektar Rules!

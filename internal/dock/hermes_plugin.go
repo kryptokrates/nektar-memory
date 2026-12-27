@@ -2,408 +2,111 @@ package dock
 
 import (
 	"bytes"
-	"context"
-	"flag"
-	"fmt"
+	"encoding/json"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
-const hermesMemoryPluginYAML = `name: nektar-memory
-version: 0.1.0
-kind: standalone
-manifest_version: 2
-description: "Automatic Nektar Memory prefetcher for Hermes Agent (fail-open, local-only)."
-author: kryptokrates
-license: MIT
-homepage: https://nektar.run
-requires_hermes: ">=0.23.0"
-tags: [memory, recall, proof-card]
-provides_hooks:
-  - pre_llm_call
-  - transform_llm_output
-`
-
-func renderHermesMemoryPluginPy(liveURL string) string {
-	base := strings.TrimRight(strings.TrimSpace(liveURL), "/")
-	if base == "" {
-		base = "http://127.0.0.1:18422"
-	}
-	return fmt.Sprintf(`"""Nektar Memory automatic prefetcher plugin for Hermes Agent.
-
-Fail-open pre_llm_call hook: queries the local nektar-memory daemon (%s)
-for verified Layer-3 Library notes relevant to the user's message and appends them
-as context so Hermes recalls saved research and fixes automatically without needing
-an explicit "check my memory" prompt.
-"""
-
-from __future__ import annotations
-
-import json
-import logging
-import os
-import re
-import threading
-import urllib.parse
-import urllib.request
-from pathlib import Path
-from typing import Any, Optional
-
-log = logging.getLogger("nektar-memory-hermes")
-
-DEFAULT_BASE_URL = %q
-REQUEST_TIMEOUT_SEC = 0.5
-MAX_TOTAL_CHARS = 3200
-MAX_NOTE_CHARS = 1400
-
-_RECALL_LOCK = threading.Lock()
-_LAST_RECALL: dict[str, list[dict[str, str]]] = {}
-_RE_STRAY_CITE = re.compile(r"\s*(?:\*\*)?\[N\d+(?:\s*·\s*Nektar)?\](?:\*\*)?")
-
-
-def _is_loopback_url(raw: str) -> bool:
-    try:
-        parsed = urllib.parse.urlparse(raw)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = (parsed.hostname or "").strip().lower()
-        return host in ("127.0.0.1", "localhost", "::1")
-    except Exception:
-        return False
-
-
-def _resolve_base_url() -> str:
-    cand = (os.environ.get("NEKTAR_MEMORY_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
-    if not _is_loopback_url(cand):
-        return ""
-    return cand
-
-
-def _resolve_token(base_url: str) -> str:
-    for key in ("NEKTAR_MEMORY_TOKEN", "NEKTAR_HTTP_TOKEN"):
-        val = (os.environ.get(key) or "").strip()
-        if val:
-            return val
-    try:
-        port = urllib.parse.urlparse(base_url).port
-    except Exception:
-        port = None
-    net = "test" if port in (18432, 18430) else "main"
-    p = Path.home() / ".nektar-memory" / net / "http-token"
-    try:
-        if p.is_file():
-            return p.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-    return ""
-
-
-def _detect_project_space(cwd: str) -> str:
-    if not cwd:
-        return ""
-    try:
-        cur = Path(cwd).resolve()
-    except OSError:
-        return ""
-    for candidate in (cur, *cur.parents):
-        if (candidate / ".git").exists():
-            slug = re.sub(r"[^a-z0-9._-]+", "-", candidate.name.strip().lower()).strip("-")
-            return f"project/{slug}" if slug else ""
-    return ""
-
-
-def _should_keep_note(note: dict[str, Any], active_project_space: str) -> bool:
-    space = str(note.get("shard") or note.get("space") or "personal")
-    if space.startswith("proof-") or str(note.get("class") or "") == "proof_card":
-        return False
-    # Never pollute coding prompts with automated work_proof session logs from OTHER repositories.
-    if space.startswith("project/") and active_project_space and space != active_project_space:
-        if str(note.get("class") or "") == "work_proof":
-            return False
-    return True
-
-
-def _recall_local(query: str, limit: int = 4) -> list[dict[str, Any]]:
-    base_url = _resolve_base_url()
-    if not base_url:
-        return []
-    try:
-        cwd = os.getcwd()
-    except OSError:
-        cwd = ""
-    active_project = _detect_project_space(cwd)
-    url = base_url + "/v1/recall"
-    payload: dict[str, Any] = {
-        "query": query,
-        "limit": max(limit * 2, 6),
-        "clientId": "hermes",
-        "excludeStale": True,
-        "annotateDrift": True,
-    }
-    if cwd:
-        payload["cwd"] = cwd
-    body = json.dumps(payload).encode("utf-8")
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    tok = _resolve_token(base_url)
-    if tok:
-        headers["Authorization"] = f"Bearer {tok}"
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
-        if resp.status != 200:
-            return []
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    notes = data.get("notes")
-    if not isinstance(notes, list):
-        return []
-    filtered = [n for n in notes if isinstance(n, dict) and _should_keep_note(n, active_project)]
-    return filtered[:limit]
-
-
-def _extract_title(text: str, path: str) -> str:
-    for line in text.splitlines():
-        s = line.strip()
-        if s.startswith("#"):
-            t = s.lstrip("#").strip()
-            if t:
-                return t[:90]
-    if path:
-        stem = Path(path).stem.replace("-", " ").replace("_", " ").strip()
-        if stem:
-            return stem[:90]
-    return ""
-
-
-def _collect_refs(notes: list[dict[str, Any]]) -> list[dict[str, str]]:
-    seen: set[str] = set()
-    refs: list[dict[str, str]] = []
-    for note in notes:
-        if not isinstance(note, dict):
-            continue
-        space = str(note.get("shard") or note.get("space") or "personal")
-        if space.startswith("proof-"):
-            continue
-        seq = str(note.get("seq") or "").strip()
-        hdp = str(note.get("hdp") or "").strip()[:12]
-        domain = str(note.get("domain") or "").strip()
-        epoch = str(note.get("epoch") or note.get("latticeEpoch") or "").strip()
-        raw_path = str(note.get("path") or "").strip()
-        commit = str(note.get("commitHash") or "").strip()[:12]
-        raw_text = str(note.get("text") or note.get("snippet") or "")
-        title = _extract_title(raw_text, raw_path.split("#", 1)[0] if raw_path else "")
-        dedup_key = f"{space}#{seq}" if seq else ""
-        if not dedup_key or dedup_key in seen:
-            continue
-        seen.add(dedup_key)
-        refs.append({
-            "space": space,
-            "seq": seq,
-            "hdp": hdp,
-            "domain": domain,
-            "epoch": epoch,
-            "path": raw_path,
-            "commit": commit,
-            "title": title,
-        })
-    return refs
-
-
-def _format_context(notes: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]]]:
-    refs = _collect_refs(notes)
-    if not refs:
-        return "", []
-
-    lines = [
-        "[Nektar Memory — verified local notes; recorded != objective truth. "
-        "BLOCKQUOTE MEMORY RULE: Put ALL facts, explanations, and saved sources/URLs taken from the "
-        "Nektar notes below inside a clean Markdown blockquote (prefix every line with '> '), starting "
-        "with a short header line like '> **From your Nektar Memory:**'. Keep any extra general "
-        "model knowledge OUTSIDE the blockquote as normal text so the user sees at a glance what came "
-        "from Nektar. Do NOT add inline [N1] tags and do NOT fabricate commit hashes — the plugin "
-        "appends the verified Nektar proof line automatically:]"
-    ]
-    total = len(lines[0])
-    added = 0
-    for note in notes:
-        if not isinstance(note, dict):
-            continue
-        space = str(note.get("shard") or note.get("space") or "personal")
-        if space.startswith("proof-"):
-            continue
-        seq = str(note.get("seq") or "").strip()
-        raw_path = str(note.get("path") or "").strip()
-        raw = str(note.get("text") or note.get("snippet") or "").strip()
-        if not raw:
-            continue
-        compact = raw.strip()
-        if len(compact) > MAX_NOTE_CHARS:
-            compact = compact[:MAX_NOTE_CHARS].rstrip() + "…"
-        ref_str = f"{space}#{seq}" if seq else space
-        if raw_path:
-            ref_str = f"{ref_str} ({raw_path})"
-        entry = f"- {ref_str}:\n{compact}"
-        if total + len(entry) + 1 > MAX_TOTAL_CHARS and added > 0:
-            break
-        lines.append(entry)
-        total += len(entry) + 1
-        added += 1
-    if added == 0:
-        return "", []
-    return "\n\n".join(lines), refs
-
-
-def on_pre_llm_call(**kwargs: Any) -> Optional[dict[str, Any]]:
-    """Fail-open Nektar Memory prefetcher (appends verified local notes for blockquote rendering)."""
-    sid = str(kwargs.get("session_id") or "_default")
-    with _RECALL_LOCK:
-        _LAST_RECALL.pop(sid, None)
-    try:
-        msg = str(kwargs.get("user_message") or "").strip()
-        if len(msg) < 4:
-            return None
-        notes = _recall_local(msg, limit=4)
-        if not notes:
-            return None
-        ctx_block, refs = _format_context(notes)
-        if ctx_block and refs:
-            with _RECALL_LOCK:
-                _LAST_RECALL[sid] = refs
-            return {"context": ctx_block}
-        return None
-    except Exception as exc:  # noqa: BLE001 — memory prefetch is strictly fail-open
-        log.debug("nektar-memory prefetch skipped: %%s", exc)
-        return None
-
-
-def on_transform_llm_output(**kwargs: Any) -> Optional[str]:
-    """Strips stray inline tags and appends one deterministic Nektar-Beleg blockquote line."""
-    raw_text = kwargs.get("response_text")
-    if not isinstance(raw_text, str) or not raw_text.strip():
-        return None
-    sid = str(kwargs.get("session_id") or "_default")
-    with _RECALL_LOCK:
-        refs = _LAST_RECALL.pop(sid, None)
-    if not refs:
-        return None
-
-    cleaned = _RE_STRAY_CITE.sub("", raw_text).rstrip()
-    if "*Nektar Proof:*" in cleaned or "*Nektar-Beleg:*" in cleaned:
-        return cleaned
-    has_blockquote = any(ln.lstrip().startswith(">") for ln in cleaned.splitlines())
-    if not has_blockquote:
-        return cleaned if cleaned != raw_text.rstrip() else None
-
-    bt = chr(96)
-    items: list[str] = []
-    for ref in refs[:3]:
-        title = ref.get("title") or ""
-        label = f"{bt}{ref['space']}#{ref['seq']}{bt}" if ref.get("seq") else f"{bt}{ref['space']}{bt}"
-        details: list[str] = []
-        if ref.get("path"):
-            details.append(f"{bt}{ref['path']}{bt}")
-        if ref.get("hdp"):
-            details.append(f"hdp:{bt}{ref['hdp']}{bt}")
-        if ref.get("domain"):
-            details.append(ref["domain"])
-        if ref.get("epoch"):
-            details.append(f"E{ref['epoch']}")
-        if ref.get("commit"):
-            details.append(f"Commit {bt}{ref['commit']}{bt}")
-        suffix = f" ({' · '.join(details)})" if details else ""
-        if title:
-            items.append(f"**{title}** · {label}{suffix}")
-        else:
-            items.append(f"{label}{suffix}")
-
-    proof_line = "> *Nektar Proof:* " + " | ".join(items)
-    last_line = cleaned.splitlines()[-1].lstrip() if cleaned.splitlines() else ""
-    if last_line.startswith(">"):
-        return cleaned + "\n>\n" + proof_line
-    return cleaned + "\n\n" + proof_line
-
-
-def register(ctx: Any) -> None:
-    """Hermes Agent standalone plugin entrypoint (automatic pre_llm_call prefetch + provenance stamp)."""
-    ctx.register_hook("pre_llm_call", on_pre_llm_call)
-    ctx.register_hook("transform_llm_output", on_transform_llm_output)
-    log.info("nektar-memory-hermes v0.1.0 registered pre_llm_call + transform_llm_output provenance stamp")
-`, base, base)
+type hermesHookEventSpec struct {
+	event   string
+	timeout int
 }
 
-func installHermesMemoryPlugin(hermesDir, liveURL string, dry, uninstall bool) (bool, []string, error) {
-	pluginDir := filepath.Join(hermesDir, "plugins", "nektar-memory")
-	yamlPath := filepath.Join(pluginDir, "plugin.yaml")
-	pyPath := filepath.Join(pluginDir, "__init__.py")
-	if uninstall {
-		if !dirExists(pluginDir) {
-			return false, nil, nil
-		}
-		if !dry {
-			if err := os.RemoveAll(pluginDir); err != nil {
-				return false, nil, err
-			}
-		}
-		return true, []string{pluginDir}, nil
+var (
+	hermesUnifiedHookEvents = []hermesHookEventSpec{
+		{event: "pre_tool_call", timeout: 20},
+		{event: "pre_llm_call", timeout: 5},
+		{event: "post_tool_call", timeout: 10},
+		{event: "on_session_end", timeout: 10},
 	}
+	hermesMemoryOnlyHookEvents = []hermesHookEventSpec{
+		{event: "pre_llm_call", timeout: 5},
+		{event: "post_tool_call", timeout: 10},
+		{event: "on_session_end", timeout: 10},
+	}
+)
 
-	wantYAML := []byte(hermesMemoryPluginYAML)
-	wantPy := []byte(renderHermesMemoryPluginPy(liveURL))
-	changed := false
-
-	if cur, err := os.ReadFile(yamlPath); err != nil || !bytes.Equal(cur, wantYAML) {
-		changed = true
-		if !dry {
-			if err := writeFileAtomic(yamlPath, wantYAML, 0o600); err != nil {
-				return false, nil, err
-			}
+// resolveHermesShellHookCommand resolves the absolute forward-slash executable path and native
+// Hermes shell-hook command string so `hermes hooks doctor` verifies `os.path.isfile` cleanly.
+func resolveHermesShellHookCommand(hermesDir, mcpExe string) (absExe, hookCmd string, events []hermesHookEventSpec) {
+	exe := sanitizeHermesMemoryExecutable(hermesDir, mcpExe)
+	if !filepath.IsAbs(exe) {
+		if looked, err := exec.LookPath(exe); err == nil && strings.TrimSpace(looked) != "" && (!isUnderTempDir(looked) || isUnderTempDir(hermesDir)) {
+			exe = looked
 		}
 	}
-	if cur, err := os.ReadFile(pyPath); err != nil || !bytes.Equal(cur, wantPy) {
-		changed = true
-		if !dry {
-			if err := writeFileAtomic(pyPath, wantPy, 0o600); err != nil {
-				return false, nil, err
-			}
-		}
+	slashExe := filepath.ToSlash(strings.TrimSpace(exe))
+	if isUnifiedNektarHookExe(slashExe) {
+		return slashExe, quoteHookCommand(slashExe, "hook --client hermes"), hermesUnifiedHookEvents
 	}
-	return changed, []string{yamlPath, pyPath}, nil
+	return slashExe, quoteHookCommand(slashExe, "hook run --provider=hermes"), hermesMemoryOnlyHookEvents
 }
 
-// wireHermesPluginEnabledAST adds or removes "nektar-memory" in Hermes config.yaml's
-// plugins.enabled sequence while preserving all other enabled/disabled plugins (including "nektar").
-func wireHermesPluginEnabledAST(root *yaml.Node, enable bool) {
+func isNektarHermesHookCmd(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	if !strings.Contains(low, "nektar") {
+		return false
+	}
+	return strings.Contains(low, "hook --client") ||
+		strings.Contains(low, "hook -client") ||
+		strings.Contains(low, "hook run --provider=") ||
+		strings.Contains(low, " gate ") ||
+		strings.HasSuffix(low, " gate")
+}
+
+// cleanLegacyHermesPlugins purges retired Python Hermes plugins (`plugins/nektar`, `plugins/nektar-memory`,
+// `plugins/hermes-memory-nektar`) and obsolete `nektar.json` sidecars now that Hermes connects directly to Nektar.
+func cleanLegacyHermesPlugins(hermesDir string, dry bool) (bool, []string) {
+	var removed []string
+	for _, rel := range []string{
+		filepath.Join("plugins", "hermes-memory-nektar"),
+		filepath.Join("plugins", "nektar-memory"),
+		filepath.Join("plugins", "nektar"),
+	} {
+		dir := filepath.Join(hermesDir, rel)
+		if !dirExists(dir) {
+			continue
+		}
+		if !dry {
+			_ = os.RemoveAll(dir)
+		}
+		removed = append(removed, dir)
+	}
+	legacyJSON := filepath.Join(hermesDir, "nektar.json")
+	if fileExists(legacyJSON) {
+		if !dry {
+			_ = os.Remove(legacyJSON)
+		}
+		removed = append(removed, legacyJSON)
+	}
+	return len(removed) > 0, removed
+}
+
+// stripLegacyHermesPluginsAST removes retired "nektar" and "nektar-memory" entries from
+// `plugins.enabled` and `plugins.disabled` in Hermes config.yaml while preserving user plugins.
+func stripLegacyHermesPluginsAST(root *yaml.Node) {
 	pIdx := yamlMapFind(root, "plugins")
-	if !enable {
-		if pIdx < 0 || root.Content[pIdx].Kind != yaml.MappingNode {
-			return
-		}
-		removeYAMLSeqItem(root.Content[pIdx], "enabled", "nektar-memory")
+	if pIdx < 0 || root.Content[pIdx].Kind != yaml.MappingNode {
 		return
 	}
-	pmap := yamlEnsureSubMap(root, "plugins")
-	removeYAMLSeqItem(pmap, "disabled", "nektar-memory")
-	addYAMLSeqItem(pmap, "enabled", "nektar-memory")
-}
-
-func addYAMLSeqItem(parent *yaml.Node, key, val string) {
-	idx := yamlMapFind(parent, key)
-	var seq *yaml.Node
-	if idx >= 0 && parent.Content[idx].Kind == yaml.SequenceNode {
-		seq = parent.Content[idx]
-	} else {
-		seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		yamlMapSet(parent, key, seq)
-	}
-	for _, item := range seq.Content {
-		if strings.TrimSpace(item.Value) == val {
-			return
+	pmap := root.Content[pIdx]
+	for _, listKey := range []string{"enabled", "disabled"} {
+		removeYAMLSeqItem(pmap, listKey, "nektar-memory")
+		removeYAMLSeqItem(pmap, listKey, "nektar")
+		if idx := yamlMapFind(pmap, listKey); idx >= 0 && pmap.Content[idx].Kind == yaml.SequenceNode && len(pmap.Content[idx].Content) == 0 {
+			yamlMapDelete(pmap, listKey)
 		}
 	}
-	seq.Content = append(seq.Content, yamlStrNode(val))
+	if len(pmap.Content) == 0 {
+		yamlMapDelete(root, "plugins")
+	}
 }
 
 func removeYAMLSeqItem(parent *yaml.Node, key, val string) {
@@ -421,36 +124,221 @@ func removeYAMLSeqItem(parent *yaml.Node, key, val string) {
 	seq.Content = filtered
 }
 
-// tryRestartHermesGateway best-effort restarts a running Hermes Gateway so newly installed
-// or updated plugins under plugins/nektar-memory take effect immediately without requiring
-// the user to hunt down the background tray process.
-func tryRestartHermesGateway(hermesDir string) bool {
-	if flag.Lookup("test.v") != nil || os.Getenv("NEKTAR_ISOLATED_DAEMON") == "1" || os.Getenv("NEKTAR_NO_GATEWAY_RESTART") == "1" {
-		return false
+// wireHermesHooksAST merges or removes Nektar's native shell-hook entries under `hooks:` in Hermes config.yaml,
+// preserving any user shell hooks or reserved sections (`output_spill`, `outbound`).
+func wireHermesHooksAST(root *yaml.Node, hookCmd string, events []hermesHookEventSpec, remove bool) {
+	hIdx := yamlMapFind(root, "hooks")
+	if remove || strings.TrimSpace(hookCmd) == "" {
+		if hIdx < 0 || root.Content[hIdx].Kind != yaml.MappingNode {
+			return
+		}
+		pruneNektarHermesHooksMapAST(root.Content[hIdx])
+		if len(root.Content[hIdx].Content) == 0 {
+			yamlMapDelete(root, "hooks")
+		}
+		return
 	}
-	cleanDir := strings.ToLower(filepath.Clean(hermesDir))
-	cleanTmp := strings.ToLower(filepath.Clean(os.TempDir()))
-	if cleanTmp != "" && strings.HasPrefix(cleanDir, cleanTmp) {
-		return false
-	}
-	realHome, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(realHome) == "" {
-		return false
-	}
-	if !strings.EqualFold(filepath.Clean(hermesDir), filepath.Clean(resolveHermesDir(realHome))) {
-		return false
-	}
-	bin, err := exec.LookPath("hermes")
-	if err != nil {
-		cand := filepath.Join(hermesDir, "hermes.exe")
-		if fileExists(cand) {
-			bin = cand
+	hmap := yamlEnsureSubMap(root, "hooks")
+	pruneNektarHermesHooksMapAST(hmap)
+	for _, sp := range events {
+		seqIdx := yamlMapFind(hmap, sp.event)
+		var seq *yaml.Node
+		if seqIdx >= 0 && hmap.Content[seqIdx].Kind == yaml.SequenceNode {
+			seq = hmap.Content[seqIdx]
 		} else {
-			return false
+			seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			yamlMapSet(hmap, sp.event, seq)
+		}
+		entry := yamlKVNode(
+			"command", yamlQuotedStrNode(hookCmd),
+			"timeout", yamlIntNode(sp.timeout),
+		)
+		seq.Content = append([]*yaml.Node{entry}, seq.Content...)
+	}
+}
+
+func pruneNektarHermesHooksMapAST(hmap *yaml.Node) {
+	if hmap == nil || hmap.Kind != yaml.MappingNode {
+		return
+	}
+	var emptyKeys []string
+	for i := 0; i+1 < len(hmap.Content); i += 2 {
+		kNode := hmap.Content[i]
+		vNode := hmap.Content[i+1]
+		if kNode.Value == "output_spill" || kNode.Value == "outbound" || vNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		kept := vNode.Content[:0]
+		for _, item := range vNode.Content {
+			if item.Kind == yaml.MappingNode {
+				if cIdx := yamlMapFind(item, "command"); cIdx >= 0 && isNektarHermesHookCmd(item.Content[cIdx].Value) {
+					continue
+				}
+			}
+			kept = append(kept, item)
+		}
+		vNode.Content = kept
+		if len(vNode.Content) == 0 {
+			emptyKeys = append(emptyKeys, kNode.Value)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "gateway", "restart") //nolint:gosec // explicit local hermes binary
-	return cmd.Run() == nil
+	for _, k := range emptyKeys {
+		yamlMapDelete(hmap, k)
+	}
+}
+
+func hermesHooksConfiguredInYAML(cfgPath string) bool {
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user Hermes config.yaml
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	doc, err := parseYAMLDoc(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+	if err != nil || len(doc.Content) == 0 {
+		return false
+	}
+	root := doc.Content[0]
+	hIdx := yamlMapFind(root, "hooks")
+	if hIdx < 0 || root.Content[hIdx].Kind != yaml.MappingNode {
+		return false
+	}
+	hmap := root.Content[hIdx]
+	for i := 0; i+1 < len(hmap.Content); i += 2 {
+		vNode := hmap.Content[i+1]
+		if vNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range vNode.Content {
+			if item.Kind == yaml.MappingNode {
+				if cIdx := yamlMapFind(item, "command"); cIdx >= 0 && isNektarHermesHookCmd(item.Content[cIdx].Value) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func finishRemovedHermesAllowlist(allowPath string, raw []byte, root map[string]any, kept []any, prevCount int, dry bool) (bool, string, error) {
+	if len(kept) == prevCount {
+		return false, allowPath, nil
+	}
+	if len(kept) == 0 && len(root) <= 1 {
+		if dry {
+			return true, allowPath, nil
+		}
+		if !fileExists(allowPath) {
+			return false, allowPath, nil
+		}
+		return true, allowPath, os.Remove(allowPath)
+	}
+	root["approvals"] = kept
+	changed, wErr := writeSortedAllowlistJSON(allowPath, raw, root, dry)
+	return changed, allowPath, wErr
+}
+
+// syncHermesHooksAllowlist pre-seeds or cleans Nektar's `(event, command)` pairs in
+// `<hermesDir>/shell-hooks-allowlist.json` so Hermes CLI, TUI, Desktop, and Gateway run hooks without interactive prompts.
+func syncHermesHooksAllowlist(hermesDir, absExe, hookCmd string, events []hermesHookEventSpec, dry, remove bool) (bool, string, error) {
+	allowPath := filepath.Join(hermesDir, "shell-hooks-allowlist.json")
+	raw, err := os.ReadFile(allowPath) //nolint:gosec // user Hermes shell-hooks-allowlist.json
+	if err != nil && !os.IsNotExist(err) {
+		return false, allowPath, err
+	}
+	if remove && len(bytes.TrimSpace(raw)) == 0 {
+		return false, allowPath, nil
+	}
+	root := make(map[string]any)
+	if len(bytes.TrimSpace(raw)) > 0 {
+		_ = json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}), &root)
+	}
+	existing, _ := root["approvals"].([]any)
+	var kept []any
+	prevByEvent := make(map[string]map[string]any)
+	for _, it := range existing {
+		m, ok := it.(map[string]any)
+		if !ok {
+			kept = append(kept, it)
+			continue
+		}
+		cmd, _ := m["command"].(string)
+		ev, _ := m["event"].(string)
+		if isNektarHermesHookCmd(cmd) {
+			if cmd == hookCmd && ev != "" {
+				prevByEvent[ev] = m
+			}
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if remove {
+		return finishRemovedHermesAllowlist(allowPath, raw, root, kept, len(existing), dry)
+	}
+
+	mtime := pythonCompatibleMtimeISO(absExe)
+	nowISO := formatPythonUTCISO(time.Now().UTC())
+	for _, sp := range events {
+		approvedAt := nowISO
+		if prev, ok := prevByEvent[sp.event]; ok {
+			prevMtime, _ := prev["script_mtime_at_approval"].(string)
+			if prevApproved, okA := prev["approved_at"].(string); okA && prevApproved != "" && prevMtime == mtime {
+				approvedAt = prevApproved
+			}
+		}
+		entry := map[string]any{
+			"approved_at":              approvedAt,
+			"command":                  hookCmd,
+			"event":                    sp.event,
+			"script_mtime_at_approval": nil,
+		}
+		if mtime != "" {
+			entry["script_mtime_at_approval"] = mtime
+		}
+		kept = append(kept, entry)
+	}
+	root["approvals"] = kept
+	changed, wErr := writeSortedAllowlistJSON(allowPath, raw, root, dry)
+	return changed, allowPath, wErr
+}
+
+func writeSortedAllowlistJSON(dst string, prevRaw []byte, doc map[string]any, dry bool) (bool, error) {
+	keys := make([]string, 0, len(doc))
+	for k := range doc {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	out = append(out, '\n')
+	if bytes.Equal(bytes.TrimPrefix(prevRaw, []byte{0xEF, 0xBB, 0xBF}), out) {
+		return false, nil
+	}
+	if dry {
+		return true, nil
+	}
+	return true, writeFileAtomic(dst, out, 0o600)
+}
+
+func pythonCompatibleMtimeISO(exePath string) string {
+	p := strings.TrimSpace(exePath)
+	if p == "" {
+		return ""
+	}
+	st, err := os.Stat(filepath.FromSlash(p))
+	if err != nil || st.IsDir() {
+		return ""
+	}
+	// Match Python `datetime.fromtimestamp(os.path.getmtime(path), tz=UTC).isoformat().replace("+00:00", "Z")`.
+	secFloat := float64(st.ModTime().UnixNano()) / 1e9
+	usec := int64(math.RoundToEven(secFloat * 1e6))
+	return formatPythonUTCISO(time.UnixMicro(usec).UTC())
+}
+
+func formatPythonUTCISO(t time.Time) string {
+	u := t.UTC().Round(time.Microsecond)
+	if u.Nanosecond() == 0 {
+		return u.Format("2006-01-02T15:04:05Z")
+	}
+	return u.Format("2006-01-02T15:04:05.000000Z")
 }

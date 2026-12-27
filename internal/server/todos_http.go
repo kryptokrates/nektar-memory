@@ -49,6 +49,7 @@ func (s *Server) handleAddTodo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("todos", "added", map[string]any{"space": req.Space})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "todo": item})
 }
 
@@ -62,5 +63,6 @@ func (s *Server) handleCompleteTodo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("todos", "completed", map[string]any{"space": req.Space, "id": req.ID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "todo": item})
 }

@@ -52,6 +52,12 @@ func (s *Server) handleParameterlessRPC(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	switch strings.ToLower(strings.TrimSpace(req.Op)) {
+	case "vault.add", "vault.rotate", "vault.delete", "vault.shred", "vault.unlock", "vault.reveal":
+		s.publishEvent("vault", strings.ToLower(strings.TrimSpace(req.Op)), map[string]any{"space": req.Space})
+	case "memory.delete", "memory.edit", "memory.save":
+		s.publishEvent("shard:"+strings.TrimSpace(req.Space), strings.ToLower(strings.TrimSpace(req.Op)), map[string]any{"space": req.Space})
+	}
 	out := map[string]any{"ok": true, "result": res}
 	if feed, ok := res.(*uisurface.MemoryFeedResult); ok {
 		uisurface.EnrichMemoryCards(r.Context(), s.App, feed.Items)

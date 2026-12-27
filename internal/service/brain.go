@@ -116,7 +116,7 @@ func (a *App) ExportGitBrain(ctx context.Context, space, branch, targetDir, acto
 	if strings.TrimSpace(targetDir) == "" {
 		return nil, errors.New("service: targetDir is required for git-brain export")
 	}
-	principal := memengine.ShareableCapsulePrincipal()
+	principal := memengine.ShareablePacketPrincipal()
 	if includePrivate {
 		if a.Judge != nil && a.Judge.PolicyGateEnabled() {
 			if actor == "" {

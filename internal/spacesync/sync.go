@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 	"github.com/kryptokrates/nektar-memory/internal/materialize"
@@ -26,7 +27,7 @@ type SpaceSyncExportPayload struct {
 	CommitCount  int               `json:"commitCount"`
 	MaxLevel     int               `json:"maxLevel"`
 	DomainsByHDP map[string]string `json:"domainsByHdp,omitempty"`
-	CapsuleB64   string            `json:"capsuleB64"`
+	PacketB64    string            `json:"packetB64"`
 }
 
 func syncMaxLevel(includeLockedVault bool) int {
@@ -66,9 +67,9 @@ func ListSyncableSpaces(ctx context.Context, eng *memengine.Service, db *store.D
 	return out, nil
 }
 
-// ExportSpaceSyncCapsule exports a Space delta capped at Public + Context (`maxLevel=79`) by default,
+// ExportSpaceSyncPacket exports a Space delta capped at Public + Context (`maxLevel=79`) by default,
 // or including Vault `[!LOCK]` fragments (`maxLevel=100`) when includeLockedVault is true.
-func ExportSpaceSyncCapsule(ctx context.Context, eng *memengine.Service, space, sinceCommit string, includeLockedVault bool) (*SpaceSyncExportPayload, error) {
+func ExportSpaceSyncPacket(ctx context.Context, eng *memengine.Service, space, sinceCommit string, includeLockedVault bool) (*SpaceSyncExportPayload, error) {
 	if eng == nil {
 		return nil, errors.New("spacesync: memory engine unavailable")
 	}
@@ -77,9 +78,9 @@ func ExportSpaceSyncCapsule(ctx context.Context, eng *memengine.Service, space, 
 		return nil, errors.New("spacesync: valid non-system space name required")
 	}
 	maxLvl := syncMaxLevel(includeLockedVault)
-	expRes, domains, raw, err := eng.ExportOwnerSyncCapsuleFiltered(ctx, sp, "main", strings.TrimSpace(sinceCommit), maxLvl)
+	expRes, domains, raw, err := eng.ExportOwnerSyncPacketFiltered(ctx, sp, "main", strings.TrimSpace(sinceCommit), maxLvl)
 	if err != nil && strings.TrimSpace(sinceCommit) != "" {
-		expRes, domains, raw, err = eng.ExportOwnerSyncCapsuleFiltered(ctx, sp, "main", "", maxLvl)
+		expRes, domains, raw, err = eng.ExportOwnerSyncPacketFiltered(ctx, sp, "main", "", maxLvl)
 	}
 	if err != nil {
 		return nil, err
@@ -94,11 +95,11 @@ func ExportSpaceSyncCapsule(ctx context.Context, eng *memengine.Service, space, 
 		CommitCount:  expRes.CommitCount,
 		MaxLevel:     maxLvl,
 		DomainsByHDP: domains,
-		CapsuleB64:   base64.StdEncoding.EncodeToString(raw),
+		PacketB64:   base64.StdEncoding.EncodeToString(raw),
 	}, nil
 }
 
-// SpaceSyncImportInput bundles dependencies and parameters for ImportSpaceSyncCapsule.
+// SpaceSyncImportInput bundles dependencies and parameters for ImportSpaceSyncPacket.
 type SpaceSyncImportInput struct {
 	Engine             *memengine.Service
 	DB                 *store.DB
@@ -109,9 +110,9 @@ type SpaceSyncImportInput struct {
 	IncludeLockedVault bool
 }
 
-// ImportSpaceSyncCapsule verifies, re-seals under local CLKA GGM keys, merges onto `main`,
+// ImportSpaceSyncPacket verifies, re-seals under local CLKA GGM keys, merges onto `main`,
 // and immediately indexes newly imported unlocked notes into SQLite FTS5 + code anchors + epistemic metadata.
-func ImportSpaceSyncCapsule(ctx context.Context, in SpaceSyncImportInput) (*memengine.CapsuleImportResult, error) {
+func ImportSpaceSyncPacket(ctx context.Context, in SpaceSyncImportInput) (*memengine.PacketImportResult, error) {
 	if in.Engine == nil || in.DB == nil {
 		return nil, errors.New("spacesync: memory engine unavailable")
 	}
@@ -120,7 +121,7 @@ func ImportSpaceSyncCapsule(ctx context.Context, in SpaceSyncImportInput) (*meme
 		return nil, errors.New("spacesync: valid non-system space name required")
 	}
 	maxLvl := syncMaxLevel(in.IncludeLockedVault)
-	res, err := in.Engine.ImportOwnerSyncCapsuleFiltered(ctx, in.RawCap, sp, in.Domains, maxLvl)
+	res, err := in.Engine.ImportOwnerSyncPacketFiltered(ctx, in.RawCap, sp, in.Domains, maxLvl)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +137,24 @@ func ImportSpaceSyncCapsule(ctx context.Context, in SpaceSyncImportInput) (*meme
 				continue
 			}
 			body := string(plain)
+			var provSrc string
+			var mod *core.Modality
+			if len(rec.Provenance) > 0 {
+				if prov, pErr := core.ParseProvenance(rec.Provenance); pErr == nil {
+					provSrc = strings.TrimSpace(prov.Source)
+					mod = prov.Modality
+				}
+			}
 			_ = in.Index.IndexFragment(ctx, sp, rec.Seq, rec.Level, rec.Path, body)
 			in.Index.ClassifyAndRecordNoteBasis(ctx, memindex.EpistemicClassifyInput{
 				Shard:     sp,
 				Seq:       rec.Seq,
 				RelPath:   rec.Path,
 				Body:      body,
-				ClientID:  "owner",
+				ClientID:  provSrc,
 				NoteClass: rec.Class,
+				Modality:  mod,
+				Tainted:   rec.Tainted,
 			})
 		}
 	}

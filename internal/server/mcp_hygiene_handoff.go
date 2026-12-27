@@ -17,8 +17,10 @@ import (
 	"github.com/kryptokrates/nektar-memory/internal/doors"
 	"github.com/kryptokrates/nektar-memory/internal/fraglaw"
 	"github.com/kryptokrates/nektar-memory/internal/fragstore"
+	"github.com/kryptokrates/nektar-memory/internal/ilang"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 	"github.com/kryptokrates/nektar-memory/internal/service"
+	"github.com/kryptokrates/nektar-memory/internal/uisurface"
 )
 
 func registerHygieneMCPTool(srv *mcp.Server, app *service.App, clientID string) {
@@ -33,8 +35,8 @@ func registerHygieneMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 			OpenWorldHint:   new(false),
 		},
 		InputSchema: compactHygieneToolSchema(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
-		out, err := execHygieneAction(ctx, app, clientID, args)
+	}, func(ctx context.Context, mcpReq *mcp.CallToolRequest, args brainActionArgs) (*mcp.CallToolResult, any, error) {
+		out, err := execHygieneAction(ctx, app, effectiveMCPClientID(mcpReq, clientID), args)
 		if err != nil {
 			return nil, nil, wrapMCPErrorHint("hygiene", args.Action, err)
 		}
@@ -74,6 +76,9 @@ func execHygieneAction(ctx context.Context, app *service.App, clientID string, a
 	case "forget":
 		if fragstore.IsAuthorityFragment(ctx, app.DB, sp, args.Seq) && clientID != "owner" && clientID != "cli" {
 			return nil, fmt.Errorf("DENIED: non-owner %q cannot delete Pinned Rule fragment %s#%d", clientID, sp, args.Seq)
+		}
+		if err := app.EnforcePrimarySourceMutationGuard(ctx, clientID, sp, args.Seq, "forget"); err != nil {
+			return nil, err
 		}
 		if app.Judge != nil && app.Judge.PolicyGateEnabled() {
 			if _, gErr := app.Judge.CheckPolicyGate(ctx, "forget", clientID, sp, fmt.Sprintf("seq:%d", args.Seq)); gErr != nil {
@@ -115,7 +120,7 @@ func registerHandoffMCPTool(srv *mcp.Server, app *service.App, clientID string) 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "handoff",
 		Title:       "PR Proofs & Session Handoff",
-		Description: "Create GitHub PR proofs, cross-agent session packets, Policy Graph Rules promotions, Delegated Graph Instances (`MemoryPacket`), and scoped Clearance KeyRings (use `verify` to verify any token or PR proof Markdown). Actions: `pr_proof` (space?, seq?|sessionId?, text?, dryRun?), `share` (space, seq?|sessionId?|text?, recipientPubHex?, paymentCommitment?, dryRun?), `adopt` (cardSource, space?, branch?, offline?), `boot_packet` (space?), `paste_packet` (space?, branch?, query?), `handoff_review` (space, text, branch?), `promote_to_judge` (space, path?, targetSpace?), `issue_keyring` (space, zone?=public|context, minEpoch?, maxEpoch?), `list_keyrings` (space), `revoke_keyring` (space, clearanceRoot, rotateEpoch?), `simulate_view` (space, viewerKind?, clearanceRoot?, query?, zone?), `rotate_epoch` (space).",
+		Description: "Create PR proofs, session packets, Rule promotions, MemoryPacket transfers, Clearance KeyRings, and 1bsv Market actions. Actions: `pr_proof`, `share`, `adopt`, `boot_packet`, `paste_packet`, `handoff_review`, `promote_to_judge`, `issue_keyring`, `list_keyrings`, `revoke_keyring`, `simulate_view`, `rotate_epoch`, `market_policy` (productKind=show|evaluate|export), `market_discover` (query?, space?), `market_publish` (space, seq?, priceSats?, productKind?, dryRun?), `market_retract` (offerId), `market_buy` (offerId, targetSpace?), `market_bounty` (productKind=post|fulfill, query?, offerId?, priceSats?, space?, seq?), `market_reclaim` (offerId), `market_history` (space?, limit?).",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -146,6 +151,9 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 			DryRun:            args.DryRun || act == "share_preview",
 			RecipientPubHex:   strings.TrimSpace(firstNonEmptyMCP(args.RecipientPubHex, args.To)),
 			PaymentCommitment: strings.TrimSpace(args.PaymentCommitment),
+			PriceSats:         args.PriceSats,
+			DeliverBbox:       args.Deliver,
+			BboxHubURL:        strings.TrimSpace(args.HubURL),
 		})
 	case "adopt":
 		return app.AdoptMemoryPacket(ctx, service.AdoptRequest{
@@ -153,6 +161,8 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 			Space:   sp,
 			Branch:  args.Branch,
 			Offline: args.Offline,
+			Inbox:   args.Inbox || strings.EqualFold(strings.TrimSpace(args.CardSource), "inbox"),
+			HubURL:  strings.TrimSpace(args.HubURL),
 		})
 	case "boot_packet":
 		return app.BuildSessionBootPacket(ctx, sp, 1800)
@@ -208,9 +218,57 @@ func execHandoffAction(ctx context.Context, app *service.App, clientID string, a
 			return nil, err
 		}
 		return map[string]any{"ok": true, "space": sp, "newEpoch": ep}, nil
+	case "market_policy", "market_discover", "market_publish", "market_retract", "market_buy", "market_bounty", "market_reclaim", "market_history":
+		return execHandoffMarketAction(ctx, app, clientID, act, sp, args)
 	default:
 		return nil, fmt.Errorf("unsupported handoff action %q", args.Action)
 	}
+}
+
+func execHandoffMarketAction(ctx context.Context, app *service.App, clientID, act, sp string, args brainActionArgs) (any, error) {
+	if app == nil || app.Judge == nil {
+		return nil, errors.New("local Nektar engine (`nektar up`) is required for 1bsv Market operations")
+	}
+	if strings.EqualFold(strings.TrimSpace(args.Zone), "vault") {
+		return nil, errors.New("vault_agent_forbidden: autonomous AI agents can never publish or unlock Vault items")
+	}
+	sub := strings.TrimPrefix(act, "market_")
+	pOp := strings.ToLower(strings.TrimSpace(args.ProductKind))
+	if sub == "policy" {
+		if pOp == "" {
+			pOp = "show"
+		}
+		if pOp == "preset" || pOp == "set" || pOp == "import" {
+			return nil, errors.New("policy_admin_forbidden: autonomous AI agents cannot modify or import Market Policy (BRC-179 tier=policy_admin)")
+		}
+	} else if pOp == "" {
+		pOp = "post"
+	}
+	var doms []string
+	if strings.TrimSpace(args.Domain) != "" {
+		doms = []string{strings.TrimSpace(args.Domain)}
+	}
+	body := map[string]any{
+		"space":       sp,
+		"seq":         args.Seq,
+		"title":       firstNonEmptyMCP(args.Text, args.Message),
+		"domains":     doms,
+		"priceSats":   args.PriceSats,
+		"sats":        args.PriceSats,
+		"productKind": args.ProductKind,
+		"op":          pOp,
+		"action":      firstNonEmptyMCP(args.Query, "buy"),
+		"minEpoch":    args.MinEpoch,
+		"maxEpoch":    args.MaxEpoch,
+		"offerId":     args.OfferID,
+		"wantId":      args.OfferID,
+		"id":          args.OfferID,
+		"query":       args.Query,
+		"targetSpace": args.TargetSpace,
+		"limit":       args.Limit,
+		"dryRun":      args.DryRun,
+	}
+	return app.Judge.CallMarket(ctx, firstNonEmptyMCP(clientID, "mcp"), sub, body)
 }
 
 func resolvePlainZoneToLevel(rawZone string, legacyPublic, legacyLocked bool) (level int, isPublic bool, err error) {
@@ -349,146 +407,61 @@ func wrapMCPErrorHint(toolName, action string, err error) error {
 	}
 }
 
-func compactRememberToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"text"},
-		"properties": map[string]any{
-			"text":          map[string]any{"type": "string", "description": "Markdown fragment text to save"},
-			"space":         map[string]any{"type": "string", "description": "Space name (default: personal)"},
-			"zone":          map[string]any{"type": "string", "description": "Access Level: context (default) | public | vault"},
-			"domain":        map[string]any{"type": "string", "description": "Optional lattice domain tag (e.g. auth, billing, infra)"},
-			"path":          map[string]any{"type": "string", "description": "Optional .md path inside the Space"},
-			"branch":        map[string]any{"type": "string", "description": "Git branch (default: main)"},
-			"supersedes":    map[string]any{"type": "integer", "description": "Optional `seq` of an earlier fragment to supersede append-only"},
-			"cwd":           map[string]any{"type": "string", "description": "Optional workspace path to bind <2ms Contextual Drift checks"},
-			"origin":        map[string]any{"type": "string", "description": "Optional write channel (local|web|telegram|discord|cron|import)"},
-			"dryRun":        map[string]any{"type": "boolean", "description": "Preview [!LOCK] siphons, Secret Door swaps, and PolicyDAG verdict with 0 mutations"},
-			"exclude":       map[string]any{"type": "boolean", "description": "Save a durable Ruled Out (::EXCLUDE) card so future sessions do not repeat a rejected idea"},
-			"excludeReason": map[string]any{"type": "string", "description": "Why this idea was ruled out (required when exclude=true)"},
-			"useInstead":    map[string]any{"type": "string", "description": "Optional preferred alternative when exclude=true"},
-			"allProjects":   map[string]any{"type": "boolean", "description": "Save Ruled Out card across all projects (personal Space)"},
-			"commitMessage": map[string]any{"type": "string"},
-		},
+func registerOptionalILangMCPTool(srv *mcp.Server, app *service.App, _ string) {
+	type ilangArgs struct {
+		Action     string             `json:"action"`
+		Text       string             `json:"text,omitempty"`
+		Query      string             `json:"query,omitempty"`
+		Strict     bool               `json:"strict,omitempty"`
+		Limit      int                `json:"limit,omitempty"`
+		Space      string             `json:"space,omitempty"`
+		Branch     string             `json:"branch,omitempty"`
+		AutoAnchor bool               `json:"autoAnchor,omitempty"`
+		Vector     map[string]float64 `json:"vector,omitempty"`
 	}
-}
-
-func compactRecallToolSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"query":           map[string]any{"type": "string", "description": "Search query"},
-			"space":           map[string]any{"type": "string", "description": "Space name (omit to search across all Spaces)"},
-			"domain":          map[string]any{"type": "string", "description": "Optional lattice domain filter"},
-			"since":           map[string]any{"type": "string", "description": "Optional lower time bound (7d, 24h, ISO date, or Unix sec)"},
-			"until":           map[string]any{"type": "string", "description": "Optional upper time bound"},
-			"explain":         map[string]any{"type": "boolean", "description": "Include per-arm RRF signal scores and secret-free suppression counts"},
-			"ruledOutOnly":    map[string]any{"type": "boolean", "description": "Return only active durable Ruled Out (::EXCLUDE) cards"},
-			"branch":          map[string]any{"type": "string", "description": "Git branch (default: main)"},
-			"atCommit":        map[string]any{"type": "string", "description": "Optional commit hash or tag for time-travel recall"},
-			"cwd":             map[string]any{"type": "string", "description": "Optional workspace path for <2ms Contextual Drift checks"},
-			"limit":           map[string]any{"type": "integer"},
-			"includeGraph":    map[string]any{"type": "boolean", "description": "Include 1-hop [[wikilinks]]"},
-			"includeSessions": map[string]any{"type": "boolean"},
-			"excludeStale":    map[string]any{"type": "boolean", "description": "Omit notes whose cited code files were deleted"},
-			"anchoredOnly":    map[string]any{"type": "boolean", "description": "Require on-chain anchored notes only (omit unanchored local drafts)"},
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "ilang",
+		Title:       "iLang Offline Tools",
+		Description: "Offline iLang v5.0 validator, lookup, and deterministic f_v5 evaluator.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
 		},
-	}
-}
-
-func compactSpacesToolSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"feed", "rpc", "list", "fragments", "history", "lineage", "explore", "pin_authority", "read", "log", "branches", "branch", "diff", "merge", "tag", "tags", "graph", "backlinks", "sessions", "promote_session", "ingest", "materialize"}, "description": "Operation (default: feed — unified All-Spaces Memory view; use 'history' with space+seq to inspect read-only v1..vN diffs & author)"},
-			"rpc":         map[string]any{"type": "object", "description": "Parameterless UI RPC payload when action=rpc"},
-			"space":       map[string]any{"type": "string", "description": "Space name (omit or 'all' for all Spaces)"},
-			"domain":      map[string]any{"type": "string", "description": "Optional domain filter (for fragments/feed)"},
-			"zone":        map[string]any{"type": "string", "description": "Optional Access Level filter: public|context|vault"},
-			"authority":   map[string]any{"type": "boolean", "description": "Pin/unpin fragment as a Pinned Rule (for pin_authority)"},
-			"pinned":      map[string]any{"type": "boolean", "description": "Pin/unpin state (for pin_authority)"},
-			"branch":      map[string]any{"type": "string", "description": "Target Git branch (default: main)"},
-			"path":        map[string]any{"type": "string", "description": "File path in Space (for read/backlinks/promote_session)"},
-			"from":        map[string]any{"type": "string", "description": "Base or incoming Git branch/commit (for branch/diff/merge)"},
-			"to":          map[string]any{"type": "string", "description": "Target Git branch/commit (for diff)"},
-			"folderPath":  map[string]any{"type": "string", "description": "Local folder path to import (for ingest)"},
-			"outPath":     map[string]any{"type": "string", "description": "Destination folder path (for materialize)"},
-			"format":      map[string]any{"type": "string", "enum": []string{"auto", "md", "txt", "llms-txt"}, "description": "Output format (for materialize)"},
-			"atCommit":    map[string]any{"type": "string", "description": "Commit hash or tag (for read/tag/materialize)"},
-			"strategy":    map[string]any{"type": "string", "description": "Conflict resolution: ours|theirs (for merge)"},
-			"resolutions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-			"tag":         map[string]any{"type": "string", "description": "Tag name (for tag)"},
-			"message":     map[string]any{"type": "string", "description": "Commit/tag message"},
-			"sessionId":   map[string]any{"type": "string", "description": "Captured session ID (for promote_session)"},
-			"query":       map[string]any{"type": "string", "description": "Filter query (for sessions)"},
-			"seq":         map[string]any{"type": "integer", "description": "Note seq (for backlinks)"},
-			"force":       map[string]any{"type": "boolean"},
-		},
-	}
-}
-
-func compactHygieneToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
-		"properties": map[string]any{
-			"action":    map[string]any{"type": "string", "enum": []string{"summary", "defense_digest", "ruled_out_candidates", "verify_workspace", "undo", "list_undo", "confirm", "refute", "forget", "consolidate", "audit", "doors", "clients", "sync"}},
-			"space":     map[string]any{"type": "string", "description": "Optional Space name (also selects the matching Secret Door namespace for action=doors)"},
-			"seq":       map[string]any{"type": "integer", "description": "Note seq (for confirm/refute/forget)"},
-			"message":   map[string]any{"type": "string", "description": "Reason when refuting an outdated note"},
-			"cwd":       map[string]any{"type": "string", "description": "Workspace directory (for verify_workspace)"},
-			"captureId": map[string]any{"type": "string", "description": "Optional capture ID from list_undo (omit to undo latest)"},
-			"branch":    map[string]any{"type": "string", "description": "Branch name (for consolidate)"},
-			"limit":     map[string]any{"type": "integer", "description": "Max entries for audit (default: 25)"},
-			"trigger":   map[string]any{"type": "boolean", "description": "For action=sync: set true to trigger immediate sync across already-paired devices"},
-		},
-	}
-}
-
-func compactHandoffToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
-		"properties": map[string]any{
-			"action":               map[string]any{"type": "string", "enum": []string{"pr_proof", "share", "adopt", "boot_packet", "paste_packet", "handoff_review", "promote_to_judge", "issue_keyring", "list_keyrings", "revoke_keyring", "simulate_view", "rotate_epoch"}},
-			"space":                map[string]any{"type": "string", "description": "Space name"},
-			"zone":                 map[string]any{"type": "string", "description": "Max Access Level for Clearance KeyRing export: public | context"},
-			"branch":               map[string]any{"type": "string"},
-			"seq":                  map[string]any{"type": "integer", "description": "Fragment seq (for pr_proof/share/promote_to_judge)"},
-			"templateKind":         map[string]any{"type": "string", "description": "Rule template: auto|forbid_cmd|forbid_write|mangle"},
-			"targetPattern":        map[string]any{"type": "string", "description": "Command/target substring or Mangle clause for promote_to_judge"},
-			"clearanceRoot":        map[string]any{"type": "string", "description": "Clearance KeyRing clearanceRoot (for revoke_keyring/simulate_view)"},
-			"viewerKind":           map[string]any{"type": "string", "description": "owner|agent|untrusted|keyring (for simulate_view)"},
-			"sessionId":            map[string]any{"type": "string", "description": "Session ID (for pr_proof/share)"},
-			"text":                 map[string]any{"type": "string", "description": "Summary or handoff packet text"},
-			"cardSource":        map[string]any{"type": "string", "description": "MemoryPacket file path (for adopt)"},
-			"recipientPubHex":   map[string]any{"type": "string", "description": "Optional recipient compressed 66-hex BRC-100 pubkey for signed TransferHop (for share)"},
-			"paymentCommitment": map[string]any{"type": "string", "description": "Optional sha256:<64-hex> blinded payment commitment for signed TransferHop (for share)"},
-			"offline":           map[string]any{"type": "boolean", "description": "Skip online Overlay/SPV freshness check and import into quarantine (for adopt)"},
-			"path":                 map[string]any{"type": "string", "description": "Optional Markdown path filter (for promote_to_judge)"},
-			"targetSpace":          map[string]any{"type": "string", "description": "Optional destination Space for Rules (defaults to space, for promote_to_judge)"},
-			"query":                map[string]any{"type": "string", "description": "Topic filter (for paste_packet)"},
-			"minEpoch":             map[string]any{"type": "integer"},
-			"maxEpoch":             map[string]any{"type": "integer"},
-			"dryRun":               map[string]any{"type": "boolean"},
-		},
-	}
-}
-
-func compactILangToolSchema() map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"action"},
-		"properties": map[string]any{
-			"action":     map[string]any{"type": "string", "enum": []string{"manifest", "runtime", "full", "validate", "lookup", "soul", "source_book", "fv5", "confirm_exclude"}},
-			"text":       map[string]any{"type": "string"},
-			"query":      map[string]any{"type": "string"},
-			"space":      map[string]any{"type": "string"},
-			"branch":     map[string]any{"type": "string"},
-			"strict":     map[string]any{"type": "boolean"},
-			"limit":      map[string]any{"type": "integer"},
-			"autoAnchor": map[string]any{"type": "boolean"},
-			"vector":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}},
-		},
-	}
+		InputSchema: uisurface.CompactILangToolSchema(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ilangArgs) (*mcp.CallToolResult, any, error) {
+		act := strings.ToLower(strings.TrimSpace(args.Action))
+		var (
+			out any
+			err error
+		)
+		switch act {
+		case "manifest":
+			out, err = ilang.VerifyCanonIntegrity()
+		case "runtime":
+			out, err = ilang.Runtime()
+		case "full":
+			out, err = ilang.FullSection(args.Query)
+		case "validate":
+			out, err = ilang.Validate(args.Text, args.Strict)
+		case "lookup":
+			hits, lErr := ilang.LookupTerm(args.Query, args.Limit)
+			out, err = map[string]any{"count": len(hits), "entries": hits}, lErr
+		case "soul":
+			out, err = ilang.Soul()
+		case "source_book":
+			out, err = ilang.SourceBook()
+		case "fv5":
+			out = ilang.EvalFV5Traced(args.Vector)
+		case "confirm_exclude":
+			out, err = app.ConfirmBrainExclude(ctx, args.Space, args.Branch, "", "", args.Query, args.AutoAnchor)
+		default:
+			return nil, nil, fmt.Errorf("ilang: unsupported action %q", args.Action)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonToolResult(out)
+	})
 }

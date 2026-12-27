@@ -283,7 +283,7 @@ func TestIngest_MarketSellScrubGateAndOfflineVerifiableCapsule(t *testing.T) {
 
 	// 1. Secret API key MUST fail closed atomically without echoing secret plaintext or writing partial commits.
 	leakyDir := t.TempDir()
-	secretKey := "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
+	secretKey := "sk-" + "proj-" + strings.Repeat("AbCd1234", 4)
 	_ = os.WriteFile(filepath.Join(leakyDir, "a_clean.md"), []byte("# Clean Guide\n\nSafe Kubernetes horizontal pod autoscaler configuration guide."), 0o600)
 	_ = os.WriteFile(filepath.Join(leakyDir, "b_leaky.md"), []byte("# Leaky\n\nOPENAI_API_KEY="+secretKey), 0o600)
 
@@ -315,10 +315,10 @@ func TestIngest_MarketSellScrubGateAndOfflineVerifiableCapsule(t *testing.T) {
 	}
 
 	var capBuf bytes.Buffer
-	if _, err := mem.ExportCapsuleStream(ctx, &capBuf, "pg-capsule", "main", "", nil); err != nil {
-		t.Fatalf("ExportCapsuleStream: %v", err)
+	if _, err := mem.ExportPacketStream(ctx, &capBuf, "pg-capsule", "main", "", nil); err != nil {
+		t.Fatalf("ExportPacketStream: %v", err)
 	}
-	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(capBuf.Bytes()), memrepo.CapsuleVerifyOpts{
+	_, rep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(capBuf.Bytes()), memrepo.PacketVerifyOpts{
 		Objects:    mem.Objects(),
 		MemoryMode: true,
 	})

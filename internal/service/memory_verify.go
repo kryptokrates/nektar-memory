@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
 
@@ -17,8 +18,10 @@ import (
 )
 
 func isTrustedHumanOrSystemWriter(clientID string) bool {
-	c := strings.ToLower(strings.TrimSpace(clientID))
-	return c == "" || c == "owner" || strings.HasPrefix(c, "owner:") || c == "human" || strings.HasPrefix(c, "human:") || c == "cli" || c == "share"
+	if strings.TrimSpace(clientID) == "" {
+		return true
+	}
+	return epistemic.IsLocalPrimaryAuthor(clientID)
 }
 
 // checkPathlessWriteGovernance closes the pathless MCP `remember()` bypass:

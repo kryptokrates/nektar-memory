@@ -17,8 +17,8 @@ import (
 // .receipt.json files are verify-only; use `nektar verify <file>` for receipts.
 func cmdAdopt(args []string) error {
 	var g globalFlags
-	var space, branch string
-	var dryRun, offline, asJSON bool
+	var space, branch, hubURL, bboxOffice string
+	var dryRun, offline, inbox, asJSON bool
 
 	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
@@ -27,14 +27,20 @@ func cmdAdopt(args []string) error {
 	fs.BoolVar(&dryRun, "dry-run", false, "Verify MemoryPacket and preview without importing")
 	fs.BoolVar(&dryRun, "preview", false, "Alias for -dry-run")
 	fs.BoolVar(&offline, "offline", false, "Skip online Overlay/SPV freshness check (reports UNCHECKED_OFFLINE)")
+	fs.BoolVar(&inbox, "inbox", false, "Drain and adopt verified incoming LightBSV bbox MemoryPackets into local quarantine")
+	fs.StringVar(&hubURL, "hub", "", "Optional Overlay Hub URL for -inbox")
+	fs.StringVar(&bboxOffice, "office", "", "Optional bbox office filter for -inbox")
 	fs.BoolVar(&asJSON, "json", false, "Emit machine-readable JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() == 0 {
-		return errors.New("usage: nektar-memory adopt [-space <space>] [-offline] <packet.json>")
+	if !inbox && fs.NArg() == 0 {
+		return errors.New("usage: nektar-memory adopt [-space <space>] [-offline] [-inbox] [<packet.json>]")
 	}
-	source := strings.TrimSpace(fs.Arg(0))
+	source := ""
+	if fs.NArg() > 0 {
+		source = strings.TrimSpace(fs.Arg(0))
+	}
 	cwd, _ := os.Getwd()
 
 	ctx := context.Background()
@@ -45,12 +51,15 @@ func cmdAdopt(args []string) error {
 	defer func() { _ = app.Close() }()
 
 	res, err := app.AdoptMemoryPacket(ctx, service.AdoptRequest{
-		Source:  source,
-		Space:   space,
-		Branch:  branch,
-		CWD:     cwd,
-		DryRun:  dryRun,
-		Offline: offline,
+		Source:     source,
+		Space:      space,
+		Branch:     branch,
+		CWD:        cwd,
+		DryRun:     dryRun,
+		Offline:    offline,
+		Inbox:      inbox,
+		HubURL:     strings.TrimSpace(hubURL),
+		BboxOffice: strings.TrimSpace(bboxOffice),
 	})
 	if err != nil {
 		return err

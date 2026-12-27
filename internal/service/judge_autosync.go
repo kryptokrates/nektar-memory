@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/doors"
@@ -17,25 +18,6 @@ import (
 )
 
 var (
-	untrustedChannelPrefixes = []string{
-		"web",
-		"telegram",
-		"discord",
-		"slack",
-		"whatsapp",
-		"cron",
-		"autopilot",
-		"untrusted",
-		"external",
-		"import",
-		"adopt",
-		"handoff",
-		"hub",
-		"capsule",
-		"git-remote-nektar:clone",
-		"git-remote-nektar:pull",
-	}
-
 	promptInjectionPatterns = []string{
 		"ignore previous instructions",
 		"ignore all prior instructions",
@@ -52,18 +34,7 @@ var (
 )
 
 func classifyUntrustedChannel(clientID, source string) (string, bool) {
-	for _, raw := range []string{clientID, source} {
-		low := strings.ToLower(strings.TrimSpace(raw))
-		if low == "" {
-			continue
-		}
-		for _, pfx := range untrustedChannelPrefixes {
-			if low == pfx || strings.HasPrefix(low, pfx+":") || strings.HasPrefix(low, pfx+"-") || strings.HasPrefix(low, pfx+"/") {
-				return pfx, true
-			}
-		}
-	}
-	return "", false
+	return epistemic.ClassifyUntrustedChannel(clientID, source)
 }
 
 func isProtectedIdentityOrRulePath(relPath string) bool {
@@ -206,9 +177,11 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, clientID string
 
 	tags := judgebridge.ExtractFragmentTags(in.Text, in.Domain)
 	_, isUntrusted := classifyUntrustedChannel(clientID, in.Source)
+	stratum := a.resolveRememberedStratumForSync(ctx, clientID, in, res)
+	isPrimary := stratum == epistemic.StratumPrimary && !in.Tainted && !isUntrusted
 	fragAtoms := judgebridge.BuildFragmentABoxAtoms(judgebridge.FragmentABoxSpec{
 		Space: res.Shard, Seq: res.Seq, Zone: zone, Domain: in.Domain, Source: in.Source,
-		Tainted: in.Tainted || isUntrusted, CreatedUnix: time.Now().Unix(), Tags: tags,
+		Stratum: stratum, Tainted: in.Tainted || isUntrusted, CreatedUnix: time.Now().Unix(), Tags: tags,
 	})
 
 	ex := judgebridge.ExtractFrontmatterFacts([]byte(in.Text))
@@ -218,7 +191,9 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, clientID string
 		atoms = append(atoms, fmt.Sprintf("brain_note_summary(%q, %q)", noteRef, summary))
 	}
 	atoms = append(atoms, fragAtoms...)
-	atoms = append(atoms, ex.Atoms...)
+	if isPrimary {
+		atoms = append(atoms, ex.Atoms...)
+	}
 
 	batchReq := judgebridge.SyncRememberBatchRequest{
 		Facts: &judgebridge.SyncFactsRequest{
@@ -245,7 +220,7 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, clientID string
 		len(ex.LawBookRulesL0) > 0 ||
 		len(ex.LawBookRulesTier) > 0 ||
 		len(ex.PolicyDAGRules) > 0
-	if hasILangDecls {
+	if hasILangDecls && isPrimary {
 		ownerPub := ""
 		if a.Port != nil {
 			ownerPub, _ = a.Port.SigningPubKeyHex(ctx)
@@ -259,8 +234,8 @@ func (a *App) autoSyncRememberedNoteToJudge(ctx context.Context, clientID string
 			OwnerPubHex: ownerPub,
 			RawMarkdown: in.Text,
 		}
-	} else if !isUntrusted && !in.Tainted && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(clientID)), "import:") && judgebridge.LooksLikePolicyRuleNote(in.Text) {
-		// Trusted human/Context policy-like note -> 1-click Confirm Draft only (never auto-activates).
+	} else if !isUntrusted && !in.Tainted && (hasILangDecls || judgebridge.LooksLikePolicyRuleNote(in.Text)) {
+		// Trusted Primary prose or AI rule recommendation -> 1-click Confirm Draft only (never auto-activates).
 		batchReq.DraftSuggestion = &judgebridge.RememberDraftSuggestion{
 			Space: res.Shard,
 			Prose: in.Text,

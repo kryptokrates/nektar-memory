@@ -11,9 +11,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/epistemic"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-memory/internal/dock"
@@ -48,8 +50,36 @@ type PrefetchNote struct {
 	Space     string `json:"shard"`
 	Seq       int64  `json:"seq"`
 	Class     string `json:"class,omitempty"`
+	Stratum   string `json:"stratum,omitempty"`
 	DriftNote string `json:"driftNote,omitempty"`
 	Text      string `json:"text"`
+}
+
+func prefetchStratumRank(n PrefetchNote) int {
+	if n.Class == "active_law" {
+		return 0
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Stratum)) {
+	case epistemic.StratumPrimary:
+		return 1
+	case epistemic.StratumVerified:
+		return 2
+	case epistemic.StratumAgent:
+		return 3
+	}
+	if epistemic.IsVerifiedFragmentClass(n.Class) {
+		return 2
+	}
+	if n.Class == "agent_note" {
+		return 3
+	}
+	return 1
+}
+
+func sortPrefetchNotesByEpistemicPriority(notes []PrefetchNote) {
+	sort.SliceStable(notes, func(i, j int) bool {
+		return prefetchStratumRank(notes[i]) < prefetchStratumRank(notes[j])
+	})
 }
 
 // PrefetchResponse carries authorized recalled Notes or Paused=true when the user paused this app.
@@ -159,7 +189,8 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 				b.Index.IncrementPromotedSessionReuse(rCtx, it.Shard, it.Seq)
 				rCancel()
 			}
-			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, DriftNote: driftBanner, Text: it.Text})
+			stratum := b.resolveInProcessPrefetchStratum(ctx, it.Shard, it.Seq, it.Class)
+			notes = append(notes, PrefetchNote{Space: it.Shard, Seq: it.Seq, Class: it.Class, Stratum: stratum, DriftNote: driftBanner, Text: it.Text})
 		}
 	}
 	if req.Space != "" && req.Space != memory.PersonalSpace && b.Index != nil {
@@ -184,6 +215,7 @@ func (b *InProcessBackend) Prefetch(ctx context.Context, req PrefetchRequest) (*
 		addItems(b.recallSpaceHybridOrFallback(ctx, req.Space, req, p, limit))
 	}
 	addItems(b.recallSpaceHybridOrFallback(ctx, memory.PersonalSpace, PrefetchRequest{Query: req.Query}, p, 3))
+	sortPrefetchNotesByEpistemicPriority(notes)
 	return &PrefetchResponse{Notes: notes}, nil
 }
 
@@ -439,6 +471,7 @@ func (d *DaemonHTTPBackend) Prefetch(ctx context.Context, req PrefetchRequest) (
 	if fetchSpace(memory.PersonalSpace, "", nil, 3) {
 		return &PrefetchResponse{Paused: true}, nil
 	}
+	sortPrefetchNotesByEpistemicPriority(notes)
 	return &PrefetchResponse{Notes: notes}, nil
 }
 

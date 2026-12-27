@@ -11,6 +11,7 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-memory/internal/fragstore"
 	"github.com/kryptokrates/nektar-memory/internal/materialize"
 	"github.com/kryptokrates/nektar-memory/internal/memindex"
 )
@@ -83,6 +84,20 @@ func extractUniqueFileAndSymbolAnchor(relPath, body string) (fileKey, symbolKey 
 	return files[0], primarySym, true
 }
 
+func isProtectedPrimaryForAutoSupersede(
+	ctx context.Context,
+	db *store.DB,
+	idx *memindex.Index,
+	oldRec store.FragmentRecord,
+	writers map[int64]string,
+) bool {
+	oldAuthor := fragstore.ResolveFragmentAuthor(oldRec, writers)
+	basis, _, _ := idx.GetNoteEpistemicBasis(ctx, oldRec.Shard, oldRec.Seq)
+	return basis == memindex.EpistemicOwnerAsserted ||
+		fragstore.IsHumanAuthor(oldAuthor) ||
+		fragstore.IsAuthorityFragment(ctx, db, oldRec.Shard, oldRec.Seq)
+}
+
 // AttachAutoSupersessionEdges links append-only AORG RefinementSupersedes edges before committing
 // a verified/owner fix on the exact same (Space, singleFileAnchor, singleSymbolAnchor).
 func AttachAutoSupersessionEdges(
@@ -129,6 +144,11 @@ func AttachAutoSupersessionEdges(
 	}
 
 	supMap := eng.CollectSupersededSeqs(in.Shard)
+	isHumanCaller := fragstore.IsHumanAuthor(clientID)
+	var writers map[int64]string
+	if !isHumanCaller {
+		writers = idx.NoteWriters(ctx, in.Shard)
+	}
 	var superseded []int64
 	for _, oldSeq := range candidateSeqs {
 		if supMap[oldSeq] > 0 {
@@ -136,6 +156,9 @@ func AttachAutoSupersessionEdges(
 		}
 		oldRec, gErr := db.GetFragment(in.Shard, oldSeq)
 		if gErr != nil || oldRec.Seq == 0 || oldRec.Forgotten || oldRec.Level >= memengine.LockedNoteLevel {
+			continue
+		}
+		if !isHumanCaller && isProtectedPrimaryForAutoSupersede(ctx, db, idx, oldRec, writers) {
 			continue
 		}
 		plain, opened := eng.OpenLocalFragmentPreview(ctx, oldRec)

@@ -34,10 +34,11 @@ Preview Shared vs. Private boundaries and export a signed MemoryPacket (.json) (
 
 func cmdShare(args []string) error {
 	var g globalFlags
-	var space, branch, sessionID, title, text, outFile, portalURL string
+	var space, branch, sessionID, title, text, outFile, portalURL, bboxHubURL, bboxOffice string
 	var recipientPubHex, paymentCommitment, paymentTxID string
 	var seq int64
-	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, openCard, copyMD, noFile, asJSON bool
+	var priceSats uint64
+	var previewOnly, harvestSecrets, wholeSpace, allowDraft, anchor, openCard, copyMD, noFile, deliverBbox, asJSON bool
 
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	bindGlobalFlags(fs, &g)
@@ -49,9 +50,13 @@ func cmdShare(args []string) error {
 	fs.StringVar(&text, "text", "", "Optional Markdown text to preview and share")
 	fs.StringVar(&outFile, "out", "", "Output path for signed MemoryPacket (.json)")
 	fs.StringVar(&portalURL, "portal", "", "Optional custom self-hosted verify portal URL")
-	fs.StringVar(&recipientPubHex, "to", "", "Optional recipient compressed 66-hex BRC-100 pubkey for signed TransferHop provenance")
+	fs.StringVar(&recipientPubHex, "to", "", "Optional recipient (alice@domain, contact alias, nektar://pub/<key>@<host>, or 66-hex pubkey)")
 	fs.StringVar(&paymentCommitment, "payment-commitment", "", "Optional precomputed sha256:<64-hex> blinded payment commitment for TransferHop")
 	fs.StringVar(&paymentTxID, "payment-txid", "", "Optional 64-hex BSV payment txid (automatically blinded with a 32-byte random salt so raw txid never leaks)")
+	fs.Uint64Var(&priceSats, "price", 0, "Optional C.O.D. / listing price in satoshis for bbox delivery")
+	fs.BoolVar(&deliverBbox, "deliver", false, "Seal and deliver MemoryPacket directly to recipient's LightBSV bbox inbox")
+	fs.StringVar(&bboxHubURL, "hub", "", "Optional Overlay Hub URL for -deliver bbox transport")
+	fs.StringVar(&bboxOffice, "office", "", "Optional bbox office override for -deliver")
 	fs.BoolVar(&previewOnly, "preview", false, "Preview 'Shared vs. Private' without writing a file")
 	fs.BoolVar(&previewOnly, "dry-run", false, "Alias for -preview")
 	fs.BoolVar(&openCard, "open", false, "Deprecated no-op (proofs are now verified in the local Nektar app)")
@@ -117,6 +122,10 @@ func cmdShare(args []string) error {
 		VerifyPortalURL:   portalURL,
 		RecipientPubHex:   strings.TrimSpace(recipientPubHex),
 		PaymentCommitment: effCommitment,
+		PriceSats:         priceSats,
+		DeliverBbox:       deliverBbox,
+		BboxHubURL:        strings.TrimSpace(bboxHubURL),
+		BboxOffice:        strings.TrimSpace(bboxOffice),
 	})
 	if err != nil {
 		return err

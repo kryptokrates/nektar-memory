@@ -64,6 +64,9 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 		baseURL := "http://" + g.listenAddr()
 		tok := resolveLocalDaemonToken(resolveDefaultDataDir(g))
 		if httpBackend, ok := hooks.ProbeDaemonHTTPBackend(ctx, baseURL, tok); ok {
+			if handled, hErr := hooks.TryRunHermesCLI(ctx, httpBackend, runnerArgs, os.Stdin, os.Stdout); handled {
+				return hErr
+			}
 			runner := hooks.NewRunner(httpBackend)
 			if code := runner.Run(ctx, runnerArgs, os.Stdin, os.Stdout, os.Stderr); code != 0 {
 				return fmt.Errorf("hook exited with code %d", code)
@@ -88,6 +91,9 @@ func runHookFastOrInProcess(ctx context.Context, g globalFlags, runnerArgs []str
 	defer func() { _ = app.Close() }()
 	backend := hooks.NewInProcessBackendWithIndex(app.Engine, app.Index, app.Grace)
 	backend.RememberNote = app.Remember
+	if handled, hErr := hooks.TryRunHermesCLI(ctx, backend, runnerArgs, os.Stdin, os.Stdout); handled {
+		return hErr
+	}
 	runner := hooks.NewRunner(backend)
 	if code := runner.Run(ctx, runnerArgs, os.Stdin, os.Stdout, os.Stderr); code != 0 {
 		return fmt.Errorf("hook exited with code %d", code)

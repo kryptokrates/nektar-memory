@@ -128,8 +128,14 @@ func (m *Manager) loadHall(vault string) *HallState {
 	}
 	st, loadedSigned := m.findLatestSignedHall(v, expectedSigner)
 	if !loadedSigned {
+		hallName := bstack.NormalizeBorgHall("doors_" + v)
+		if m != nil && m.port != nil && m.port.WalletInterface() != nil {
+			if derived, hErr := bstack.DerivePrincipalHall(context.Background(), m.port.WalletInterface(), "doors-"+v); hErr == nil && derived != "" {
+				hallName = derived
+			}
+		}
 		st = &HallState{
-			Vault: v, Hall: bstack.NormalizeBorgHall("doors_" + v), Epoch: 1,
+			Vault: v, Hall: hallName, Epoch: 1,
 		}
 	}
 	if st.Devices == nil {

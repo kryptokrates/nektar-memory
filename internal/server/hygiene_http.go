@@ -1,7 +1,11 @@
 package server
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,8 +36,10 @@ func (s *Server) handleListSpaces(w http.ResponseWriter, r *http.Request) {
 		NoteCount  int    `json:"noteCount"`
 		TraceCount int    `json:"traceCount"`
 	}
-	out := make([]spaceItem, 0, len(repos))
+	seen := make(map[string]bool, len(repos)+len(states)+1)
+	out := make([]spaceItem, 0, len(repos)+len(states)+1)
 	for _, rp := range repos {
+		seen[rp.Repo] = true
 		st := states[rp.Repo]
 		if st == "" {
 			st = "active"
@@ -46,7 +52,69 @@ func (s *Server) handleListSpaces(w http.ResponseWriter, r *http.Request) {
 			TraceCount:  cnt.TraceCount,
 		})
 	}
+	var extraNames []string
+	for sp := range states {
+		if sp != "" && !seen[sp] && !memengine.IsSystemShard(sp) && !strings.EqualFold(sp, "brain") {
+			seen[sp] = true
+			extraNames = append(extraNames, sp)
+		}
+	}
+	if !seen[memengine.PersonalSpace] {
+		extraNames = append(extraNames, memengine.PersonalSpace)
+	}
+	slices.Sort(extraNames)
+	for _, sp := range extraNames {
+		st := states[sp]
+		if st == "" {
+			st = "active"
+		}
+		cnt := counts[sp]
+		out = append(out, spaceItem{
+			RepoSummary: memengine.RepoSummary{Repo: sp},
+			State:       st,
+			NoteCount:   cnt.NoteCount,
+			TraceCount:  cnt.TraceCount,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"spaces": out})
+}
+
+func normalizeCreatedSpaceName(raw string) (string, error) {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return "", errors.New("project name is required")
+	}
+	if strings.Contains(s, "..") || strings.Contains(s, "//") || strings.HasPrefix(s, "__") || strings.EqualFold(s, "brain") || memengine.IsSystemShard(s) {
+		return "", errors.New("invalid project name")
+	}
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == '/'
+		if !ok {
+			return "", errors.New("project name may only contain letters, digits, '-', '_', '.', and '/'")
+		}
+	}
+	return s, nil
+}
+
+func (s *Server) handleCreateSpace(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	name, err := normalizeCreatedSpaceName(body.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.App.Index.SetSpaceState(r.Context(), name, "active"); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "space": name, "state": "active"})
 }
 
 func (s *Server) handleListSpaceNotes(w http.ResponseWriter, r *http.Request) {

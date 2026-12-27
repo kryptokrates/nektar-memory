@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -277,6 +278,11 @@ func cmdServe(args []string) error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
+	if !cfg.InMemory && strings.TrimSpace(app.DataDir) != "" {
+		pidFile := filepath.Join(app.DataDir, "daemon.pid")
+		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+		defer func() { _ = os.Remove(pidFile) }()
+	}
 
 	srv := server.New(app, version)
 	if ep := strings.TrimSpace(ipcCfg.Endpoint); ep != "" {

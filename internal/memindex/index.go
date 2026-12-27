@@ -358,20 +358,19 @@ func buildFTSQueryFiltered(raw string, dropStopWords bool) string {
 	return strings.Join(chosen, " OR ")
 }
 
-// SetSpaceState transitions a Space between active, paused, and archived.
+// SetSpaceState transitions a Space between active, paused, and archived,
+// persisting explicit Space registration even when active (e.g. newly created empty Spaces).
 func (idx *Index) SetSpaceState(ctx context.Context, space, state string) error {
 	name := strings.TrimSpace(space)
 	st := strings.ToLower(strings.TrimSpace(state))
 	if name == "" {
 		return fmt.Errorf("memindex: space name is required")
 	}
+	if st == "" {
+		st = SpaceActive
+	}
 	switch st {
-	case "", SpaceActive:
-		return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `DELETE FROM space_state WHERE name = ?`, name)
-			return err
-		})
-	case SpacePaused, SpaceArchived:
+	case SpaceActive, SpacePaused, SpaceArchived:
 		return idx.db.WriteTx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx,
 				`INSERT INTO space_state(name, state, updated_unix) VALUES (?, ?, ?)

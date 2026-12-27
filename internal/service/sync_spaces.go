@@ -18,18 +18,18 @@ func (a *App) ListSyncableSpaces(ctx context.Context) ([]SyncSpaceHead, error) {
 	return spacesync.ListSyncableSpaces(ctx, a.Engine, a.DB, a.Index)
 }
 
-func (a *App) ExportSpaceSyncCapsule(ctx context.Context, space, sinceCommit string, includeLockedVault bool) (*SpaceSyncExportPayload, error) {
+func (a *App) ExportSpaceSyncPacket(ctx context.Context, space, sinceCommit string, includeLockedVault bool) (*SpaceSyncExportPayload, error) {
 	if a == nil {
 		return nil, errors.New("service: memory engine unavailable")
 	}
-	return spacesync.ExportSpaceSyncCapsule(ctx, a.Engine, space, sinceCommit, includeLockedVault)
+	return spacesync.ExportSpaceSyncPacket(ctx, a.Engine, space, sinceCommit, includeLockedVault)
 }
 
-func (a *App) ImportSpaceSyncCapsule(ctx context.Context, space string, rawCap []byte, domains map[string]string, includeLockedVault bool) (*memengine.CapsuleImportResult, error) {
+func (a *App) ImportSpaceSyncPacket(ctx context.Context, space string, rawCap []byte, domains map[string]string, includeLockedVault bool) (*memengine.PacketImportResult, error) {
 	if a == nil {
 		return nil, errors.New("service: memory engine unavailable")
 	}
-	return spacesync.ImportSpaceSyncCapsule(ctx, spacesync.SpaceSyncImportInput{
+	return spacesync.ImportSpaceSyncPacket(ctx, spacesync.SpaceSyncImportInput{
 		Engine:             a.Engine,
 		DB:                 a.DB,
 		Index:              a.Index,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/epistemic"
 	"github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/receipt"
@@ -85,6 +86,9 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 				if !opts.IncludeLocked && !opts.OwnerView && rec.Level >= memengine.LockedNoteLevel {
 					continue
 				}
+				if !a.matchesRequestedStratum(ctx, rec, opts.Stratum) {
+					continue
+				}
 				if hasTree {
 					inTree := (rec.BlobHash != "" && blobs[rec.BlobHash]) ||
 						(rec.Path != "" && rec.ContentSHA256 != "" && pathSHA[rec.Path+"\x00"+strings.ToLower(rec.ContentSHA256)])
@@ -124,40 +128,71 @@ func (a *App) enrichRecalledWithGraphAndSessions(
 		}
 	}
 
-	// 2. Working-Summary Capsule expansion (strictly excludes discarded dead-ends unless IncludeDiscarded is set,
-	// and deduplicates sessions already promoted to Layer-3 Space notes).
-	if opts.IncludeSessions {
-		caps, err := a.Index.SearchSessions(ctx, opts.Query, strings.TrimSpace(opts.Space), 8)
-		if err == nil {
-			states, _ := a.Index.ListSpaceStates(ctx)
-			for _, c := range caps {
-				st := states[c.Space]
-				if !opts.OwnerView && (st == memindex.SpacePaused || st == memindex.SpaceArchived) {
-					continue
-				}
-				if c.PromotedSeq > 0 && seen[fmt.Sprintf("%s#%d", c.Space, c.PromotedSeq)] {
-					continue
-				}
-				if c.IsDiscarded() && !opts.IncludeDiscarded {
-					continue
-				}
-				if c.MemoryLayer <= 1 && c.PromotedSeq == 0 && !opts.IncludeDiscarded {
-					continue
-				}
-				out = append(out, memengine.RecalledFragment{
-					Shard:     c.Space,
-					Seq:       0,
-					Path:      "sessions/" + c.SessionID + ".md",
-					Text:      c.FormatMarkdown(),
-					Level:     memengine.DefaultPrivateNoteLevel,
-					Class:     "session",
-					MatchMode: "session_capsule",
-					CreatedAt: c.UpdatedUnix,
-				})
-			}
-		}
+	// 2. Working-Summary Capsule expansion (strictly excluded from Primary truth recall,
+	// excludes discarded dead-ends unless IncludeDiscarded is set, and deduplicates promoted sessions).
+	wantStratum, _ := epistemic.NormalizeStratum(opts.Stratum)
+	if opts.IncludeSessions && wantStratum != epistemic.StratumPrimary {
+		out = a.appendRecalledSessionCapsules(ctx, opts, wantStratum, seen, out)
 	}
 	return out
+}
+
+func (a *App) appendRecalledSessionCapsules(
+	ctx context.Context,
+	opts RecallOptions,
+	wantStratum string,
+	seen map[string]bool,
+	out []memengine.RecalledFragment,
+) []memengine.RecalledFragment {
+	caps, err := a.Index.SearchSessions(ctx, opts.Query, strings.TrimSpace(opts.Space), 8)
+	if err != nil {
+		return out
+	}
+	states, _ := a.Index.ListSpaceStates(ctx)
+	for _, c := range caps {
+		if !shouldIncludeSessionCapsuleInRecall(c, opts, wantStratum, states[c.Space], seen) {
+			continue
+		}
+		out = append(out, memengine.RecalledFragment{
+			Shard:     c.Space,
+			Seq:       0,
+			Path:      "sessions/" + c.SessionID + ".md",
+			Text:      c.FormatMarkdown(),
+			Level:     memengine.DefaultPrivateNoteLevel,
+			Class:     "session",
+			MatchMode: "session_capsule",
+			CreatedAt: c.UpdatedUnix,
+		})
+	}
+	return out
+}
+
+func shouldIncludeSessionCapsuleInRecall(
+	c memindex.SessionCapsule,
+	opts RecallOptions,
+	wantStratum string,
+	spaceState string,
+	seen map[string]bool,
+) bool {
+	if !opts.OwnerView && (spaceState == memindex.SpacePaused || spaceState == memindex.SpaceArchived) {
+		return false
+	}
+	if c.PromotedSeq > 0 && seen[fmt.Sprintf("%s#%d", c.Space, c.PromotedSeq)] {
+		return false
+	}
+	if c.IsDiscarded() && !opts.IncludeDiscarded {
+		return false
+	}
+	if c.MemoryLayer <= 1 && c.PromotedSeq == 0 && !opts.IncludeDiscarded {
+		return false
+	}
+	if wantStratum == epistemic.StratumVerified && (c.MemoryLayer < 3 || c.IsDiscarded()) {
+		return false
+	}
+	if wantStratum == epistemic.StratumAgent && c.MemoryLayer >= 3 {
+		return false
+	}
+	return true
 }
 
 // CaptureSession scrubs and persists a passive coding-session capsule in local SQLite FTS5.

@@ -17,6 +17,7 @@ import (
 
 	"github.com/speakeasy-api/agenthooks/install"
 
+	"github.com/kryptokrates/nektar-core/sysutil"
 	nektar "github.com/kryptokrates/nektar-memory"
 )
 
@@ -59,7 +60,7 @@ func IsJSONEntryDocked(cfgPath, rootKey, entryKey string) bool {
 		return false
 	}
 	var root map[string]any
-	if err := json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}), &root); err != nil {
+	if err := json.Unmarshal(sysutil.StripJSONC(raw), &root); err != nil {
 		return false
 	}
 	sec, _ := root[rootKey].(map[string]any)
@@ -76,7 +77,7 @@ func MergeOrRemoveJSONEntry(cfgPath, rootKey, entryKey string, val any, dry, uni
 	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		if jErr := json.Unmarshal(raw, &root); jErr != nil {
+		if jErr := json.Unmarshal(sysutil.StripJSONC(raw), &root); jErr != nil {
 			return false, fmt.Errorf("parse %s: %w", filepath.Base(cfgPath), jErr)
 		}
 	} else if uninstall {
@@ -145,9 +146,19 @@ type hookEventEntry struct {
 	timeout int  // optional timeout in seconds
 }
 
-func isNektarHookItem(item any) bool {
+func isUnifiedNektarHookExe(exePath string) bool {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(exePath)), ".exe"))
+	return base == "nektar"
+}
+
+func isNektarHookItem(item any, dedupeGate bool) bool {
 	b, _ := json.Marshal(item)
 	s := string(b)
+	low := strings.ToLower(s)
+	if dedupeGate && !strings.Contains(low, "nektar-memory") && strings.Contains(low, "nektar") &&
+		(strings.Contains(low, " gate ") || strings.Contains(low, "hook --client")) {
+		return true
+	}
 	return strings.Contains(s, "hook run --provider=") ||
 		strings.Contains(s, "agenthooks run --provider=") ||
 		strings.Contains(s, "hook session-start") ||
@@ -175,11 +186,11 @@ func buildHookEventEntry(spec hookEventEntry) map[string]any {
 	return entry
 }
 
-func updateHookEventList(hooks map[string]any, event string, spec hookEventEntry, uninstall bool) int {
+func updateHookEventList(hooks map[string]any, event string, spec hookEventEntry, uninstall, dedupeGate bool) int {
 	existing, _ := hooks[event].([]any)
 	var filtered []any
 	for _, item := range existing {
-		if !isNektarHookItem(item) {
+		if !isNektarHookItem(item, dedupeGate && !uninstall) {
 			filtered = append(filtered, item)
 		}
 	}
@@ -197,12 +208,12 @@ func updateHookEventList(hooks map[string]any, event string, spec hookEventEntry
 }
 
 // mergeJSONHooks non-destructively merges or removes Nektar lifecycle hooks inside a JSON file's `hooks` map.
-func mergeJSONHooks(cfgPath string, desired map[string]hookEventEntry, setVersion, deleteIfEmpty, dry, uninstall bool) (bool, map[string]int, error) {
+func mergeJSONHooks(cfgPath string, desired map[string]hookEventEntry, setVersion, deleteIfEmpty, dry, uninstall, dedupeGate bool) (bool, map[string]int, error) { //nolint:revive // internal JSON hook merger helper
 	root := make(map[string]any)
 	raw, err := os.ReadFile(cfgPath) //nolint:gosec // user config file path
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		if jErr := json.Unmarshal(raw, &root); jErr != nil {
+		if jErr := json.Unmarshal(sysutil.StripJSONC(raw), &root); jErr != nil {
 			return false, nil, jErr
 		}
 	} else if uninstall {
@@ -220,12 +231,12 @@ func mergeJSONHooks(cfgPath string, desired map[string]hookEventEntry, setVersio
 	// Sweep legacy Nektar hooks from retired event keys (e.g. v0.1 afterAgentResponse) without touching user hooks.
 	for existingEvent := range hooks {
 		if _, keep := desired[existingEvent]; !keep {
-			updateHookEventList(hooks, existingEvent, hookEventEntry{}, true)
+			updateHookEventList(hooks, existingEvent, hookEventEntry{}, true, false)
 		}
 	}
 	groupIndices := make(map[string]int, len(desired))
 	for event, spec := range desired {
-		if idx := updateHookEventList(hooks, event, spec, uninstall); idx >= 0 {
+		if idx := updateHookEventList(hooks, event, spec, uninstall, dedupeGate); idx >= 0 {
 			groupIndices[event] = idx
 		}
 	}
@@ -255,21 +266,21 @@ func isOnlyEmptyOrVersion(root map[string]any) bool {
 }
 
 func wireClaudeHooks(settingsPath, exePath string, dry, uninstall bool) (bool, error) {
-	changed, _, err := mergeJSONHooks(settingsPath, claudeHookEntriesForExe(exePath), false, false, dry, uninstall)
+	changed, _, err := mergeJSONHooks(settingsPath, claudeHookEntriesForExe(exePath), false, false, dry, uninstall, isUnifiedNektarHookExe(exePath))
 	return changed, err
 }
 
 func wireCursorHooks(hooksPath, exePath string, dry, uninstall bool) (bool, error) {
-	changed, _, err := mergeJSONHooks(hooksPath, cursorHookEntriesForExe(exePath), true, true, dry, uninstall)
+	changed, _, err := mergeJSONHooks(hooksPath, cursorHookEntriesForExe(exePath), true, true, dry, uninstall, isUnifiedNektarHookExe(exePath))
 	return changed, err
 }
 
 func wireCodexHooks(hooksPath, exePath string, dry, uninstall bool) (bool, map[string]int, error) {
-	return mergeJSONHooks(hooksPath, codexHookEntriesForExe(exePath), false, true, dry, uninstall)
+	return mergeJSONHooks(hooksPath, codexHookEntriesForExe(exePath), false, true, dry, uninstall, isUnifiedNektarHookExe(exePath))
 }
 
 func wireGeminiHooks(settingsPath, exePath string, dry, uninstall bool) (bool, error) {
-	changed, _, err := mergeJSONHooks(settingsPath, geminiHookEntriesForExe(exePath), false, false, dry, uninstall)
+	changed, _, err := mergeJSONHooks(settingsPath, geminiHookEntriesForExe(exePath), false, false, dry, uninstall, isUnifiedNektarHookExe(exePath))
 	return changed, err
 }
 
@@ -278,7 +289,7 @@ func wireAntigravityHooks(hooksPath, exePath string, dry, uninstall bool) (bool,
 	raw, err := os.ReadFile(hooksPath) //nolint:gosec // user config file path
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		if jErr := json.Unmarshal(raw, &root); jErr != nil {
+		if jErr := json.Unmarshal(sysutil.StripJSONC(raw), &root); jErr != nil {
 			return false, jErr
 		}
 	} else if uninstall {
@@ -286,7 +297,7 @@ func wireAntigravityHooks(hooksPath, exePath string, dry, uninstall bool) (bool,
 	}
 	if !uninstall {
 		handler := antigravityHookHandlerForExe(exePath)
-		mergePreservedAntigravityPreToolUse(root, handler)
+		mergePreservedAntigravityPreToolUse(root, handler, isUnifiedNektarHookExe(exePath))
 		root["nektar"] = handler
 		return writeJSONIfChanged(hooksPath, raw, root, dry)
 	}
@@ -303,7 +314,7 @@ func wireAntigravityHooks(hooksPath, exePath string, dry, uninstall bool) (bool,
 	return true, os.Remove(hooksPath)
 }
 
-func mergePreservedAntigravityPreToolUse(root, handler map[string]any) {
+func mergePreservedAntigravityPreToolUse(root, handler map[string]any, dedupeGate bool) {
 	existing, ok := root["nektar"].(map[string]any)
 	if !ok {
 		return
@@ -319,6 +330,9 @@ func mergePreservedAntigravityPreToolUse(root, handler map[string]any) {
 			continue
 		}
 		low := strings.ToLower(fmt.Sprint(m))
+		if dedupeGate && (strings.Contains(low, "nektar gate ") || strings.Contains(low, "nektar.exe gate ") || strings.Contains(low, "hook --client")) {
+			continue
+		}
 		if !strings.Contains(low, "hook run") && !strings.Contains(low, "nektar-memory") {
 			preserved = append(preserved, item)
 		}
@@ -433,7 +447,7 @@ func collectSiblingGateCodexTrustRows(hooksPath, source string) []codexTrustRow 
 		for gIdx, g := range groups {
 			for hIdx, h := range g.Hooks {
 				lowCmd := strings.ToLower(strings.TrimSpace(h.Command))
-				if strings.Contains(lowCmd, "nektar-memory") || !strings.Contains(lowCmd, "gate") {
+				if strings.Contains(lowCmd, "nektar-memory") || (!strings.Contains(lowCmd, "gate") && !strings.Contains(lowCmd, "hook --client")) {
 					continue
 				}
 				rows = append(rows, codexTrustRow{

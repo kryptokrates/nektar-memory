@@ -37,18 +37,12 @@ CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 # 1. Watch the 60-second two-agent demo & inspect the signed offline proof bundle
 nektar-memory demo
 
-# 2. Auto-connect Claude Code, Cursor, Codex, Gemini & OpenBot
+# 2. Auto-connect Claude Code, Cursor, Codex, Gemini, Hermes & OpenBot
 nektar-memory setup
 
 # 3. Preview what is Shared vs. Private and export a signed MemoryPacket (.json)
 nektar-memory share -preview
 nektar-memory share -out packet.json
-```
-
-**Using Hermes Agent?** Install in one line:
-
-```bash
-hermes plugins install kryptokrates/nektar-hermes --enable
 ```
 
 ---

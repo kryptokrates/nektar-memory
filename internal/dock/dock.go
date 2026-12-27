@@ -222,15 +222,15 @@ func detectSpec(home string, t TargetSpec, binFound bool, opts DetectOptions) Cl
 	case "hermes":
 		hermesDir := filepath.Dir(t.Path)
 		cs.Detected = dirExists(hermesDir) || binFound
-		pluginInstalled := fileExists(filepath.Join(hermesDir, "plugins", "nektar-memory", "plugin.yaml"))
-		mcpDocked := isYAMLMapChildPresent(t.Path, "mcp_servers", "nektar-memory")
-		cs.Docked = mcpDocked || pluginInstalled
-		if pluginInstalled {
+		cs.Docked = isYAMLMapChildPresent(t.Path, "mcp_servers", "nektar")
+		hooksOn := hermesHooksConfiguredInYAML(t.Path)
+		cs.HooksEnabled = &hooksOn
+		if hooksOn {
 			cs.Tier = "L3"
-			cs.TierLabel = "Native MemoryProvider + Skill"
+			cs.TierLabel = "MCP + Native Shell Hooks + Skill"
 		}
-		if mcpDocked {
-			cs.ConfiguredExe, cs.Issues = inspectYAMLChildHealth(t.Path, "mcp_servers", "nektar-memory", opts.ExpectedExe, opts.CheckMarket, opts.ExpectMarket)
+		if cs.Docked {
+			cs.ConfiguredExe, cs.Issues = inspectYAMLChildHealth(t.Path, "mcp_servers", "nektar", opts.ExpectedExe, opts.CheckMarket, opts.ExpectMarket)
 		}
 	case "openclaw":
 		ocDir := filepath.Dir(t.Path)
@@ -325,6 +325,9 @@ func detectJSONSpec(home string, t TargetSpec, binFound bool, opts DetectOptions
 		cs.HooksEnabled = &he
 	case "antigravity":
 		he := antigravityHooksEnabled(home)
+		cs.HooksEnabled = &he
+	case "devin":
+		he := devinHooksEnabled(t.Path)
 		cs.HooksEnabled = &he
 	}
 }
@@ -555,15 +558,18 @@ func applyJSONTarget(home, exePath, mcpURL string, t TargetSpec, opts Options) A
 		res.Changed = changed
 		res.Notes = append(res.Notes, t.Path)
 	}
+	hookExe := resolveMCPBridgeCommand(home, exePath, opts.PinExe)
 	switch t.ID {
 	case "claude":
-		applyClaudeExtras(home, exePath, opts, &res)
+		applyClaudeExtras(home, hookExe, opts, &res)
 	case "antigravity":
-		applyAntigravityExtras(home, t.Path, exePath, opts, &res)
+		applyAntigravityExtras(home, t.Path, hookExe, opts, &res)
 	case "cursor":
-		applyCursorExtras(home, exePath, opts, &res)
+		applyCursorExtras(home, hookExe, opts, &res)
 	case "gemini":
-		applyGeminiExtras(t.Path, exePath, opts, &res)
+		applyGeminiExtras(t.Path, hookExe, opts, &res)
+	case "devin":
+		applyDevinExtras(home, t.Path, hookExe, opts, &res)
 	}
 	return res
 }
@@ -593,15 +599,6 @@ func applyCursorExtras(home, exePath string, opts Options, res *ApplyResult) {
 			res.Files = append(res.Files, reEnabled...)
 			res.Notes = append(res.Notes, "re-enabled nektar in Cursor mcp-disabled.json")
 		}
-	}
-}
-
-func applyGeminiExtras(settingsPath, exePath string, opts Options, res *ApplyResult) {
-	if hChanged, hErr := wireGeminiHooks(settingsPath, exePath, opts.Dry, opts.Uninstall || opts.DisableHooks); hErr != nil {
-		res.Notes = append(res.Notes, "hooks error: "+hErr.Error())
-	} else if hChanged {
-		res.Changed = true
-		res.Notes = append(res.Notes, "hooks (SessionStart/AfterAgent) -> "+settingsPath)
 	}
 }
 
@@ -689,7 +686,8 @@ func applyCodexTarget(codexDir, exePath string, opts Options) ApplyResult {
 	cfg := filepath.Join(codexDir, "config.toml")
 	r := ApplyResult{Client: "codex", Label: "Codex CLI", Level: "L2", Files: []string{cfg}}
 	hooksPath := filepath.Join(codexDir, "hooks.json")
-	hChanged, groupIndices, hErr := wireCodexHooks(hooksPath, exePath, opts.Dry, opts.Uninstall || opts.DisableHooks)
+	mcpExe := resolveMCPBridgeCommand(filepath.Dir(codexDir), exePath, opts.PinExe)
+	hChanged, groupIndices, hErr := wireCodexHooks(hooksPath, mcpExe, opts.Dry, opts.Uninstall || opts.DisableHooks)
 	if hErr != nil {
 		r.Notes = append(r.Notes, "hooks.json error: "+hErr.Error())
 	} else if hChanged {
@@ -699,10 +697,9 @@ func applyCodexTarget(codexDir, exePath string, opts Options) ApplyResult {
 	}
 	trustBlock := ""
 	if !opts.Uninstall && !opts.DisableHooks && hErr == nil {
-		trustBlock = buildCodexHooksTrustBlock(hooksPath, exePath, groupIndices)
+		trustBlock = buildCodexHooksTrustBlock(hooksPath, mcpExe, groupIndices)
 	}
-	mcpExe := resolveMCPBridgeCommand(filepath.Dir(codexDir), exePath, opts.PinExe)
-	changed, notifyNote, cErr := wireCodexToml(cfg, mcpExe, exePath, trustBlock, opts)
+	changed, notifyNote, cErr := wireCodexToml(cfg, mcpExe, mcpExe, trustBlock, opts)
 	if cErr != nil {
 		r.Error = cErr.Error()
 		r.Notes = append(r.Notes, "error: "+cErr.Error())

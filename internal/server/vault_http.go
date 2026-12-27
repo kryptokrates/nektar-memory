@@ -92,6 +92,7 @@ func (s *Server) handleVaultItemsSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	s.publishEvent("vault", "updated", map[string]any{"space": body.Space, "seq": body.Seq})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":   true,
 		"item": item,
@@ -108,6 +109,7 @@ func (s *Server) handleVaultItemsUnlock(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	s.publishEvent("vault", "unseal", map[string]any{"space": body.Space, "seq": body.Seq})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"result": res,

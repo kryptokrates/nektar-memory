@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kryptokrates/nektar-core/memengine"
 
@@ -268,6 +269,7 @@ func (s *Server) handleAdoptMemoryPacket(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("spaces", "adopted", nil)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -299,6 +301,7 @@ func (s *Server) handleGraceUndo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.publishEvent("grace", "undone", map[string]any{"captureId": body.CaptureID})
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -324,5 +327,89 @@ func (s *Server) handleFailureMatrix(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"matrix": mat,
+	})
+}
+
+func (s *Server) handleListTraces(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	space := strings.TrimSpace(q.Get("space"))
+	sessionID := strings.TrimSpace(q.Get("session"))
+	noteStr := strings.TrimSpace(q.Get("note"))
+	withPayload := q.Get("payload") == "1" || strings.EqualFold(q.Get("payload"), "true")
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	owner := memengine.OwnerPrincipal()
+	var (
+		traces []memengine.TraceView
+		err    error
+	)
+	switch {
+	case noteStr != "":
+		noteSeq, pErr := strconv.ParseInt(noteStr, 10, 64)
+		if pErr != nil || noteSeq <= 0 {
+			writeErr(w, http.StatusBadRequest, errors.New("note must be a positive integer seq"))
+			return
+		}
+		if space == "" {
+			space = memengine.PersonalSpace
+		}
+		traces, err = s.App.Engine.InspectNoteLineage(r.Context(), space, noteSeq, withPayload, owner)
+	case sessionID != "":
+		traces, err = s.App.Engine.InspectSessionTraces(r.Context(), space, sessionID, withPayload, limit, owner)
+	case space != "":
+		traces, err = s.App.Engine.ListSpaceTraceViews(r.Context(), space, withPayload, limit, owner)
+	default:
+		spaces, _ := s.App.Engine.ListUserShards()
+		for _, sh := range spaces {
+			if tv, lErr := s.App.Engine.ListSpaceTraceViews(r.Context(), sh, withPayload, 20, owner); lErr == nil {
+				traces = append(traces, tv...)
+			}
+		}
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if traces == nil {
+		traces = []memengine.TraceView{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"space":   space,
+		"session": sessionID,
+		"count":   len(traces),
+		"traces":  traces,
+	})
+}
+
+func (s *Server) handleTraceCompact(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OlderThanSec int64  `json:"olderThanSec"`
+		MaxMB        *int64 `json:"maxMb"`
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	var dur time.Duration
+	if req.OlderThanSec > 0 {
+		dur = time.Duration(req.OlderThanSec) * time.Second
+	}
+	maxMB := int64(-1)
+	if req.MaxMB != nil {
+		maxMB = *req.MaxMB
+	}
+	deleted, freed, err := s.App.Engine.CompactTraces(dur, maxMB)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"deletedRows": deleted,
+		"freedBytes":  freed,
 	})
 }
