@@ -1,92 +1,92 @@
 # nektar-memory
 
-**One shared, drift-free Memory for your AI agents — reconstructable anytime into Markdown, plain `.txt`, or `llms.txt` (zero app lock-in).**
+**The local encrypted Immutable Memory daemon behind [Nektar](https://github.com/kryptokrates/nektar).**
 
-Works quietly behind **Claude Code, Cursor, Codex, Gemini**, zero-plugin **Obsidian**, and 24/7 assistants (**Hermes, OpenClaw**) so all your agents share one encrypted local memory — never isolated text files that drift or leak secrets.  
-No cloud database. No account. No wallet required.
+Gives Claude Code, Cursor, Codex, Devin, Antigravity, Gemini, Hermes, OpenClaw, and Obsidian one shared local memory — keeping your human documents and contracts strictly separated from AI notes, checking live files in `<2 ms` so stale advice is flagged automatically, and isolating `> [!LOCK]` secrets inside an encrypted **Vault** that AI prompts and exports never see.
 
-> **Want the full Memory + Rules in one installer?**  
-> Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (it includes `nektar-memory` automatically; creators can also opt into BSV **Live Oracles** later). Use this repo directly if you only want the lightweight memory engine.
-
-<p align="center">
-  <a href="https://nektar.run"><strong>nektar.run</strong></a> &middot;
-  <a href="https://nektar.run/docs#brain"><strong>Memory Docs</strong></a> &middot;
-  <a href="https://github.com/kryptokrates/nektar"><strong>nektar (Full Bundle)</strong></a> &middot;
-  <a href="https://github.com/kryptokrates/nektar-core"><strong>nektar-core</strong></a>
-</p>
+> **Most users should install the full `nektar` CLI** (`curl -fsSL https://nektar.run/install.sh | sh`, then `nektar setup`), which bundles and auto-starts `nektar-memory` alongside **Policy Graph Rules**, the native Desktop Control Panel, recipient-addressed **`MemoryPacket`** transfers, and expiring **`KeyRing`** licenses. Use `nektar-memory` standalone only when you specifically want the headless 6-tool Memory MCP daemon (`127.0.0.1:18422`) by itself.
 
 ---
 
-## How It Works (In Plain English)
+## Three Access Levels (`Context` · `Public` · `Vault`)
 
-1. **Records work quietly:** When an agent reads files, edits code, and runs tests, `nektar-memory` captures a compact local log automatically in `<20 ms`.
-2. **Only saves what actually worked:** A fix is only promoted to your shared library if **tests actually passed after the last edit**. Broken attempts are marked as dead-ends so the next agent doesn't waste time repeating them.
-3. **Catches outdated notes before reuse:** Whenever an agent recalls an old memory, `nektar-memory` checks your real repo files in `<2 ms`. If the code changed or was deleted, the agent gets warned instead of misled.
-4. **Safe sharing & 5-minute undo:** Changed your mind? Run `nektar-memory undo` within 5 minutes. Want to share a fix? `nektar-memory share` automatically strips API keys and keeps `> [!LOCK]` paragraphs private, exporting a signed `MemoryPacket` (`.json`) you can verify in the local Nektar app or `nektar verify`.
+| Access Level | `zone` value | Who can read it | What belongs here |
+|---|---|---|---|
+| **Context** | `context` | Connected local AI agents + you | Everyday private AI context, bugfixes, and human-edited project decisions (default). |
+| **Public** | `public` | Safe to share externally | Reusable **`MemoryPacket`** Delegated Graph Instances, PR proofs, and base Policy Graph bans. |
+| **Vault** | `vault` | You only (separated tab) | `> [!LOCK]` passages and `bsecret://` Secret Doors — never shown in AI search, prompts, or exports. |
+
+## Source Truth vs. AI Notes (`Primary` · `Verified` · `Unverified`)
+
+Nektar never mixes your authoritative source documents with an AI agent's own thoughts or temporary traces:
+
+| Epistemic Stratum | `stratum` filter | How it is created | Protection & lifecycle |
+|---|---|---|---|
+| **Primary** | `primary` | Written by you (CLI, Control Panel, Obsidian), imported via `ingest`, or **Pinned Rules** | **Immutable against AI agents** — agents cannot overwrite, delete, or path-shadow `Primary` fragments, and only `Primary` records can auto-sync executable **Rules**. |
+| **Verified** | `verified` | AI fixes corroborated by live file hashes/tests, **Ruled-Out** (`::EXCLUDE`) dead-ends, or verified `MemoryPacket` imports | Kept active while cited code matches (`<2 ms` Contextual Drift check); foreign `MemoryPacket` imports cap at `Verified` (`Tainted=true`). |
+| **Unverified** | `agent` | Uncorroborated AI working notes and hypotheses | Linked back to `Primary` records via `Refines` edges instead of replacing them; ages out of recall automatically after 14 days if unconfirmed. |
+
+Execution logs (**Flight Recorder** traces) are stored in a domain-separated class and never enter memory recall or exports.
+
+- **Fast Subgraphs vs. 100% Complete Audits:** Everyday hook and chat turns pull a compact `<1,800`-byte subgraph (`recall` `mode="focused"`, `<140 ms`). When an agent must review **every** contract or specification without skipping a single file, `recall(mode="exhaustive", stratum="primary")` + `groundedAnswer(sweepScope)` walks a snapshot-pinned inventory and issues a cryptographic **`SweepCoverageProof`** (`nektarr1.*`).
 
 ---
 
-Something not working? See **[docs/GUIDE.md](https://github.com/kryptokrates/nektar/blob/master/docs/GUIDE.md)**.
-
-## Start in 60 Seconds
+## Standalone Build & Quickstart (Zero CGO, Go 1.27+)
 
 ```sh
-# Build from source (Go 1.27+, no C compiler needed) or download a release binary
 CGO_ENABLED=0 go build -o nektar-memory ./cmd/nektar-memory
 
-# 1. Watch the 60-second two-agent demo & inspect the signed offline proof bundle
-nektar-memory demo
+# Connect detected local agents (Claude Code, Cursor, Codex, Devin, Antigravity, Gemini, Hermes, OpenClaw)
+./nektar-memory setup
 
-# 2. Auto-connect Claude Code, Cursor, Codex, Gemini, Hermes & OpenBot
-nektar-memory setup
+# Run the 60-second two-agent shared-memory demo
+./nektar-memory demo
+```
 
-# 3. Preview what is Shared vs. Private and export a signed MemoryPacket (.json)
-nektar-memory share -preview
-nektar-memory share -out packet.json
+### Everyday Commands
+
+```sh
+# Import any folder or Obsidian vault as immutable Primary fragments & rebuild read-only views
+nektar-memory ingest ~/Obsidian/MyVault
+nektar-memory materialize ~/Obsidian/MyVault-View -format obsidian --read-only
+
+# Search verified notes, hand off context between agents, or undo within 5 minutes
+nektar-memory ask "how did we fix the webhook retry bug"
+nektar-memory handoff --copy
+nektar-memory undo -list
+
+# Harvest accidentally pasted API keys into encrypted {{NAME}} Secret Doors
+nektar-memory doors harvest -dir ~/Notes/MyProject
+nektar-memory brain consolidate -dir ~/Notes/MyProject
 ```
 
 ---
 
-## Everyday Commands
+## 6-Tool Memory MCP Surface (`nektar-memory mcp` / `127.0.0.1:18422/mcp`)
 
-Run bare `nektar-memory` for a live status overview, or `nektar-memory help --all` for advanced tools (`ingest` & `materialize` for `.md`/`.txt`/`llms.txt` or optional wikilink preset, Git sync, Secret Doors, ChatGPT/Claude imports).
-
-| Command | What it does |
+| Tool | Purpose |
 |---|---|
-| `nektar-memory` | Shows live status (connected agents, today's verified fixes, active undo window). |
-| `nektar-memory setup` | Connects Claude Code, Cursor, Codex, Gemini & OpenBot and starts the background service. |
-| `nektar-memory demo` | Runs the 60-second two-agent demo (`-out packet.json` saves the signed `MemoryPacket`). |
-| `nektar-memory ask` | Searches your verified memories in ~10 ms (`-include-discarded` also shows failed dead-ends). |
-| `nektar-memory remember` | Saves a private Markdown note manually. |
-| `nektar-memory undo` | Cancels a recent auto-saved memory within 5 minutes (`-list` shows pending saves). |
-| `nektar-memory share` | Shows a *Shared vs. Private* preview, strips secrets, and exports a signed `MemoryPacket` JSON (`-out`). |
-| `nektar-memory adopt <file>` | Verifies a signed `MemoryPacket` offline and imports it safely for your agents into quarantine. |
-| `nektar-memory verify` | Audits your workspace for integrity & Contextual Drift (`--strict` for CI), or verifies any `MemoryPacket` JSON, `.receipt.json`, PR `.md`, or `nektarr1.*` file offline (or in the local Nektar app). |
-| `nektar-memory materialize <dir>` | Reconstructs read-only `.md`, `.txt`, `llms.txt`, or original files deterministically from fragments (`-format`, `-at <commit>`, `-unseal`). |
-
----
-
-## Privacy & Honesty Promise
-
-> [!IMPORTANT]
-> - **Fragments first, universal views on demand:** Encrypted local Memory Fragments are the single source of truth (zero background file watchers, zero app lock-in). Reconstruct `.md`, `.txt`, `llms.txt`, or original files anytime via `materialize` (optional `-format obsidian` adds wikilinks + `_nektar/ACTIVE_RULES.md`), or open the shared parameterless Memory & Vault UI across MCP Apps, A2UI v1.0, Desktop, and Obsidian. Three one-word Access Levels in the Access Lattice keep data safe: **`Context`** (private AI fragments + human edits), **`Public`** (safe to share), and **`Vault`** (separated `> [!LOCK]` / `[LOCK]` & `bsecret://` secrets hidden from search, chat bots, and exports).
-> - **What a Reconstructive Certificate proves:** It proves that agent work and cited fragments were **saved, ran in order, and were not altered afterward** — never that an external statement is objectively true in the real world. Nektar uses cryptographic selective disclosure, not ZK-SNARKs.
-
----
+| `remember` | Save, supersede, or rule out (`exclude=true`) encrypted Memory Fragments (`zone`: `context` \| `public` \| `vault`; `refines` links AI notes to `Primary` truth; `> [!LOCK]` auto-routes to `Vault`). |
+| `recall` | Focused `<5 ms` subgraph search (`mode="focused"`) **or** 100%-complete snapshot-pinned pagination (`mode="exhaustive"` / `read_exhaustive`) filtered by `stratum` (`primary` \| `verified` \| `agent`) with `<2 ms` live Contextual Drift checks. |
+| `groundedAnswer` | Verify verbatim citations (`space#seq`) — and optional `sweepScope` 100%-coverage witnesses (`SweepCoverageProof`) — and emit a standalone `nektarr1.*` Reconstructive Certificate. |
+| `spaces` | Manage Git-versioned Spaces, branches, diffs, 3-way merges, `Refines` lineage graphs, sessions, `ingest`, and `materialize`. |
+| `hygiene` | Workspace Contextual Drift summary, 5-minute `undo`, `confirm`/`refute`/`forget` (fail-closed on `Primary` for AI callers), offline `consolidate`, and secret-free `doors`/`audit` inspection. |
+| `handoff` | Preview and export secret-scrubbed **`MemoryPacket`** Delegated Graph Instances (`share` / `adopt`), PR work proofs, session boot packets, and scoped **Clearance KeyRings**. |
 
 <details>
-<summary><strong>For Developers &amp; Auditors: Technical Architecture &amp; Tests</strong></summary>
+<summary><strong>Technical details: storage, epistemic spine &amp; security invariants</strong></summary>
 
-- **Zero-CGO Pure Go (`nektar-core`):** Shares SQLite FTS5 storage, Git-DAG (`memrepo`), `CLKA v3` GGM encryption, embedded `BRC-100` wallet custody, 0-sat multi-hub Clock Anchoring (`overlay.nektar.run` → `overlay2.nektar.run`), and offline `MemoryPacket` / `nektarr1.*` verification with [`nektar`](https://github.com/kryptokrates/nektar).
-- **Strictly lightweight:** Zero `mangle-go` and zero LLM SDK imports inside the binary (enforced by `arch_test.go`; includes lightweight embedded `ui_dist` local dashboard).
-- **Release notes:** See [CHANGELOG.md](CHANGELOG.md).
-- **Verify locally:**
-  ```sh
-  go vet ./...
-  go test -race ./...
-  go test -v -run TestArch .
-  ```
+- **Fragment-centric storage (`arXiv:2506.13246v1`):** Immutable, hash-addressed fragments (`space#seq`, `HDP` binding ECDSA-signed `Provenance.Modality`, Access Level, Domain, Epoch, `Refines` DAG edges) in pure-Go SQLite WAL (`nektar-core/store`) are the sole source of truth. Dual-Class `RecordClassTrace` (`0x02` leaves) keeps execution traces strictly disjoint from `RecordClassFragment`.
+- **Single canonical epistemic classifier (`nektar-core/epistemic`):** `epistemic.Resolve` governs write-time signing, query-time filtering, `Primary` immutability & path-shadowing protection (`enforcePrimaryPathShadowGuard`), `Tainted=true` ceiling on adopted `MemoryPacket`s, and `Primary`-only **Rules** auto-sync.
+- **Exhaustive completeness proofs (`SweepCoverageProof`):** `RecallExhaustive` pins `SetDigest = SHA256("nektar:sweep-set:v1\x00" || space || "\x00" || stratum || ...)` over `(seq, HDP)` pairs, supports byte-budgeted `cursor`s and disjoint `"k/K"` subagent `partition`s, and seals HDP read-witnesses into `nektarr1.*` CBOR Key `29` verified by `VerifySweepCoverage`.
+- **Loopback hardening:** Binds strictly to `127.0.0.1:18422` (`:18432` on `--testnet`), rejects non-loopback `Host` headers (`403` DNS-rebinding guard), enforces `-require-judge-gate` when paired with `nektar`, and keeps raw private keys inside `nektar-core` custody packages (`arch_test.go`).
+- **Build & verification:** `CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...` (set `NEKTAR_NO_MEMORY=1` in isolated Windows daemon tests).
 
 </details>
 
-Released under the [MIT License](LICENSE).
+---
+
+## License
+
+MIT
